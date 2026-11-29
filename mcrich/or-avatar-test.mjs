@@ -31,7 +31,7 @@ const H = { authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`, 'content-
 const URL0 = (process.env.OPENROUTER_URL || 'https://openrouter.ai/api/v1').replace(/\/+$/, '');
 const r = await fetch(`${URL0}/videos`, { method: 'POST', headers: H, body: JSON.stringify({
   model, prompt: 'Speaks warmly and naturally to the camera, small nods, friendly smile. Keep the same face, hair and outfit.',
-  resolution: '1080p', aspect_ratio: '9:16',
+  resolution: '1080p', // ไม่ส่ง aspect_ratio: HeyGen ใช้สัดส่วนตามภาพอวตาร
   input_references: [{ type: 'image_url', image_url: { url: img } }, { type: 'audio_url', audio_url: { url: aud } }] }) });
 const j = await r.json().catch(() => ({}));
 if (!r.ok || !j.id) { say(`❌ ส่งไม่ผ่าน (ไม่เสียเงิน): ${r.status} ${JSON.stringify(j.error || j).slice(0, 400)}`); process.exit(1); }

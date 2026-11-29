@@ -936,13 +936,15 @@ export async function orVideo({ model, prompt, imageUrl, duration = 5, resolutio
 
 /** สร้างภาพด้วยโมเดลภาพบน OpenRouter (เช่น Seedream) · refs = ภาพอ้างอิง (https/data URL) · คืน { url, cost }
  *  ใช้แก้กรณี Seedance ไม่รับภาพที่ "อาจเป็นคนจริง": ให้ Seedream วาดเฟรมใหม่ แล้วส่ง URL นั้นให้ Seedance ตรงๆ (ห้ามแก้ไฟล์) */
-export async function orImage({ model = 'bytedance-seed/seedream-5-0-lite', prompt, refs = [], aspect = '9:16' }) {
+export async function orImage({ model = 'bytedance-seed/seedream-5-0-lite', prompt, refs = [], aspect = '9:16', b64 = false }) {
   const H = { authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`, 'content-type': 'application/json', 'x-title': 'Mc Rich' };
   const r = await fetch(`${OR_URL()}/images`, { method: 'POST', headers: H, signal: AbortSignal.timeout(180000),
-    body: JSON.stringify({ model, prompt, n: 1, aspect_ratio: aspect, response_format: 'url',
+    body: JSON.stringify({ model, prompt, n: 1, aspect_ratio: aspect, response_format: b64 ? 'b64_json' : 'url',
       ...(refs.length ? { input_references: refs.slice(0, 14).map((url) => ({ type: 'image_url', image_url: { url } })) } : {}) }) });
   const j = await r.json().catch(() => ({}));
-  const url = j.data?.[0]?.url;
+  const d0 = j.data?.[0] || {};
+  // b64: ส่งต่อเป็น data URL ไบต์เดิมทุกไบต์ (Seedance ตรวจว่าเป็นภาพจาก Seedream แบบไม่ถูกแก้)
+  const url = d0.b64_json ? `data:${d0.media_type || 'image/png'};base64,${d0.b64_json}` : d0.url;
   if (!r.ok || !url) { const e = new Error(`openrouter image ${r.status} ${j.error?.message || j.error || ''}`.trim()); e.status = r.status; throw e; }
   return { url, cost: Number(j.usage?.cost) || null };
 }

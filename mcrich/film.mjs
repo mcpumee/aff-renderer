@@ -190,7 +190,7 @@ export async function renderEpisode({ f, ep, quality, castImgs, WORK_DIR, pubUrl
   const castBy = Object.fromEntries(f.cast.map((c) => [c.name, c]));
   const shots = ep.script.shots.slice(0, Math.max(1, Math.round((f.ep_len || 60) / SHOT_SEC)));
   const plan = planShots(shots, q, f.lang);
-  const used = { key: 0, i2v: 0, lipSec: 0, cineSec: 0, avSec: 0, avFail: 0, seedream: 0 };
+  const used = { key: 0, i2v: 0, lipSec: 0, cineSec: 0, avSec: 0, avFail: 0, seedream: 0, cineBlocked: 0 };
   let faceGate = false; // Seedance ปฏิเสธหน้าคนจริงแล้ว 1 ครั้ง → ช็อตที่เหลือผ่าน Seedream ก่อนเลย
   let falDown = false; // fal เครดิตหมดระหว่างทำ → หนังโรงสลับช็อตพูดไป Seedance (OpenRouter) แทน
   try {
@@ -240,6 +240,14 @@ Adults only for any romance. No text, no subtitles, no logos, no watermark.`;
         await ffL(['-i', tight, '-af', `${k > 1 ? `atempo=${k.toFixed(3)},` : ''}loudnorm=I=-16:TP=-1.5:LRA=7,adelay=200,afade=t=in:d=0.02,aresample=48000`, '-ac', '1', '-ar', '48000', voice]);
         vSecVoice = sp / k + 0.2;
       }
+      // ภาพนิ่งเคลื่อนกล้องช้าๆ (ฟรี) — ซูมเข้า/ออก/แพนสลับกันให้ไม่ซ้ำ
+      const stillShot = async () => {
+        const fr = SHOT_SEC * 30, mv = i % 3;
+        const z = mv === 1 ? `'max(1.12-0.0008*on,1)'` : `'min(1+0.0008*on,1.12)'`;
+        const x = mv === 2 ? `'(iw-iw/zoom)*on/${fr}'` : `'iw/2-(iw/zoom/2)'`;
+        await ffL(['-loop', '1', '-i', keys[i], '-vf', `scale=1440:2560,zoompan=z=${z}:x=${x}:y='ih/2-(ih/zoom/2)':d=${fr}:s=720x1280:fps=30,format=yuv420p`, '-t', String(SHOT_SEC), '-c:v', 'libx264', '-crf', '18', '-preset', 'veryfast', v1]);
+      };
+      let cineStill = false;
       let avDone = false;
       if (plan[i] === 'talk' && voice && !falDown) {
         // AI Avatar: เสียงเติมเงียบให้ครบช็อต → ตัวละครพูดแล้วนิ่งฟังตามธรรมชาติ
@@ -270,27 +278,37 @@ Adults only for any romance. No text, no subtitles, no logos, no watermark.`;
           const orV = (imageUrl) => V.orVideo({ model: CINE_OR_MODEL(), prompt: cinePrompt, imageUrl, duration: SHOT_SEC, resolution: CINE_RES(), aspect: '9:16', audio: true, outFile: v0 });
           const realFace = (e) => /real person|real-person|contain.*person|seedream/i.test(e.message || '');
           const viaSeedream = async () => {
-            const im = await V.orImage({ model: SEEDREAM_MODEL(), refs: [pubUrl(keys[i])], aspect: '9:16',
+            const im = await V.orImage({ model: SEEDREAM_MODEL(), refs: [pubUrl(keys[i])], aspect: '9:16', b64: true,
               prompt: `Recreate this exact film frame faithfully: same characters, faces, hairstyles, costumes, pose, setting, lighting and camera angle. ${A.en}. ${s.action}. Cinematic 9:16 film still, no text, no watermark.` });
             used.seedream++;
             return orV(im.url);
           };
-          if (faceGate) await viaSeedream();
-          else {
-            try { await orV(pubUrl(keys[i])); } catch (e) {
-              if (!realFace(e)) throw e;
-              faceGate = true; log('film cine face gate → seedream', id, i + 1);
-              await viaSeedream();
+          try {
+            if (faceGate) await viaSeedream();
+            else {
+              try { await orV(pubUrl(keys[i])); } catch (e) {
+                if (!realFace(e)) throw e;
+                faceGate = true; log('film cine face gate → seedream', id, i + 1);
+                await viaSeedream();
+              }
             }
+          } catch (e) {
+            // Seedream แล้วก็ยังไม่ผ่าน → ช็อตนี้ใช้ภาพนิ่งเคลื่อนกล้องแทน งานไม่ล้มทั้งตอน
+            if (!realFace(e)) throw e;
+            log('film cine face blocked → still', id, i + 1, e.message.slice(0, 120));
+            used.cineBlocked++; cineStill = true;
           }
         } else {
           const o = await V.falRun(I2V.cine(), { prompt: cinePrompt, image_url: pubUrl(keys[i]), duration: String(SHOT_SEC), resolution: CINE_RES(), aspect_ratio: '9:16', generate_audio: true });
           await V.download(o.video?.url || o.video_url || o.url, v0);
         }
-        used.i2v++; used.cineSec += SHOT_SEC;
-        await ffL(['-i', v0, '-an', '-vf', 'scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,fps=30', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '17', '-preset', 'veryfast', v1]);
-        sfx = T('.wav');
-        try { await ffL(['-i', v0, '-vn', '-ac', '1', '-ar', '44100', sfx]); } catch { sfx = null; }
+        if (cineStill) await stillShot();
+        else {
+          used.i2v++; used.cineSec += SHOT_SEC;
+          await ffL(['-i', v0, '-an', '-vf', 'scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,fps=30', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '17', '-preset', 'veryfast', v1]);
+          sfx = T('.wav');
+          try { await ffL(['-i', v0, '-vn', '-ac', '1', '-ar', '44100', sfx]); } catch { sfx = null; }
+        }
       } else if (plan[i] === 'motion' || (plan[i] === 'talk' && q !== 'std')) {
         const v0 = T('.mp4');
         const o = await V.falRun(I2V[q === 'cine' ? 'pro' : q](), {
@@ -301,13 +319,7 @@ Adults only for any romance. No text, no subtitles, no logos, no watermark.`;
         used.i2v++;
         await V.download(o.video.url, v0);
         await ffL(['-i', v0, '-an', '-vf', 'scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,fps=30', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '18', '-preset', 'veryfast', v1]);
-      } else {
-        // ภาพนิ่งเคลื่อนกล้องช้าๆ (ฟรี) — ซูมเข้า/ออก/แพนสลับกันให้ไม่ซ้ำ
-        const fr = SHOT_SEC * 30, mv = i % 3;
-        const z = mv === 1 ? `'max(1.12-0.0008*on,1)'` : `'min(1+0.0008*on,1.12)'`;
-        const x = mv === 2 ? `'(iw-iw/zoom)*on/${fr}'` : `'iw/2-(iw/zoom/2)'`;
-        await ffL(['-loop', '1', '-i', keys[i], '-vf', `scale=1440:2560,zoompan=z=${z}:x=${x}:y='ih/2-(ih/zoom/2)':d=${fr}:s=720x1280:fps=30,format=yuv420p`, '-t', String(SHOT_SEC), '-c:v', 'libx264', '-crf', '18', '-preset', 'veryfast', v1]);
-      }
+      } else await stillShot();
       let vid = v1, audio = null, aSec = 0, lineSec = 0;
       if (s.speaker && s.line && !dub) { audio = sfx; lineSec = SHOT_SEC - 0.4; } // Seedance พูดเองแล้ว
       else if (voice) {
@@ -344,6 +356,10 @@ Adults only for any romance. No text, no subtitles, no logos, no watermark.`;
       clips[i] = { file: out, len, line: s.line, lineSec };
       done++; stage(`ถ่ายทำช็อต ${done}/${shots.length}`, 30 + Math.round((done / shots.length) * 50));
     });
+    // หนังโรงแต่ช็อตเคลื่อนไหวถูกบล็อกหน้าคนจริงเกินครึ่ง → ไม่คุ้มดาว ให้ล้ม (คืนดาวเต็ม) ดีกว่าส่งภาพนิ่ง
+    if (cine && used.cineBlocked && used.cineBlocked * 2 >= plan.filter((m) => m === 'motion' || m === 'talk').length) {
+      throw new Error(`openrouter real person: blocked ${used.cineBlocked} shots`);
+    }
     // 3) ต่อทุกช็อต
     const list = T('.txt'); fs.writeFileSync(list, clips.map((c) => `file '${c.file}'`).join('\n'));
     const full = path.join(WORK_DIR, `fl-${id}-full-${Math.random().toString(36).slice(2, 6)}.mp4`);

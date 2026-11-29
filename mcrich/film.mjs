@@ -191,8 +191,7 @@ export async function renderEpisode({ f, ep, quality, castImgs, WORK_DIR, pubUrl
   const castBy = Object.fromEntries(f.cast.map((c) => [c.name, c]));
   const shots = ep.script.shots.slice(0, Math.max(1, Math.round((f.ep_len || 60) / SHOT_SEC)));
   const plan = planShots(shots, q, f.lang);
-  const used = { key: 0, i2v: 0, lipSec: 0, cineSec: 0, avSec: 0, avFail: 0, seedream: 0, cineBlocked: 0 };
-  let faceGate = false; // Seedance ปฏิเสธหน้าคนจริงแล้ว 1 ครั้ง → ช็อตที่เหลือผ่าน Seedream ก่อนเลย
+  const used = { key: 0, i2v: 0, lipSec: 0, cineSec: 0, avSec: 0, avFail: 0, seedream: 0, cineBlocked: 0, cineKling: 0 };
   let falDown = false; // fal เครดิตหมดระหว่างทำ → หนังโรงสลับช็อตพูดไป Seedance (OpenRouter) แทน
   try {
     // 1) ภาพหลัก: รอบแรกวาดช็อตแรกของแต่ละฉากพร้อมกัน → รอบสองวาดช็อตที่เหลือพร้อมกัน โดยอ้างอิงภาพแรกของฉากนั้น (ต่อเนื่องแต่เร็ว)
@@ -248,7 +247,16 @@ Adults only for any romance. No text, no subtitles, no logos, no watermark.`;
         const x = mv === 2 ? `'(iw-iw/zoom)*on/${fr}'` : `'iw/2-(iw/zoom/2)'`;
         await ffL(['-loop', '1', '-i', keys[i], '-vf', `scale=1440:2560,zoompan=z=${z}:x=${x}:y='ih/2-(ih/zoom/2)':d=${fr}:s=720x1280:fps=30,format=yuv420p`, '-t', String(SHOT_SEC), '-c:v', 'libx264', '-crf', '18', '-preset', 'veryfast', v1]);
       };
-      let cineStill = false;
+      let cineStill = false, cineKling = false;
+      // Kling 2.5 pro (fal) จากภาพหลักของช็อต — ใช้กับช็อตปกติเกรดโปร และเป็นตัวสำรองของหนังโรง
+      const klingShot = async (outV) => {
+        const o = await V.falRun(I2V.pro(), {
+          prompt: `${s.action}. Camera: ${s.camera}. ${s.speaker ? `${s.speaker} talks naturally, subtle lip movement.` : ''} Cinematic, consistent faces, smooth natural motion, ${s.mood} mood.`,
+          image_url: pubUrl(keys[i]), duration: '5', cfg_scale: 0.5,
+          negative_prompt: 'text, subtitles, watermark, extra limbs, distorted face, morphing, blur, low quality',
+        });
+        await V.download(o.video.url, outV);
+      };
       let avDone = false;
       if (plan[i] === 'talk' && voice && !falDown) {
         // AI Avatar: เสียงเติมเงียบให้ครบช็อต → ตัวละครพูดแล้วนิ่งฟังตามธรรมชาติ
@@ -275,38 +283,34 @@ Adults only for any romance. No text, no subtitles, no logos, no watermark.`;
         const cinePrompt = `${A.en}. ${s.action}. Camera: ${s.camera}. Mood: ${s.mood}. Cinematic film shot, natural physics, consistent faces and costumes, no cuts within the shot.${talk ? (dub ? ` ${s.speaker} is talking (mouth moving naturally) but keep the audio to ambient sound effects only, no voices, no music.` : ` ${s.speaker} says in ${langOf(f.lang).name}: "${s.line}"`) : ' Ambient sound effects only, no voices, no music.'} No text, no subtitles, no watermark.`;
         if (cineOR()) {
           // OpenRouter: Seedance 2.5 Flash (~$0.152/วิ ที่ 720p ถูกกว่า fal ราว 3 เท่า)
-          // Seedance ไม่รับภาพหน้าคนเหมือนจริง ("may contain real person") → ให้ Seedream (OpenRouter) วาดเฟรมใหม่จากภาพเดิม แล้วส่ง URL นั้นตรงๆ
+          // Seedance ไม่รับภาพหน้าคนเหมือนจริง ("may contain real person" · คำขอที่โดนปฏิเสธไม่คิดเงิน)
+          // ทดสอบจริงแล้ว: ให้ Seedream วาดใหม่จากหน้าคนจริงก็ยังไม่ผ่าน → ช็อตที่โดนบล็อกใช้ Kling (fal) แทน · fal ใช้ไม่ได้ → ภาพนิ่งเคลื่อนกล้อง
           const ck = `film${f.id}-ep${ep?.n ?? ep}-s${i}-${CINE_RES()}-${crypto.createHash('md5').update(cinePrompt).digest('hex').slice(0, 10)}`;
           const orV = (imageUrl) => V.orVideo({ model: CINE_OR_MODEL(), prompt: cinePrompt, imageUrl, duration: SHOT_SEC, resolution: CINE_RES(), aspect: '9:16', audio: true, outFile: v0, cacheKey: ck });
-          const realFace = (e) => /real person|real-person|contain.*person|seedream/i.test(e.message || '');
-          const viaSeedream = async () => {
-            const im = await V.orImage({ model: SEEDREAM_MODEL(), refs: [pubUrl(keys[i])], aspect: '9:16', b64: true,
-              prompt: `Recreate this exact film frame faithfully: same characters, faces, hairstyles, costumes, pose, setting, lighting and camera angle. ${A.en}. ${s.action}. Cinematic 9:16 film still, no text, no watermark.` });
-            used.seedream++;
-            return orV(im.url);
-          };
-          try {
-            if (faceGate) await viaSeedream();
-            else {
-              try { await orV(pubUrl(keys[i])); } catch (e) {
-                if (!realFace(e)) throw e;
-                faceGate = true; log('film cine face gate → seedream', id, i + 1);
-                await viaSeedream();
+          const realFace = (e) => /real person|real-person|contain.*person/i.test(e.message || '');
+          try { await orV(pubUrl(keys[i])); } catch (e) {
+            if (!realFace(e)) throw e;
+            log('film cine face blocked', id, i + 1);
+            try { const bd = path.join(path.dirname(WORK_DIR), 'or-blocked'); fs.mkdirSync(bd, { recursive: true }); fs.copyFileSync(keys[i], path.join(bd, `f${id}-s${i + 1}.jpg`)); } catch {}
+            let ok = false;
+            if (!falDown && V.klingReady()) {
+              try { await klingShot(v0); ok = true; used.cineKling++; } catch (e2) {
+                log('film cine kling fallback fail', id, i + 1, e2.message.slice(0, 120));
+                if (/exhausted balance|locked/i.test(e2.message)) falDown = true;
               }
             }
-          } catch (e) {
-            // Seedream แล้วก็ยังไม่ผ่าน → ช็อตนี้ใช้ภาพนิ่งเคลื่อนกล้องแทน งานไม่ล้มทั้งตอน
-            if (!realFace(e)) throw e;
-            log('film cine face blocked → still', id, i + 1, e.message.slice(0, 120));
-            try { const bd = path.join(path.dirname(WORK_DIR), 'or-blocked'); fs.mkdirSync(bd, { recursive: true }); fs.copyFileSync(keys[i], path.join(bd, `f${id}-s${i + 1}.jpg`)); } catch {}
-            used.cineBlocked++; cineStill = true;
+            if (!ok) { used.cineBlocked++; cineStill = true; }
+            else cineKling = true;
           }
         } else {
           const o = await V.falRun(I2V.cine(), { prompt: cinePrompt, image_url: pubUrl(keys[i]), duration: String(SHOT_SEC), resolution: CINE_RES(), aspect_ratio: '9:16', generate_audio: true });
           await V.download(o.video?.url || o.video_url || o.url, v0);
         }
         if (cineStill) await stillShot();
-        else {
+        else if (cineKling) {
+          used.i2v++;
+          await ffL(['-i', v0, '-an', '-vf', 'scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,fps=30', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '17', '-preset', 'veryfast', v1]);
+        } else {
           used.i2v++; used.cineSec += SHOT_SEC;
           await ffL(['-i', v0, '-an', '-vf', 'scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,fps=30', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '17', '-preset', 'veryfast', v1]);
           sfx = T('.wav');

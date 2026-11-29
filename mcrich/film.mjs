@@ -1,6 +1,7 @@
 // Mc Rich — สตูดิโอหนังสั้นแนวตั้ง (ไมโครดราม่า) : โปรเจกต์ → นักแสดง → พล็อต → โครงทุกตอน → สคริปต์ช็อต+บทพูด → เรนเดอร์ทีละตอน
 // เรนเดอร์ 1 ตอน: ภาพหลักทุกช็อต (Nano Banana + รูปนักแสดงเป็นต้นแบบ) → ขยับเป็นวิดีโอ (Kling i2v) → พากย์เสียงตามตัวละคร (Gemini TTS)
 //   → ขยับปากช็อตที่มีคนพูด (Kling LipSync) → ต่อช็อต + ซับ + ดนตรี + การ์ดตอนต่อไป (renderer)
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
@@ -275,7 +276,8 @@ Adults only for any romance. No text, no subtitles, no logos, no watermark.`;
         if (cineOR()) {
           // OpenRouter: Seedance 2.5 Flash (~$0.152/วิ ที่ 720p ถูกกว่า fal ราว 3 เท่า)
           // Seedance ไม่รับภาพหน้าคนเหมือนจริง ("may contain real person") → ให้ Seedream (OpenRouter) วาดเฟรมใหม่จากภาพเดิม แล้วส่ง URL นั้นตรงๆ
-          const orV = (imageUrl) => V.orVideo({ model: CINE_OR_MODEL(), prompt: cinePrompt, imageUrl, duration: SHOT_SEC, resolution: CINE_RES(), aspect: '9:16', audio: true, outFile: v0 });
+          const ck = `film${f.id}-ep${ep?.n ?? ep}-s${i}-${CINE_RES()}-${crypto.createHash('md5').update(cinePrompt).digest('hex').slice(0, 10)}`;
+          const orV = (imageUrl) => V.orVideo({ model: CINE_OR_MODEL(), prompt: cinePrompt, imageUrl, duration: SHOT_SEC, resolution: CINE_RES(), aspect: '9:16', audio: true, outFile: v0, cacheKey: ck });
           const realFace = (e) => /real person|real-person|contain.*person|seedream/i.test(e.message || '');
           const viaSeedream = async () => {
             const im = await V.orImage({ model: SEEDREAM_MODEL(), refs: [pubUrl(keys[i])], aspect: '9:16', b64: true,

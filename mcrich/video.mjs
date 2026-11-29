@@ -906,16 +906,34 @@ ${p.link ? 'มีลิงก์: ใส่ {LINK} ในแคปชั่น 
 export const _ttsTest = { gapsOf, squeezeGaps };
 
 // ---------- OpenRouter (วิดีโอ: Seedance 2.5 Flash ฯลฯ ราคาถูกกว่า fal) ----------
+// จำงานวิดีโอที่ส่งไปแล้ว (ต่อช็อต) ไว้ 23 ชม. → กด "ลองใหม่" แล้วใช้คลิปเดิมที่จ่ายเงินไปแล้วได้ ไม่ถูกหักซ้ำ
+const OR_CACHE = () => path.join(process.env.DATA_DIR || '/data', 'or-video-cache.json');
+const orCache = { get(k) { try { const m = JSON.parse(fs.readFileSync(OR_CACHE(), 'utf8')); const x = m[k]; return x && Date.now() - x.at < 23 * 3600e3 ? x.id : null; } catch { return null; } },
+  set(k, id) { try { let m = {}; try { m = JSON.parse(fs.readFileSync(OR_CACHE(), 'utf8')); } catch {} const now = Date.now(); for (const [kk, v] of Object.entries(m)) if (now - v.at > 24 * 3600e3) delete m[kk]; if (id) m[k] = { id, at: now }; else delete m[k]; fs.writeFileSync(OR_CACHE(), JSON.stringify(m)); } catch {} } };
 const OR_URL = () => (process.env.OPENROUTER_URL || 'https://openrouter.ai/api/v1').replace(/\/+$/, '');
 export const orReady = () => !!process.env.OPENROUTER_API_KEY;
 /** สร้างวิดีโอจากภาพแรก → ดาวน์โหลดลง outFile · คืน { file, cost } (cost = เงินจริงที่ OpenRouter คิด) */
-export async function orVideo({ model, prompt, imageUrl, duration = 5, resolution = '720p', aspect = '9:16', audio = false, outFile, timeoutMs = 15 * 60e3 }) {
+export async function orVideo({ model, prompt, imageUrl, duration = 5, resolution = '720p', aspect = '9:16', audio = false, outFile, timeoutMs = 15 * 60e3, cacheKey = '' }) {
   const H = { authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`, 'content-type': 'application/json', 'x-title': 'Mc Rich' };
+  // เคยส่งช็อตนี้แล้ว (ลองใหม่) → เช็กงานเดิมก่อน ถ้ายังใช้ได้ไม่ต้องจ่ายใหม่
+  const prevId = cacheKey && orCache.get(cacheKey);
+  if (prevId) {
+    const s0 = await fetch(`${OR_URL()}/videos/${prevId}`, { headers: H, signal: AbortSignal.timeout(30000) }).then((x) => (x.ok ? x.json() : null)).catch(() => null);
+    if (s0 && !['failed', 'cancelled', 'expired'].includes(s0.status)) {
+      console.log(new Date().toISOString(), 'openrouter reuse', prevId, s0.status);
+      return orFinish({ ...s0, id: s0.id || prevId }, H, outFile, timeoutMs, cacheKey);
+    }
+    orCache.set(cacheKey, null);
+  }
   const r = await fetch(`${OR_URL()}/videos`, { method: 'POST', headers: H, signal: AbortSignal.timeout(60000),
     body: JSON.stringify({ model, prompt, duration: Number(duration), resolution, aspect_ratio: aspect, generate_audio: !!audio,
       ...(imageUrl ? { frame_images: [{ type: 'image_url', image_url: { url: imageUrl }, frame_type: 'first_frame' }] } : {}) }) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok || !j.id) { const e = new Error(`openrouter ${r.status} ${j.error?.message || j.error || ''}`.trim()); e.status = r.status; throw e; }
+  if (cacheKey) orCache.set(cacheKey, j.id);
+  return orFinish(j, H, outFile, timeoutMs, cacheKey);
+}
+async function orFinish(j, H, outFile, timeoutMs, cacheKey) {
   const t0 = Date.now();
   let s = j;
   while (!['completed', 'failed', 'cancelled', 'expired'].includes(s.status)) {
@@ -923,7 +941,7 @@ export async function orVideo({ model, prompt, imageUrl, duration = 5, resolutio
     await sleep(5000);
     s = await fetch(`${OR_URL()}/videos/${j.id}`, { headers: H, signal: AbortSignal.timeout(30000) }).then((x) => x.json()).catch(() => s);
   }
-  if (s.status !== 'completed') throw new Error(`openrouter ${s.status} ${s.error?.message || s.error || ''}`.trim());
+  if (s.status !== 'completed') { if (cacheKey) orCache.set(cacheKey, null); throw new Error(`openrouter ${s.status} ${s.error?.message || s.error || ''}`.trim()); }
   // ลิงก์วิดีโอของ OpenRouter ต้องแนบคีย์ (ไม่แนบ = 401) → ลองลิงก์ที่ได้ก่อน แล้วค่อยใช้ /content
   const tries = [...(s.unsigned_urls || []).slice(0, 1), `${OR_URL()}/videos/${j.id}/content?index=0`];
   let last = '';

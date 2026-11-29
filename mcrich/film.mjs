@@ -190,6 +190,7 @@ export async function renderEpisode({ f, ep, quality, castImgs, WORK_DIR, pubUrl
   const shots = ep.script.shots.slice(0, Math.max(1, Math.round((f.ep_len || 60) / SHOT_SEC)));
   const plan = planShots(shots, q, f.lang);
   const used = { key: 0, i2v: 0, lipSec: 0, cineSec: 0, avSec: 0, avFail: 0 };
+  let falDown = false; // fal เครดิตหมดระหว่างทำ → หนังโรงสลับช็อตพูดไป Seedance (OpenRouter) แทน
   try {
     // 1) ภาพหลัก: รอบแรกวาดช็อตแรกของแต่ละฉากพร้อมกัน → รอบสองวาดช็อตที่เหลือพร้อมกัน โดยอ้างอิงภาพแรกของฉากนั้น (ต่อเนื่องแต่เร็ว)
     const keys = new Array(shots.length); let kd = 0;
@@ -238,7 +239,7 @@ Adults only for any romance. No text, no subtitles, no logos, no watermark.`;
         vSecVoice = sp / k + 0.2;
       }
       let avDone = false;
-      if (plan[i] === 'talk' && voice) {
+      if (plan[i] === 'talk' && voice && !falDown) {
         // AI Avatar: เสียงเติมเงียบให้ครบช็อต → ตัวละครพูดแล้วนิ่งฟังตามธรรมชาติ
         try {
           const pad = T('.mp3');
@@ -252,10 +253,11 @@ Adults only for any romance. No text, no subtitles, no logos, no watermark.`;
           avDone = true;
         } catch (e) {
           used.avFail++; log('film avatar fallback', id, i + 1, e.message.slice(0, 160));
-          if (/exhausted balance|locked/i.test(e.message)) throw e;
+          // fal เครดิตหมด: หนังโรงที่มี OpenRouter → ช็อตพูดใช้ Seedance + พากย์ทับแทน งานไม่ล้ม
+          if (/exhausted balance|locked/i.test(e.message)) { if (cine && cineOR()) falDown = true; else throw e; }
         }
       }
-      if (avDone) { /* ได้วิดีโอพูดแล้ว */ } else if (plan[i] === 'motion' && cine) {
+      if (avDone) { /* ได้วิดีโอพูดแล้ว */ } else if (cine && (plan[i] === 'motion' || (plan[i] === 'talk' && cineOR()))) {
         // Seedance 2.5: ภาพแรก = ภาพหลักของช็อต · มีเสียงฉากในตัว (และบทพูดถ้าเป็นโหมด native)
         const v0 = T('.mp4');
         const talk = s.speaker && s.line;
@@ -293,14 +295,17 @@ Adults only for any romance. No text, no subtitles, no logos, no watermark.`;
       else if (voice) {
         audio = voice; aSec = lineSec = vSecVoice;
         // สำรอง: AI Avatar ไม่สำเร็จ → ขยับปากบนวิดีโอเดิม (ลองซ้ำ 1 ครั้ง)
-        if (!avDone && isTalk(s)) {
+        if (!avDone && isTalk(s) && !falDown) {
           for (let t = 0; t < 2; t++) {
             try {
               const mp3 = T('.mp3'); await ffL(['-i', audio, '-af', `apad=whole_dur=${SHOT_SEC}`, '-ac', '1', '-ar', '44100', '-b:a', '128k', mp3]);
               const ls = await V.falRun(V.KLING_LIPSYNC_MODEL(), { video_url: pubUrl(v1), audio_url: pubUrl(mp3) });
               used.lipSec += SHOT_SEC;
               const lv = T('.mp4'); await V.download(ls.video.url, lv); vid = lv; break;
-            } catch (e) { log('film lipsync fail', id, i + 1, t, e.message.slice(0, 160)); if (/exhausted balance|locked/i.test(e.message)) throw e; }
+            } catch (e) {
+              log('film lipsync fail', id, i + 1, t, e.message.slice(0, 160));
+              if (/exhausted balance|locked/i.test(e.message)) { if (cine && cineOR()) { falDown = true; break; } throw e; }
+            }
           }
         }
       }

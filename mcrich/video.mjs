@@ -907,7 +907,7 @@ export const _ttsTest = { gapsOf, squeezeGaps };
 
 // ---------- OpenRouter (วิดีโอ: Seedance 2.5 Flash ฯลฯ ราคาถูกกว่า fal) ----------
 // จำงานวิดีโอที่ส่งไปแล้ว (ต่อช็อต) ไว้ 23 ชม. → กด "ลองใหม่" แล้วใช้คลิปเดิมที่จ่ายเงินไปแล้วได้ ไม่ถูกหักซ้ำ
-const OR_CACHE = () => path.join(process.env.DATA_DIR || '/data', 'or-video-cache.json');
+const OR_CACHE = () => path.join(process.env.DATA_DIR || '/data/mcrich', 'or-video-cache.json');
 const orCache = { get(k) { try { const m = JSON.parse(fs.readFileSync(OR_CACHE(), 'utf8')); const x = m[k]; return x && Date.now() - x.at < 23 * 3600e3 ? x.id : null; } catch { return null; } },
   set(k, id) { try { let m = {}; try { m = JSON.parse(fs.readFileSync(OR_CACHE(), 'utf8')); } catch {} const now = Date.now(); for (const [kk, v] of Object.entries(m)) if (now - v.at > 24 * 3600e3) delete m[kk]; if (id) m[k] = { id, at: now }; else delete m[k]; fs.writeFileSync(OR_CACHE(), JSON.stringify(m)); } catch {} } };
 const OR_URL = () => (process.env.OPENROUTER_URL || 'https://openrouter.ai/api/v1').replace(/\/+$/, '');

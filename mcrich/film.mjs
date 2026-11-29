@@ -305,7 +305,7 @@ Adults only for any romance. No text, no subtitles, no logos, no watermark.`;
           await ffL(['-i', v0, '-an', '-vf', 'scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,fps=30', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '17', '-preset', 'veryfast', v1]);
           avDone = true;
         } catch (e) {
-          used.avFail++; log('film talk fail', id, i + 1, e.message.slice(0, 200));
+          used.avFail++; used.talkErr = used.talkErr || e.message.slice(0, 220); log('film talk fail', id, i + 1, e.message.slice(0, 300));
           if (/exhausted balance|locked/i.test(e.message)) falDown = true;
         }
       }
@@ -322,7 +322,7 @@ Adults only for any romance. No text, no subtitles, no logos, no watermark.`;
     });
     // ช็อตพูดเกินครึ่งทำไม่ได้ (ไม่มีปากขยับ) → ไม่คุ้มดาว ให้ล้มคืนดาวดีกว่าส่งงานไม่ครบ
     const talks = plan.filter((m) => m === 'talk').length;
-    if (talks && used.talkMissing * 2 > talks) throw new Error(`film talk failed ${used.talkMissing}/${talks} shots`);
+    if (talks && used.talkMissing * 2 > talks) throw new Error(`film talk failed ${used.talkMissing}/${talks} shots · ${used.talkErr || ''}`);
 
     // 3) เสียงบรรยากาศ: ช็อตที่ยังไม่มี → ใช้ของฉากเดียวกัน → ฉากไหนไม่มีเลย สร้างวิดีโอสั้น 480p เอาแค่เสียง (ถูก)
     const needAmb = [...new Set(clips.filter((c) => !c.sfx && !ambOf[c.scene]).map((c) => c.scene))];

@@ -1849,12 +1849,12 @@ async function worksView() {
   if (total && !items.length) { $('#wl').innerHTML = `<p class="muted">ยังไม่มีผลงาน${WF.kind === 'video' ? 'วิดีโอ' : 'ภาพ'}</p>`; return; }
   if (!items.length) { $('#wl').outerHTML = richState('create', 'ยังไม่มีผลงาน', `มีภาพฟรีให้ ${ME.freeImages.today + ME.freeImages.welcome} ภาพ ลองสร้างชิ้นแรกกับริชเลย`, '<a class="btn cta" href="#create?new=1">สร้างผลงานแรก</a>'); return; }
   $('#wl').innerHTML = items.map((w) => `<a class="wcard" href="#work?id=${w.id}">
-    <div class="wthumb">${w.files[0] ? `<img src="${w.files[0].thumb}" alt="" loading="lazy">` : `<span class="muted">${w.purged ? 'ไฟล์ถูกลบแล้ว' : WSTAT[w.status]?.[0] || ''}</span>`}
+    <div class="wthumb">${w.files[0] ? `<img src="${w.files[0].thumb}" alt="" loading="lazy">` : ['queued', 'working'].includes(w.status) ? `<span class="ld-logo">${RICH('head', 56)}</span>` : w.status === 'failed' ? '<span style="font-size:34px" aria-hidden="true">⚠️</span>' : `<span class="muted">${w.purged ? 'ไฟล์ถูกลบแล้ว' : WSTAT[w.status]?.[0] || ''}</span>`}
       ${w.kind === 'video' ? '<span class="cnt">▶ คลิป</span>' : w.files.length > 1 ? `<span class="cnt">${w.files.length}</span>` : ''}</div>
-    <b style="font-size:14px;line-height:1.3">${esc(w.title)}</b>
+    <b style="font-size:14px;line-height:1.3">${esc(w.title)}</b>${w.status === 'failed' && w.error ? `<span class="muted" style="font-size:12px;line-height:1.35;color:var(--bad)">${esc(String(w.error).slice(0, 70))}</span>` : ''}
     <span class="row between"><span class="badge ${WSTAT[w.status]?.[1]}">${WSTAT[w.status]?.[0]}</span>
       <span class="muted">${w.purged ? 'หมดอายุ' : Object.keys(w.posted || {}).length ? `โพสต์ ${Object.keys(w.posted).length} ที่` : `เหลือ ${daysLeft(w.expiresAt)} วัน`}</span></span></a>`).join('');
-  if (items.some((w) => ['queued', 'working'].includes(w.status))) setTimeout(() => { if (location.hash.startsWith('#works')) worksView().catch(() => {}); }, 5000);
+  if (items.some((w) => ['queued', 'working'].includes(w.status))) setTimeout(() => { if (location.hash.startsWith('#works')) { const y = window.scrollY; worksView().then(() => window.scrollTo(0, y)).catch(() => {}); } }, 5000);
 }
 
 // ผลแกะคลิป: พรอมต์ทีละฉาก (ฉบับเดิม / ฉบับมีอวตาร) + ภาพฉาก + เคล็ดลับ + ปุ่มไป Google Flow
@@ -1913,6 +1913,8 @@ async function workView(qs) {
         return setTimeout(poll, Date.now() - t0 > 60000 ? 5000 : 2500);
       }
       ME = await api('api/me').catch(() => ME);
+      // งานล้ม → กลับหน้า "ผลงาน" (ไม่พาไปหน้าอื่น) · กดการ์ดดูสาเหตุ/ลองใหม่ได้
+      if (w.status === 'failed') { toast(`สร้างไม่สำเร็จ${w.refunded || w.cost ? ' · คืนดาวแล้ว' : ''} — แตะการ์ดเพื่อดูสาเหตุ`); return go('works'); }
       workView(qs);
     };
     setTimeout(poll, 2500);
@@ -1997,6 +1999,7 @@ async function workView(qs) {
   }
   $('#again').onclick = () => {
     const p = w.params || {};
+    if (w.style === 'v_film' && p.filmId) return go(`film?id=${p.filmId}&ep=${p.ep || 1}`); // หนังสั้น: กลับไปหน้าถ่ายทำตอนเดิม
     VFILE = null; VFILES = []; ITEMF = [];
     D = { ...newDraft(), kind: w.kind, info: p.info || {}, count: p.count || 3, items: p.items || newDraft().items, genre: p.genre || 'inlaw', art: p.art || 'cartoon3d', scenes: p.scenes || 4, plot: p.plot || '', selfMode: p.selfMode || 'subs', videoSec: p.videoSec || 0, captionStyle: p.captionStyle || 'pop', hookText: p.hookText || '', keepAudio: p.keepAudio !== false, length: p.length || 30, voice: p.voice || '', premiumVoice: !!p.premium, formula: p.formula || '', variant: p.variant || 'random', music: p.music || 'auto', goal: p.goal, link: p.link, style: w.style, product: p.product, price: p.price, headline: p.headline, details: p.details, concepts: p.concepts || [], ratio: p.ratio, useLogo: p.useLogo, showShop: p.showShop, tone: p.tone, hashtags: p.hashtags || [], tier: w.tier, versions: w.versions, fromWork: w.id, step: 2 };
     REFS = []; REVS = []; saveDraft(); go('create');

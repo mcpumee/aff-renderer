@@ -91,15 +91,29 @@ export async function readPage(link) {
     if (t && !(/^(shopee|lazada|tiktok|tiktok shop|login|เข้าสู่ระบบ)\b/i.test(t) && t.length < 40)) break;
     out.title = '';
   }
-  out.slug = slugName(out.finalUrl) || slugName(link);
   out.ids = idsOf(out.finalUrl) || idsOf(link);
+  // ลิงก์ Affiliate ของ Shopee พาไปหน้าเปิดแอป (/opaanlp/ร้าน/สินค้า) ที่ไม่มีชื่อสินค้า → ลองหน้าสินค้ามาตรฐานแทน
+  if (!out.title && out.ids?.shop && platformOf(out.finalUrl || link) === 'shopee') {
+    const canon = `https://shopee.co.th/product/${out.ids.shop}/${out.ids.item}`;
+    out.canonical = canon;
+    for (const ua of UAS) {
+      if (Date.now() - t0 > 28000) break;
+      const got = await readOnce(canon, ua, out.chain).catch((e) => ({ error: e.message }));
+      for (const k of ['title', 'desc', 'image', 'price']) if (got[k] && !out[k]) out[k] = got[k];
+      if (got.finalUrl && got.title) out.finalUrl = got.finalUrl;
+      if (out.title && !(/^(shopee|lazada|tiktok|login|เข้าสู่ระบบ)\b/i.test(out.title) && out.title.length < 40)) break;
+      out.title = '';
+    }
+  }
+  out.slug = slugName(out.finalUrl) || slugName(link);
   return out;
 }
 /** เลขร้าน/เลขสินค้า Shopee จาก URL หลายรูปแบบ (ไว้บอก AI ว่าเป็นสินค้าตัวไหน) */
 function idsOf(u) {
   try {
     const x = decodeURIComponent(u);
-    const m = x.match(/-i\.(\d+)\.(\d+)/) || x.match(/\/product\/(\d+)\/(\d+)/) || x.match(/shopid=(\d+).*?itemid=(\d+)/i);
+    const m = x.match(/-i\.(\d+)\.(\d+)/) || x.match(/\/(?:product|opaanlp|universal-link\/product)\/(\d+)\/(\d+)/) || x.match(/shopid=(\d+).*?itemid=(\d+)/i)
+      || (/shopee/.test(new URL(u).hostname) && x.match(/\/(\d{5,})\/(\d{6,})(?:[/?#]|$)/));
     if (m) return { shop: m[1], item: m[2] };
     const lz = x.match(/-i(\d+)(?:-s(\d+))?\.html/); if (lz) return { item: lz[1] };
   } catch { /* */ }

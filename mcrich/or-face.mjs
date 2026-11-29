@@ -18,6 +18,18 @@ const dataUrl = (f) => `data:image/jpeg;base64,${fs.readFileSync(f).toString('ba
 let paid = 0;
 
 // 1) หาภาพที่โดนบล็อก (ไม่เสียเงินถ้าโดนบล็อก · ถ้าผ่านจะหยุดลองภาพนั้นทันทีไม่ได้ จึงลองแค่ส่งคำขอแล้วดูผล)
+// โหมด chain: ทดสอบ "ตัวละครจาก Seedream (ข้อความล้วน) → ใช้เป็นภาพอ้างอิงให้ Seedream วาดฉากใหม่ → Seedance"
+if (process.argv[2] === 'chain') {
+  try {
+    const base = await V.orImage({ model: 'bytedance-seed/seedream-5-0-lite', aspect: '9:16', b64: false, prompt: 'Photorealistic 9:16 portrait of a young Thai woman with long black hair in a white blouse, soft window light, plain background, no text.' });
+    paid += base.cost || 0; say('1) Seedream สร้างตัวละคร (ข้อความล้วน) สำเร็จ');
+    const scene = await V.orImage({ model: 'bytedance-seed/seedream-5-0-lite', aspect: '9:16', b64: true, refs: [base.url], prompt: 'The same woman from the reference, same face and hair, now standing in a busy Thai night market, cinematic film still, no text.' });
+    paid += scene.cost || 0; say('2) Seedream วาดฉากใหม่โดยใช้ตัวละครเดิมเป็นภาพอ้างอิง สำเร็จ');
+    const r = await vid(scene.url); paid += r.cost || 0;
+    say('✅ CHAIN ผ่าน: ตัวละครจาก Seedream ใช้ต่อเป็นฉากใหม่ได้ · Seedance รับ');
+  } catch (e) { say('❌ CHAIN ไม่ผ่าน:', short(e)); }
+  say(`รวมจ่าย $${paid.toFixed(3)}`); process.exit(0);
+}
 let blocked = null;
 // มีภาพที่หนังโรงเคยโดนบล็อกเก็บไว้ → ใช้เลย ไม่ต้องเสียเงินหา
 const bd = path.join(DATA, 'or-blocked');

@@ -1,10 +1,12 @@
 // ทดสอบว่าโมเดลวิดีโอบน OpenRouter ตัวไหน "รับภาพหน้าคนจริง" (อวตารล่าสุด) ได้ — แทน Kling ของ fal
 // แต่ละโมเดลทำคลิปสั้นที่สุด ความละเอียดต่ำสุด ไม่มีเสียง · คำขอที่โดนปฏิเสธไม่คิดเงิน
-// ประมาณเงินรวม (ถ้าผ่านทุกตัว): Kling 3.0 std 5 วิ ~$0.42 · Wan 3.0 480p 5 วิ ~$0.25 · Hailuo 3 Max 480p 6 วิ ~$0.30 ≈ $1
-// ใช้: docker exec mcrich-app node or-i2v-test.mjs            (ทดสอบทั้ง 3 ตัว)
+// ประมาณเงินรวม (ถ้าผ่านทุกตัว): Wan 3.0 / Hailuo 3 Max / Grok Imagine 480p 5 วิ ~$0.25 ต่อตัว ≈ $0.75
+// (Kling บน OpenRouter ยังไม่มีผู้ให้บริการ: 404 No endpoints)
+// ใช้: docker exec mcrich-app node or-i2v-test.mjs            (ทดสอบทุกตัว)
 //      docker exec mcrich-app node or-i2v-test.mjs alibaba/wan-3.0   (ทดสอบตัวเดียว)
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import * as V from './video.mjs';
 
 const DATA = process.env.DATA_DIR || '/data/mcrich';
@@ -17,14 +19,17 @@ const img = `data:image/jpeg;base64,${fs.readFileSync(pics[0]).toString('base64'
 say('ภาพทดสอบ (หน้าคนจริง):', path.basename(pics[0]));
 
 const ALL = [
-  { model: 'kwaivgi/kling-v3.0-std', duration: 5, resolution: '720p' },
   { model: 'alibaba/wan-3.0', duration: 5, resolution: '480p' },
-  { model: 'minimax/hailuo-3-max', duration: 6, resolution: '480p' },
+  { model: 'minimax/hailuo-3-max', duration: 5, resolution: '480p' },
+  { model: 'x-ai/grok-imagine-video', duration: 5, resolution: '480p' },
 ];
 const pick = process.argv.slice(2);
 const list = pick.length ? pick.map((m) => ALL.find((x) => x.model === m) || { model: m, duration: 5, resolution: '480p' }) : ALL;
 const prompt = 'The person slowly smiles, blinks naturally and turns the head slightly toward the camera. Subtle natural motion, soft light, cinematic, photorealistic. No text.';
 
+const PUB = String(process.env.PUBLIC_URL || '').replace(/\/+$/, '');
+// คัดลอกคลิปไปไว้ลิงก์ชั่วคราว (ชื่อสุ่ม) ให้เปิดดูจากมือถือได้ · หายเองเมื่อติดตั้งรอบหน้า
+const share = (f) => { const n = `t-${crypto.randomBytes(8).toString('hex')}.mp4`; fs.copyFileSync(f, path.join(import.meta.dirname, 'public', n)); return `${PUB}/${n}`; };
 let total = 0;
 const rows = [];
 for (const c of list) {
@@ -36,7 +41,8 @@ for (const c of list) {
     total += r.cost || 0;
     const p = await V.probe(out);
     const per = r.cost && p.sec ? r.cost / p.sec : null;
-    rows.push(`✅ ${c.model}: ผ่าน · $${r.cost ?? '?'} (${per ? `$${per.toFixed(3)}/วิ` : '-'}) · ${p.sec?.toFixed?.(1)} วิ · ${Math.round((Date.now() - t0) / 1000)} วิรอ · ${out}`);
+    const link = share(out);
+    rows.push(`✅ ${c.model}: ผ่าน · $${r.cost ?? '?'} (${per ? `$${per.toFixed(3)}/วิ` : '-'}) · ${p.sec?.toFixed?.(1)} วิ · ${Math.round((Date.now() - t0) / 1000)} วิรอ · ดูคลิป: ${link}`);
   } catch (e) {
     const m = e.message.slice(0, 200);
     rows.push(`${/real person|real-person|likeness|face/i.test(m) ? '🚫 ไม่รับหน้าคนจริง' : '❌ ล้ม'} ${c.model}: ${m}`);
@@ -46,4 +52,4 @@ for (const c of list) {
 say('===== สรุป =====');
 rows.forEach((x) => say(x));
 say(`รวมจ่ายจริง: $${total.toFixed(3)} (ตัวที่โดนปฏิเสธไม่คิดเงิน)`);
-say('ดูคลิปที่ผ่าน: เปิดหน้า แอดมิน หรือส่งไฟล์ด้านบนมาให้ดู');
+

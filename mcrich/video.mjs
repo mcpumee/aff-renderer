@@ -710,8 +710,11 @@ export async function heygenAvatar({ image, audio, outFile, motion, onStage }) {
 const FAL_KEY = () => process.env.FAL_KEY || '';
 const FALQ = () => (process.env.FAL_QUEUE_URL || 'https://queue.fal.run').replace(/\/+$/, '');
 // fal เครดิตหมด ("Exhausted balance") → ปิดงานที่ต้องใช้ fal อัตโนมัติ 30 นาที แล้วลองเปิดใหม่ (ลูกค้าไม่ต้องเจองานล้ม)
-let falLockedUntil = 0;
+// จำสถานะไว้ในไฟล์ → ติดตั้ง/รีสตาร์ตแล้วยังปิดอยู่ (ไม่ให้ลูกค้าคนแรกหลังรีสตาร์ตเจองานล้ม)
+const FAL_LOCK_FILE = () => path.join(process.env.DATA_DIR || '/data/mcrich', 'fal-lock.json');
+let falLockedUntil = (() => { try { return Number(JSON.parse(fs.readFileSync(FAL_LOCK_FILE(), 'utf8')).until) || 0; } catch { return 0; } })();
 export const falLocked = () => Date.now() < falLockedUntil;
+const setFalLock = (ms) => { falLockedUntil = ms ? Date.now() + ms : 0; try { fs.writeFileSync(FAL_LOCK_FILE(), JSON.stringify({ until: falLockedUntil })); } catch { /* */ } };
 export const klingReady = () => !!FAL_KEY() && !falLocked();
 export const heygenReady = () => !!HEYGEN_KEY();
 export const KLING_BASE_MODEL = () => process.env.KLING_BASE_MODEL || 'fal-ai/kling-video/v2.5-turbo/standard/image-to-video';
@@ -722,7 +725,7 @@ export async function falRun(model, input, { timeout = 15 * 60e3, onStatus } = {
   const j = await r.json().catch(() => ({}));
   if (!r.ok || !j.request_id) {
     const msg = `fal_submit ${r.status} ${JSON.stringify(j.detail || j).slice(0, 300)}`;
-    if (/exhausted balance|user is locked/i.test(msg)) { falLockedUntil = Date.now() + 30 * 60e3; console.log(new Date().toISOString(), 'fal locked (balance) → pause fal features 30m'); }
+    if (/exhausted balance|user is locked/i.test(msg)) { setFalLock(30 * 60e3); console.log(new Date().toISOString(), 'fal locked (balance) → pause fal features 30m'); }
     throw new Error(msg);
   }
   const st = j.status_url || `${FALQ()}/${model}/requests/${j.request_id}/status`;

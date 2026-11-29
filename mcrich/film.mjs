@@ -79,7 +79,7 @@ const SEEDREAM_MODEL = () => process.env.FILM_SEEDREAM_MODEL || 'bytedance-seed/
 const CINE_RES = () => (process.env.FILM_CINE_RES === '480p' ? '480p' : '720p');
 const cineVoice = (lang) => (['dub', 'native'].includes(process.env.FILM_CINE_VOICE) ? process.env.FILM_CINE_VOICE : lang === 'th' ? 'dub' : 'native');
 // ราคา Seedance คิดตามโทเคน: กว้าง×สูง×24fps/1024 × $0.0214/1k → 9:16 720p ≈ $0.462/วิ, 480p ≈ $0.206/วิ
-export const filmReady = () => !!KEY() && V.klingReady();
+export const filmReady = () => !!KEY() && V.motionReady();
 
 const langOf = (id) => V.AVATAR_LANGS.find((l) => l.id === id) || V.AVATAR_LANGS[0];
 const castText = (cast) => cast.map((c) => `- ${c.name} (${c.role || 'ตัวละคร'}, ${c.gender === 'male' ? 'ชาย' : 'หญิง'}): ${c.desc || ''}`).join('\n');
@@ -253,31 +253,28 @@ Adults only for any romance. No text, no subtitles, no logos, no watermark.`;
       };
       let cineStill = false, cineKling = false;
       // Kling 2.5 pro (fal) จากภาพหลักของช็อต — ใช้กับช็อตปกติเกรดโปร และเป็นตัวสำรองของหนังโรง
-      const klingShot = async (outV) => {
-        const o = await V.falRun(I2V.pro(), {
-          prompt: `${s.action}. Camera: ${s.camera}. ${s.speaker ? `${s.speaker} talks naturally, subtle lip movement.` : ''} Cinematic, consistent faces, smooth natural motion, ${s.mood} mood.`,
-          image_url: pubUrl(keys[i]), duration: '5', cfg_scale: 0.5,
-          negative_prompt: 'text, subtitles, watermark, extra limbs, distorted face, morphing, blur, low quality',
-        });
-        await V.download(o.video.url, outV);
+      // ภาพขยับ: OpenRouter (Wan) เป็นหลัก · fal (Kling) สำรอง
+      const klingShot = async (outV, tier = 'pro') => {
+        await V.i2v({ imageFile: keys[i], outFile: outV, tier, urlOf: pubUrl, duration: 5,
+          prompt: `${s.action}. Camera: ${s.camera}. ${s.speaker ? `${s.speaker} talks naturally, subtle lip movement.` : ''} Cinematic, consistent faces, smooth natural motion, ${s.mood} mood. No text, no subtitles.` });
       };
       let avDone = false;
-      if (plan[i] === 'talk' && voice && !falDown) {
+      if (plan[i] === 'talk' && voice && (V.orReady() || !falDown)) {
         // AI Avatar: เสียงเติมเงียบให้ครบช็อต → ตัวละครพูดแล้วนิ่งฟังตามธรรมชาติ
         try {
           const pad = T('.mp3');
           await ffL(['-i', voice, '-af', `apad=whole_dur=${Math.max(SHOT_SEC, vSecVoice + 0.4).toFixed(2)}`, '-ac', '1', '-ar', '44100', '-b:a', '128k', pad]);
-          const o = await V.falRun(AVATAR_MODEL[avTier(q)](), { image_url: pubUrl(keys[i]), audio_url: pubUrl(pad),
-            prompt: `${s.speaker} speaks naturally in a drama scene, ${s.mood} mood, natural blinking, subtle head and shoulder movement, small expressive gestures, cinematic, stable camera with a slow gentle push-in.` });
-          const sec = Number(o.duration) || Math.max(SHOT_SEC, vSecVoice + 0.4);
-          used.avSec += sec;
-          const v0 = T('.mp4'); await V.download(o.video.url, v0);
+          // อวตารพูด: OpenRouter (HeyGen) เป็นหลัก · fal (Kling AI Avatar) สำรอง
+          const v0 = T('.mp4');
+          const o = await V.talk({ imageFile: keys[i], audioFile: pad, outFile: v0, tier: avTier(q), urlOf: falDown ? null : pubUrl,
+            prompt: `${s.speaker} speaks naturally in a drama scene, ${s.mood} mood, natural blinking, subtle head and shoulder movement, small expressive gestures, cinematic, stable camera.` });
+          used.avSec += o.sec;
           await ffL(['-i', v0, '-an', '-vf', 'scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,fps=30', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '17', '-preset', 'veryfast', v1]);
           avDone = true;
         } catch (e) {
           used.avFail++; log('film avatar fallback', id, i + 1, e.message.slice(0, 160));
           // fal เครดิตหมด: หนังโรงที่มี OpenRouter → ช็อตพูดใช้ Seedance + พากย์ทับแทน งานไม่ล้ม
-          if (/exhausted balance|locked/i.test(e.message)) { if (cine && cineOR()) falDown = true; else throw e; }
+          if (/exhausted balance|locked/i.test(e.message)) { falDown = true; if (!V.orReady() && !(cine && cineOR())) throw e; }
         }
       }
       if (avDone) { /* ได้วิดีโอพูดแล้ว */ } else if (cine && (plan[i] === 'motion' || (plan[i] === 'talk' && cineOR()))) {
@@ -297,7 +294,7 @@ Adults only for any romance. No text, no subtitles, no logos, no watermark.`;
             log('film cine face blocked', id, i + 1);
             try { const bd = path.join(path.dirname(WORK_DIR), 'or-blocked'); fs.mkdirSync(bd, { recursive: true }); fs.copyFileSync(keys[i], path.join(bd, `f${id}-s${i + 1}.jpg`)); } catch {}
             let ok = false;
-            if (!falDown && V.klingReady()) {
+            if (V.orReady() || (!falDown && V.klingReady())) {
               try { await klingShot(v0); ok = true; used.cineKling++; } catch (e2) {
                 log('film cine kling fallback fail', id, i + 1, e2.message.slice(0, 120));
                 if (/exhausted balance|locked/i.test(e2.message)) falDown = true;
@@ -322,13 +319,8 @@ Adults only for any romance. No text, no subtitles, no logos, no watermark.`;
         }
       } else if (plan[i] === 'motion' || (plan[i] === 'talk' && q !== 'std')) {
         const v0 = T('.mp4');
-        const o = await V.falRun(I2V[q === 'cine' ? 'pro' : q](), {
-          prompt: `${s.action}. Camera: ${s.camera}. ${s.speaker ? `${s.speaker} talks naturally, subtle lip movement.` : ''} Cinematic, consistent faces, smooth natural motion, ${s.mood} mood.`,
-          image_url: pubUrl(keys[i]), duration: '5', cfg_scale: 0.5,
-          negative_prompt: 'text, subtitles, watermark, extra limbs, distorted face, morphing, blur, low quality',
-        });
+        await klingShot(v0, q === 'std' ? 'std' : 'pro');
         used.i2v++;
-        await V.download(o.video.url, v0);
         await ffL(['-i', v0, '-an', '-vf', 'scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,fps=30', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '18', '-preset', 'veryfast', v1]);
       } else await stillShot();
       let vid = v1, audio = null, aSec = 0, lineSec = 0;
@@ -336,7 +328,7 @@ Adults only for any romance. No text, no subtitles, no logos, no watermark.`;
       else if (voice) {
         audio = voice; aSec = lineSec = vSecVoice;
         // สำรอง: AI Avatar ไม่สำเร็จ → ขยับปากบนวิดีโอเดิม (ลองซ้ำ 1 ครั้ง)
-        if (!avDone && isTalk(s) && !falDown) {
+        if (!avDone && isTalk(s) && !falDown && V.klingReady()) {
           for (let t = 0; t < 2; t++) {
             try {
               const mp3 = T('.mp3'); await ffL(['-i', audio, '-af', `apad=whole_dur=${SHOT_SEC}`, '-ac', '1', '-ar', '44100', '-b:a', '128k', mp3]);
@@ -345,7 +337,7 @@ Adults only for any romance. No text, no subtitles, no logos, no watermark.`;
               const lv = T('.mp4'); await V.download(ls.video.url, lv); vid = lv; break;
             } catch (e) {
               log('film lipsync fail', id, i + 1, t, e.message.slice(0, 160));
-              if (/exhausted balance|locked/i.test(e.message)) { if (cine && cineOR()) { falDown = true; break; } throw e; }
+              if (/exhausted balance|locked/i.test(e.message)) { falDown = true; if (V.orReady() || (cine && cineOR())) break; throw e; }
             }
           }
         }

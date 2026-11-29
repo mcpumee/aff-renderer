@@ -480,7 +480,7 @@ export function registerCreate(app, { q, pool, auth, wrap, log, DATA_DIR, me, ra
       const lang = V.AVATAR_LANGS.some((l) => l.id === b.lang) ? b.lang : 'th';
       const length = V.AVATAR_PRICE[Number(b.length)] ? Number(b.length) : 30;
       // มาตรฐาน (Kling) หรือ พรีเมียม (HeyGen) ตามที่ระบบพร้อม
-      const quality = (b.quality === 'pro' && V.heygenReady()) || !V.klingReady() ? 'pro' : 'std';
+      const quality = (b.quality === 'pro' && V.heygenReady()) || !V.talkReady() ? 'pro' : 'std';
       const own = b.scriptMode === 'own';
       const script = own ? V.splitScript(clean(b.script, 2000)) : [];
       Object.assign(p, { avatarId: Math.max(0, Number(b.avatarId) || 0), lang, length, quality, scriptMode: own ? 'own' : 'ai', script, subs: b.subs !== false,
@@ -517,7 +517,7 @@ export function registerCreate(app, { q, pool, auth, wrap, log, DATA_DIR, me, ra
       p.goal = 'content';
       p.length = V.SERIES_LEN[p.scenes];
       const cS = checkContent({ product: p.product, plot: p.plot });
-      p.motion = !!b.motion && V.klingReady() && !!pubUrl;
+      p.motion = !!b.motion && (V.orReady() || (V.klingReady() && !!pubUrl));
       const cost = V.SERIES_PRICE[p.scenes] + (p.motion ? V.SERIES_MOTION[p.scenes].price : 0);
       return { video: true, style, tier: { id: 'series', free: false, stars: cost }, versions: 1, p, cost, ...cS };
     }
@@ -570,10 +570,10 @@ export function registerCreate(app, { q, pool, auth, wrap, log, DATA_DIR, me, ra
         music: V.MUSIC,
         remix: { prices: RX.REMIX_PRICE, modes: RX.AVATAR_MODES, maxSec: RX.REMIX_MAX_SEC, flow: RX.FLOW_URL },
         lengths: V.LENGTHS, prices: V.VIDEO_PRICE, premiumExtra: V.PREMIUM_VOICE_EXTRA,
-        genres: V.GENRES, art: V.ART.map(({ id, label }) => ({ id, label })), dramaPrices: V.DRAMA_PRICE, seriesGenres: V.SERIES_GENRES, seriesPrices: V.SERIES_PRICE, seriesMotion: V.klingReady() && pubUrl ? V.SERIES_MOTION : null, seriesLen: V.SERIES_LEN,
+        genres: V.GENRES, art: V.ART.map(({ id, label }) => ({ id, label })), dramaPrices: V.DRAMA_PRICE, seriesGenres: V.SERIES_GENRES, seriesPrices: V.SERIES_PRICE, seriesMotion: V.orReady() || (V.klingReady() && pubUrl) ? V.SERIES_MOTION : null, seriesLen: V.SERIES_LEN,
         motionPresets: V.MOTION_PRESETS.map(({ id, label, desc }) => ({ id, label, desc })), motionPrice: V.MOTION_PRICE.std,
         film: { ready: FM.filmReady(), prices: FM.filmPrices() },
-        avatar: { ready: V.avatarReady(), std: V.klingReady(), pro: V.heygenReady(), prices: V.AVATAR_PRICE, proPrices: V.AVATAR_PRO_PRICE, langs: V.AVATAR_LANGS.map(({ id, label, cps }) => ({ id, label, cps })), designPrice: V.AVATAR_DESIGN_PRICE.std },
+        avatar: { ready: V.avatarReady(), std: V.talkReady(), pro: V.heygenReady(), prices: V.AVATAR_PRICE, proPrices: V.AVATAR_PRO_PRICE, langs: V.AVATAR_LANGS.map(({ id, label, cps }) => ({ id, label, cps })), designPrice: V.AVATAR_DESIGN_PRICE.std },
         captionStyles: V.CAPTION_STYLES, selfMaxSec: V.SELF_MAX_SEC, selfPrices: { subs: [V.selfPrice(60, 'subs'), V.selfPrice(120, 'subs'), V.selfPrice(180, 'subs')], voiceExtra: 5 },
         voices: V.VOICES.map(({ id, label, gender }) => ({ id, label, gender })),
         premiumVoices: V.premiumReady() ? V.EL_VOICES.map(({ id, label, gender }) => ({ id, label, gender })) : [],
@@ -1562,10 +1562,17 @@ ${art === 'real' ? 'Lighting: soft even key light, natural skin texture with por
     const raw = path.join(WORK_DIR, `${base}-raw.mp4`);
     const img = await sharp(avFile).rotate().jpeg({ quality: 92 }).toBuffer();
     let pct = 25; const tk = setInterval(() => { pct = Math.min(p.subs ? 78 : 92, pct + 1); stage('อวตารกำลังพูด (สร้างวิดีโอ)', pct); }, 8000);
-    const useKling = p.quality !== 'pro' && V.klingReady() && pubUrl;
+    // มาตรฐาน: OpenRouter (HeyGen Avatar 6 Turbo) → ไม่มีค่อยใช้ Kling (fal) · พรีเมียม: HeyGen ตรง (ถ้ามีคีย์) หรือ HeyGen Avatar 6 ผ่าน OpenRouter
+    const useOR = V.orReady() && !(p.quality === 'pro' && V.heygenDirect());
+    const useKling = !useOR && p.quality !== 'pro' && V.klingReady() && pubUrl;
     try {
       stage('อวตารกำลังพูด (สร้างวิดีโอ)', 25);
-      if (useKling) {
+      if (useOR) {
+        const wav = path.join(WORK_DIR, `${base}-voice.wav`);
+        fs.writeFileSync(wav, audio);
+        try { await V.talk({ imageFile: avFile, audioFile: wav, outFile: raw, tier: p.quality === 'pro' ? 'pro' : 'std', urlOf: V.klingReady() ? pubUrl : null }); }
+        finally { fs.rm(wav, { force: true }, () => {}); }
+      } else if (useKling) {
         // วิดีโอฐานของอวตาร: สร้างครั้งแรกครั้งเดียว แล้วใช้ซ้ำ
         let base = av.motion_file && path.join(AV_DIR, path.basename(av.motion_file));
         if (!base || !fs.existsSync(base)) {
@@ -1578,7 +1585,7 @@ ${art === 'real' ? 'Lighting: soft even key light, natural skin texture with por
       } else await V.heygenAvatar({ image: img, audio, outFile: raw });
     }
     catch (e) {
-      log(`avatar ${useKling ? 'kling' : 'heygen'} fail`, w.id, e.message.slice(0, 300)); fs.rm(raw, { force: true }, () => {});
+      log(`avatar ${useOR ? 'openrouter' : useKling ? 'kling' : 'heygen'} fail`, w.id, e.message.slice(0, 300)); fs.rm(raw, { force: true }, () => {});
       if (/exhausted balance|user is locked|insufficient|billing|fal_submit 40[23]|credit/i.test(e.message)) return fail('ระบบอวตารไม่พร้อมชั่วคราว (เครดิตผู้ให้บริการ AI หมด) แจ้งแอดมินแล้ว · คืนดาวแล้ว');
       if (!/moderation|policy|safety|face|celebr|nsfw|content/i.test(e.message)) return fail('สร้างวิดีโออวตารไม่สำเร็จ ลองใหม่อีกครั้ง · คืนดาวแล้ว');
       const why = await explainRefusal({ fields: { script: lines, product: p.product, details: p.details }, refs: [img], what: 'talking avatar video', aiText: e.message });
@@ -1702,13 +1709,9 @@ ${art === 'real' ? 'Lighting: soft even key light, natural skin texture with por
     const moving = new Array(files.length).fill(null);
     const motionJob = !p.motion ? Promise.resolve() : Promise.all(V.motionPick(files.length, V.SERIES_MOTION[p.scenes]?.n || 2).map(async (i) => {
       try {
-        const o = await V.falRun(process.env.FILM_I2V_STD || 'fal-ai/kling-video/v2.5-turbo/standard/image-to-video', {
-          image_url: pubUrl(files[i]), duration: '5',
-          prompt: `${art.prompt}. ${d.scenes[i].scene}. The characters move naturally and expressively doing the action in the scene (hands working, small gestures, facial expression changes), subtle ambient motion, gentle slow camera push-in. Keep exactly the same art style, characters and background. No text.`,
-          negative_prompt: 'text, subtitles, watermark, style change, morphing faces, extra limbs',
-        });
         const f = path.join(WORK_DIR, `tmp-${w.id}-mv${i}.mp4`);
-        await V.download(o.video.url, f);
+        await V.i2v({ imageFile: files[i], outFile: f, duration: 5, urlOf: pubUrl, negative: 'text, subtitles, watermark, style change, morphing faces, extra limbs',
+          prompt: `${art.prompt}. ${d.scenes[i].scene}. The characters move naturally and expressively doing the action in the scene (hands working, small gestures, facial expression changes), subtle ambient motion, gentle slow camera push-in. Keep exactly the same art style, characters and background. No text.` });
         moving[i] = f;
       } catch (e) { log('series motion fail', w.id, i, e.message.slice(0, 160)); }
     }));

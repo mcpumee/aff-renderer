@@ -610,7 +610,7 @@ Dramatic composition, expressive faces. No text, no letters, no subtitles, no wa
 // ---------- อวตารพูดได้ (ภาพอวตาร + เสียง AI → HeyGen ขยับปาก) ----------
 const HEYGEN = () => (process.env.HEYGEN_URL || 'https://api.heygen.com').replace(/\/+$/, '');
 const HEYGEN_KEY = () => process.env.HEYGEN_API_KEY || '';
-export const avatarReady = () => !!HEYGEN_KEY() || klingReady();
+export const avatarReady = () => !!HEYGEN_KEY() || orReady() || klingReady();
 // มาตรฐาน = Kling (ถูก) · พรีเมียม = HeyGen (ท่าทางเป็นธรรมชาติกว่า)
 export const AVATAR_PRICE = { 15: 19, 30: 29, 60: 49 };
 export const AVATAR_PRO_PRICE = { 15: 45, 30: 75, 60: 140 };
@@ -716,7 +716,8 @@ let falLockedUntil = (() => { try { return Number(JSON.parse(fs.readFileSync(FAL
 export const falLocked = () => Date.now() < falLockedUntil;
 const setFalLock = (ms) => { falLockedUntil = ms ? Date.now() + ms : 0; try { fs.writeFileSync(FAL_LOCK_FILE(), JSON.stringify({ until: falLockedUntil })); } catch { /* */ } };
 export const klingReady = () => !!FAL_KEY() && !falLocked();
-export const heygenReady = () => !!HEYGEN_KEY();
+export const heygenReady = () => !!HEYGEN_KEY() || orReady(); // พรีเมียม: HeyGen ตรง หรือ HeyGen Avatar 6 ผ่าน OpenRouter
+export const heygenDirect = () => !!HEYGEN_KEY();
 export const KLING_BASE_MODEL = () => process.env.KLING_BASE_MODEL || 'fal-ai/kling-video/v2.5-turbo/standard/image-to-video';
 export const KLING_LIPSYNC_MODEL = () => process.env.KLING_LIPSYNC_MODEL || 'fal-ai/kling-video/lipsync/audio-to-video';
 export async function falRun(model, input, { timeout = 15 * 60e3, onStatus } = {}) {
@@ -923,7 +924,7 @@ const orCache = { get(k) { try { const m = JSON.parse(fs.readFileSync(OR_CACHE()
 const OR_URL = () => (process.env.OPENROUTER_URL || 'https://openrouter.ai/api/v1').replace(/\/+$/, '');
 export const orReady = () => !!process.env.OPENROUTER_API_KEY;
 /** สร้างวิดีโอจากภาพแรก → ดาวน์โหลดลง outFile · คืน { file, cost } (cost = เงินจริงที่ OpenRouter คิด) */
-export async function orVideo({ model, prompt, imageUrl, duration = 5, resolution = '720p', aspect = '9:16', audio = false, outFile, timeoutMs = 15 * 60e3, cacheKey = '' }) {
+export async function orVideo({ model, prompt, imageUrl, duration = 5, resolution = '720p', aspect = '9:16', audio = false, outFile, timeoutMs = 15 * 60e3, cacheKey = '', refs = null }) {
   const H = { authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`, 'content-type': 'application/json', 'x-title': 'Mc Rich' };
   // เคยส่งช็อตนี้แล้ว (ลองใหม่) → เช็กงานเดิมก่อน ถ้ายังใช้ได้ไม่ต้องจ่ายใหม่
   const prevId = cacheKey && orCache.get(cacheKey);
@@ -936,7 +937,8 @@ export async function orVideo({ model, prompt, imageUrl, duration = 5, resolutio
     orCache.set(cacheKey, null);
   }
   const r = await fetch(`${OR_URL()}/videos`, { method: 'POST', headers: H, signal: AbortSignal.timeout(60000),
-    body: JSON.stringify({ model, prompt, duration: Number(duration), resolution, aspect_ratio: aspect, generate_audio: !!audio,
+    // refs = input_references (เช่น อวตารพูด: ภาพ + เสียง) · รุ่นนี้กำหนดความยาว/สัดส่วนตามสื่อที่ส่งไปเอง
+    body: JSON.stringify(refs ? { model, prompt, resolution, input_references: refs } : { model, prompt, duration: Number(duration), resolution, aspect_ratio: aspect, generate_audio: !!audio,
       ...(imageUrl ? { frame_images: [{ type: 'image_url', image_url: { url: imageUrl }, frame_type: 'first_frame' }] } : {}) }) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok || !j.id) { const e = new Error(`openrouter ${r.status} ${j.error?.message || j.error || ''}`.trim()); e.status = r.status; throw e; }
@@ -977,6 +979,68 @@ export async function orImage({ model = 'bytedance-seed/seedream-5-0-lite', prom
   const url = d0.b64_json ? `data:${d0.media_type || 'image/png'};base64,${d0.b64_json}` : d0.url;
   if (!r.ok || !url) { const e = new Error(`openrouter image ${r.status} ${j.error?.message || j.error || ''}`.trim()); e.status = r.status; throw e; }
   return { url, cost: Number(j.usage?.cost) || null };
+}
+
+// ---------- ภาพขยับ / อวตารพูด: OpenRouter เป็นหลัก · fal (Kling) เป็นสำรอง ----------
+// ทดสอบจริงแล้ว (30 พ.ย. 69): Wan 3.0 รับภาพหน้าคนจริง ~$0.03/วิ (480p) · HeyGen Avatar 6 Turbo ปากตรงเสียงไทย ~$0.05/วิ
+export const OR_I2V_MODEL = () => process.env.OR_I2V_MODEL || 'alibaba/wan-3.0';
+const OR_I2V_RES = () => process.env.OR_I2V_RES || '720p';
+export const OR_TALK_MODEL = { std: () => process.env.OR_TALK_MODEL || 'heygen/heygen-avatar-6-turbo', pro: () => process.env.OR_TALK_PRO_MODEL || 'heygen/heygen-avatar-6' };
+export const motionReady = () => orReady() || klingReady();
+export const talkReady = () => orReady() || klingReady();
+const FAL_I2V = { std: () => process.env.FILM_I2V_STD || 'fal-ai/kling-video/v2.5-turbo/standard/image-to-video', pro: () => process.env.FILM_I2V_PRO || 'fal-ai/kling-video/v2.5-turbo/pro/image-to-video' };
+const FAL_TALK = { std: () => process.env.FILM_AVATAR_STD || 'fal-ai/kling-video/ai-avatar/v2/standard', pro: () => process.env.FILM_AVATAR_PRO || 'fal-ai/kling-video/ai-avatar/v2/pro' };
+// ภาพ → data URL (ย่อให้ไม่เกิน 1080x1920 เพื่อส่งเร็ว)
+async function imgData(file) {
+  const sharp = (await import('sharp')).default;
+  const b = await sharp(file).rotate().resize({ width: 1080, height: 1920, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 90 }).toBuffer();
+  return `data:image/jpeg;base64,${b.toString('base64')}`;
+}
+const tmpOf = (outFile, ext) => `${outFile}.${Math.random().toString(36).slice(2, 8)}${ext}`;
+/** ภาพนิ่ง → วิดีโอขยับ · imageFile = ไฟล์ภาพในเครื่อง · urlOf = ฟังก์ชันทำลิงก์สาธารณะ (ใช้ตอนถอยไป fal) */
+export async function i2v({ imageFile, prompt, duration = 5, outFile, tier = 'std', urlOf, negative = '', cacheKey = '' }) {
+  let orErr = null;
+  if (orReady()) {
+    try {
+      const r = await orVideo({ model: OR_I2V_MODEL(), prompt, imageUrl: await imgData(imageFile), duration, resolution: OR_I2V_RES(), aspect: '9:16', audio: false, outFile, cacheKey });
+      return { file: outFile, by: 'openrouter', cost: r.cost };
+    } catch (e) { orErr = e; console.log(new Date().toISOString(), 'i2v openrouter fail → fal', e.message.slice(0, 200)); }
+  }
+  if (!klingReady() || !urlOf) throw orErr || new Error('i2v_not_ready');
+  const o = await falRun(FAL_I2V[tier === 'pro' ? 'pro' : 'std'](), { prompt, image_url: urlOf(imageFile), duration: String(duration >= 8 ? 10 : 5), cfg_scale: 0.5,
+    negative_prompt: negative || 'text, subtitles, watermark, extra limbs, distorted face, morphing, blur, low quality' });
+  await download(o.video.url, outFile);
+  return { file: outFile, by: 'fal' };
+}
+/** ภาพคน + เสียงพูด → วิดีโอพูดปากตรงเสียง · ใส่เสียงต้นฉบับทับตอนท้าย (คลิปสั้นกว่าเสียง → ค้างเฟรมสุดท้าย ไม่ตัดคำท้าย)
+ *  audioFile = ไฟล์เสียง (wav/mp3) · คืน { file, sec, by } */
+export async function talk({ imageFile, audioFile, outFile, prompt, tier = 'std', urlOf, cacheKey = '' }) {
+  const tmp = [];
+  const T = (ext) => { const f = tmpOf(outFile, ext); tmp.push(f); return f; };
+  try {
+    const aSec = (await probe(audioFile)).sec || 0;
+    const mp3 = T('.mp3');
+    await ff(['-i', audioFile, '-af', 'apad=pad_dur=0.6', '-ac', '1', '-ar', '44100', '-b:a', '128k', mp3]);
+    const raw = T('.mp4');
+    let by = '', orErr = null;
+    if (orReady()) {
+      try {
+        await orVideo({ model: OR_TALK_MODEL[tier === 'pro' ? 'pro' : 'std'](), prompt: prompt || 'Speaks warmly and naturally to the camera, small nods, natural blinking. Keep the same face, hair and outfit.',
+          resolution: '1080p', outFile: raw, cacheKey,
+          refs: [{ type: 'image_url', image_url: { url: await imgData(imageFile) } }, { type: 'audio_url', audio_url: { url: `data:audio/mpeg;base64,${fs.readFileSync(mp3).toString('base64')}` } }] });
+        by = 'openrouter';
+      } catch (e) { orErr = e; console.log(new Date().toISOString(), 'talk openrouter fail → fal', e.message.slice(0, 200)); }
+    }
+    if (!by) {
+      if (!klingReady() || !urlOf) throw orErr || new Error('talk_not_ready');
+      const o = await falRun(FAL_TALK[tier === 'pro' ? 'pro' : 'std'](), { image_url: urlOf(imageFile), audio_url: urlOf(mp3), prompt: prompt || 'natural presenter talking to the camera' });
+      await download(o.video.url, raw); by = 'fal';
+    }
+    const sec = Math.max(aSec, 0.5);
+    await ff(['-i', raw, '-i', audioFile, '-filter_complex', '[0:v]tpad=stop_mode=clone:stop_duration=3,scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,fps=30,format=yuv420p[v]',
+      '-map', '[v]', '-map', '1:a:0', '-t', sec.toFixed(3), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-c:a', 'aac', '-b:a', '160k', '-ar', '48000', outFile], 300000);
+    return { file: outFile, sec, by };
+  } finally { tmp.forEach((f) => fs.rm(f, { force: true }, () => {})); }
 }
 
 // ---------- ต่อหลายคลิป (เช่น คลิปจาก Google Flow ทีละ 8 วิ) ----------

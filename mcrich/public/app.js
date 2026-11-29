@@ -2766,3 +2766,35 @@ document.addEventListener('click', (e) => {
 });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 fetch('api/config').then((r) => r.json()).then((c) => { CFG = c; }).catch(() => {}).finally(route);
+
+// ---------- ไอคอนกำลังโหลดบนปุ่ม (ใช้ทุกปุ่มอัตโนมัติ) ----------
+// ปุ่มที่ถูกปิดชั่วคราวและข้อความบอกว่า "กำลัง…" / "…" → ใส่หุ่นริชเต้นนำหน้า · กลับมาใช้ได้ → เอาออก
+(() => {
+  const BUSY = /กำลัง|…|\.\.\.|รอสักครู่|อัปโหลด/;
+  const mark = (b) => {
+    const has = b.querySelector(':scope > .busy-ico');
+    const want = b.disabled && BUSY.test(b.textContent || '');
+    if (want && !has) { const s = document.createElement('span'); s.className = 'busy-ico'; s.setAttribute('aria-hidden', 'true'); s.innerHTML = RICH('head', 22); b.prepend(s); b.setAttribute('aria-busy', 'true'); }
+    else if (!want && has) { has.remove(); b.removeAttribute('aria-busy'); }
+  };
+  let raf = 0;
+  const scan = () => { raf = 0; document.querySelectorAll('button').forEach(mark); };
+  new MutationObserver(() => { if (!raf) raf = requestAnimationFrame(scan); })
+    .observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['disabled'] });
+})();
+
+// ---------- เมนูล่าง: เลื่อนลง = ซ่อน · เลื่อนขึ้น = โผล่ ----------
+(() => {
+  let lastY = window.scrollY, ticking = false;
+  const run = () => {
+    ticking = false;
+    const y = window.scrollY, nav = document.querySelector('nav.tab');
+    if (!nav) { lastY = y; return; }
+    const dy = y - lastY;
+    if (y < 60 || dy < -6) nav.classList.remove('hide');           // ใกล้บนสุด หรือเลื่อนขึ้น
+    else if (dy > 8 && !document.activeElement?.matches('input,textarea,select')) nav.classList.add('hide'); // เลื่อนลง (ไม่ซ่อนตอนกำลังพิมพ์)
+    if (Math.abs(dy) > 6) lastY = y;
+  };
+  window.addEventListener('scroll', () => { if (!ticking) { ticking = true; requestAnimationFrame(run); } }, { passive: true });
+  window.addEventListener('hashchange', () => document.querySelector('nav.tab')?.classList.remove('hide'));
+})();

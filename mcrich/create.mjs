@@ -1444,6 +1444,7 @@ ${art === 'real' ? 'Lighting: soft even key light, natural skin texture with por
         return fail(`AI ไม่สร้างภาพช็อตที่ ${e.shot}${why ? ` · ${why.replace('รูปที่แนบ', 'รูปนักแสดง')}` : ' ลองแก้ฉาก/บทของช็อตนี้'} · คืนดาวแล้ว`);
       }
       if (/exhausted balance|user is locked|insufficient|billing|fal_submit 40[23]/i.test(e.message)) return fail('ระบบถ่ายทำไม่พร้อมชั่วคราว (เครดิตผู้ให้บริการ AI หมด) แจ้งแอดมินแล้ว · คืนดาวแล้ว');
+      if (/real person|real-person/i.test(e.message)) return fail('ระบบวิดีโอไม่รับภาพหน้าคนเหมือนจริงบางช็อต ลองใหม่อีกครั้ง หรือเลือกเกรดโปรแทน · คืนดาวแล้ว');
       return fail(/safety|policy|nsfw|content/i.test(e.message) ? 'AI ไม่รับบางฉากในตอนนี้ ลองปรับฉากที่รุนแรง/วาบหวิว · คืนดาวแล้ว' : 'สร้างตอนนี้ไม่สำเร็จ ลองใหม่อีกครั้ง · คืนดาวแล้ว');
     }
     const base = `${w.user_id}-${w.id}-f-${rand(6).toLowerCase()}`;

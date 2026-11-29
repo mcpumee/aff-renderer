@@ -117,6 +117,9 @@ function onFal(method, url, body, j) {
 // OpenRouter: งานเสร็จแล้วคำตอบมี usage.cost = เงินจริงที่ถูกหัก (ไม่ต้องเดาราคา)
 const orDone = new Set();
 function onOpenRouter(method, url, body, j) {
+  if (method === 'POST' && /\/images$/.test(url.split('?')[0]) && j.data) {
+    return record({ provider: 'openrouter', model: body?.model || 'image', op: 'image', units: j.data.length || 1, unit: 'ภาพ', usd: Number(j.usage?.cost) || 0, meta: {} });
+  }
   if (method !== 'GET' || !/\/videos\/[^/]+$/.test(url.split('?')[0]) || j.status !== 'completed' || !j.id || orDone.has(j.id)) return;
   orDone.add(j.id);
   const sec = Number(j.duration || j.usage?.seconds) || 0;

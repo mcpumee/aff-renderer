@@ -70,6 +70,7 @@ const I2V = { std: () => process.env.FILM_I2V_STD || 'fal-ai/kling-video/v2.5-tu
 // ผู้ให้บริการ Seedance: OpenRouter (ถ้ามีคีย์) ถูกกว่า fal · บังคับ fal ได้ด้วย FILM_CINE_PROVIDER=fal
 const cineOR = () => V.orReady() && process.env.FILM_CINE_PROVIDER !== 'fal';
 const CINE_OR_MODEL = () => process.env.FILM_CINE_OR_MODEL || 'bytedance/seedance-2.5-flash';
+const SEEDREAM_MODEL = () => process.env.FILM_SEEDREAM_MODEL || 'bytedance-seed/seedream-5-0-lite';
 const CINE_RES = () => (process.env.FILM_CINE_RES === '480p' ? '480p' : '720p');
 const cineVoice = (lang) => (['dub', 'native'].includes(process.env.FILM_CINE_VOICE) ? process.env.FILM_CINE_VOICE : lang === 'th' ? 'dub' : 'native');
 // ราคา Seedance คิดตามโทเคน: กว้าง×สูง×24fps/1024 × $0.0214/1k → 9:16 720p ≈ $0.462/วิ, 480p ≈ $0.206/วิ
@@ -189,7 +190,8 @@ export async function renderEpisode({ f, ep, quality, castImgs, WORK_DIR, pubUrl
   const castBy = Object.fromEntries(f.cast.map((c) => [c.name, c]));
   const shots = ep.script.shots.slice(0, Math.max(1, Math.round((f.ep_len || 60) / SHOT_SEC)));
   const plan = planShots(shots, q, f.lang);
-  const used = { key: 0, i2v: 0, lipSec: 0, cineSec: 0, avSec: 0, avFail: 0 };
+  const used = { key: 0, i2v: 0, lipSec: 0, cineSec: 0, avSec: 0, avFail: 0, seedream: 0 };
+  let faceGate = false; // Seedance ปฏิเสธหน้าคนจริงแล้ว 1 ครั้ง → ช็อตที่เหลือผ่าน Seedream ก่อนเลย
   let falDown = false; // fal เครดิตหมดระหว่างทำ → หนังโรงสลับช็อตพูดไป Seedance (OpenRouter) แทน
   try {
     // 1) ภาพหลัก: รอบแรกวาดช็อตแรกของแต่ละฉากพร้อมกัน → รอบสองวาดช็อตที่เหลือพร้อมกัน โดยอ้างอิงภาพแรกของฉากนั้น (ต่อเนื่องแต่เร็ว)
@@ -264,7 +266,23 @@ Adults only for any romance. No text, no subtitles, no logos, no watermark.`;
         const cinePrompt = `${A.en}. ${s.action}. Camera: ${s.camera}. Mood: ${s.mood}. Cinematic film shot, natural physics, consistent faces and costumes, no cuts within the shot.${talk ? (dub ? ` ${s.speaker} is talking (mouth moving naturally) but keep the audio to ambient sound effects only, no voices, no music.` : ` ${s.speaker} says in ${langOf(f.lang).name}: "${s.line}"`) : ' Ambient sound effects only, no voices, no music.'} No text, no subtitles, no watermark.`;
         if (cineOR()) {
           // OpenRouter: Seedance 2.5 Flash (~$0.152/วิ ที่ 720p ถูกกว่า fal ราว 3 เท่า)
-          await V.orVideo({ model: CINE_OR_MODEL(), prompt: cinePrompt, imageUrl: pubUrl(keys[i]), duration: SHOT_SEC, resolution: CINE_RES(), aspect: '9:16', audio: true, outFile: v0 });
+          // Seedance ไม่รับภาพหน้าคนเหมือนจริง ("may contain real person") → ให้ Seedream (OpenRouter) วาดเฟรมใหม่จากภาพเดิม แล้วส่ง URL นั้นตรงๆ
+          const orV = (imageUrl) => V.orVideo({ model: CINE_OR_MODEL(), prompt: cinePrompt, imageUrl, duration: SHOT_SEC, resolution: CINE_RES(), aspect: '9:16', audio: true, outFile: v0 });
+          const realFace = (e) => /real person|real-person|contain.*person|seedream/i.test(e.message || '');
+          const viaSeedream = async () => {
+            const im = await V.orImage({ model: SEEDREAM_MODEL(), refs: [pubUrl(keys[i])], aspect: '9:16',
+              prompt: `Recreate this exact film frame faithfully: same characters, faces, hairstyles, costumes, pose, setting, lighting and camera angle. ${A.en}. ${s.action}. Cinematic 9:16 film still, no text, no watermark.` });
+            used.seedream++;
+            return orV(im.url);
+          };
+          if (faceGate) await viaSeedream();
+          else {
+            try { await orV(pubUrl(keys[i])); } catch (e) {
+              if (!realFace(e)) throw e;
+              faceGate = true; log('film cine face gate → seedream', id, i + 1);
+              await viaSeedream();
+            }
+          }
         } else {
           const o = await V.falRun(I2V.cine(), { prompt: cinePrompt, image_url: pubUrl(keys[i]), duration: String(SHOT_SEC), resolution: CINE_RES(), aspect_ratio: '9:16', generate_audio: true });
           await V.download(o.video?.url || o.video_url || o.url, v0);
@@ -332,7 +350,7 @@ Adults only for any romance. No text, no subtitles, no logos, no watermark.`;
     await ffL(['-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', full], 300000);
     const segments = []; let t = 0;
     for (const c of clips) { if (c.line) segments.push({ start: t + 0.2, end: t + Math.max(0.8, c.lineSec || c.len - 0.3), text: c.line }); t += c.len; }
-    const costUsd = +(used.key * COST.key[q] + (cine ? used.cineSec * COST.cinePerSec() + Math.max(0, used.i2v - used.cineSec / SHOT_SEC) * COST.i2v.pro : used.i2v * COST.i2v[q]) + used.avSec * COST.avatar[avTier(q)] + used.lipSec * COST.lipPerSec + 0.02).toFixed(2);
+    const costUsd = +(used.key * COST.key[q] + (cine ? used.cineSec * COST.cinePerSec() + Math.max(0, used.i2v - used.cineSec / SHOT_SEC) * COST.i2v.pro : used.i2v * COST.i2v[q]) + used.avSec * COST.avatar[avTier(q)] + used.lipSec * COST.lipPerSec + used.seedream * 0.035 + 0.02).toFixed(2);
     return { file: full, segments, sec: t, costUsd, used: { ...used, shots: shots.length, motion: plan.filter((m) => m === 'motion').length } };
   } finally { tmp.forEach((p) => fs.rmSync(p, { force: true })); }
 }

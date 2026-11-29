@@ -229,6 +229,22 @@ async function genCaptions(prompt) {
 
 // ---------- คำสั่ง ----------
 // เก็บสาเหตุจริงไว้ให้แอดมินเห็นในหน้าผลงาน
+// แสดงลิงก์ Affiliate เดิมของลูกค้าแทนลิงก์สั้นของระบบ (/s/xxxx) — ใช้กับงานเก่าด้วย
+const SHORT_RE = /https?:\/\/[^\s]+?\/s\/[a-z0-9]{4,10}\b/gi;
+export const origLinks = (w) => {
+  if (!w.captions || process.env.MCRICH_SHORTLINK === '1') return w.captions;
+  const p = w.params || {}, items = Array.isArray(p.items) ? p.items : [];
+  const out = {};
+  for (const [k, c] of Object.entries(w.captions)) {
+    out[k] = String(c || '').split('\n').map((ln) => {
+      const n = Number(ln.match(/^#(\d+)\s/)?.[1]);
+      const url = (n && items[n - 1]?.link) || p.link;
+      return url ? ln.replace(SHORT_RE, url) : ln;
+    }).join('\n');
+  }
+  return out;
+};
+
 let noteFail = async () => {};
 let avRefImg = null; // ตั้งค่าใน register (ใช้ AV_DIR)
 const clean = (v, n = 200) => String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
@@ -771,7 +787,7 @@ export function registerCreate(app, { q, pool, auth, wrap, log, DATA_DIR, me, ra
     progress: PROG.get(w.id) || null,
     tier: w.tier, versions: w.versions, cost: w.cost, free: w.free, status: w.status, error: w.error, purged: w.purged,
     files: w.purged ? [] : w.files.map((f, i) => ({ ...f, url: `api/works/${w.id}/file/${i}`, thumb: `api/works/${w.id}/file/${i}?thumb=1` })),
-    captions: w.captions, hashtags: w.hashtags, events: w.events, posted: w.posted, params: w.params,
+    captions: origLinks(w), hashtags: w.hashtags, events: w.events, posted: w.posted, params: w.params,
     expiresAt: w.expires_at, createdAt: w.created_at, doneAt: w.done_at,
   });
   app.get('/api/works', auth, wrap(async (req, res) => {
@@ -993,7 +1009,7 @@ export function registerCreate(app, { q, pool, auth, wrap, log, DATA_DIR, me, ra
       // รายการสินค้าพร้อมลิงก์แต่ละชิ้น (ลิงก์สั้นนับคลิกได้)
       const rows = [];
       for (const [i, it] of p.items.entries()) {
-        const url = it.link ? (hooks.shortLink ? await hooks.shortLink(w, it.link, it.name).catch(() => it.link) : it.link) : '';
+        const url = it.link ? (hooks.shortLink && process.env.MCRICH_SHORTLINK === '1' ? await hooks.shortLink(w, it.link, it.name).catch(() => it.link) : it.link) : '';
         rows.push(`#${i + 1} ${it.name}${it.price ? ` ${it.price}` : ''}${url ? ` 👉 ${url}` : ''}`);
       }
       for (const k of Object.keys(captions)) if (captions[k]) captions[k] += `\n\n${rows.join('\n')}`;

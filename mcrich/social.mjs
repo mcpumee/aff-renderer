@@ -3,6 +3,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { origLinks } from './create.mjs';
 
 const GV = () => process.env.META_GRAPH_VER || 'v23.0';
 const GBASE = () => (process.env.META_GRAPH_BASE || 'https://graph.facebook.com').replace(/\/+$/, '');
@@ -71,7 +72,7 @@ export function registerSocial(app, { q, auth, wrap, log, DATA_DIR, rand, PUBLIC
     const at = await ytToken(acc);
     const file = path.join(WORK_DIR, path.basename(f.name));
     const size = fs.statSync(file).size;
-    const caps = w.captions || {}, tags = (w.hashtags || []).slice(0, 15);
+    const caps = origLinks(w) || {}, tags = (w.hashtags || []).slice(0, 15);
     const first = String(caps.tiktok || caps.instagram || w.title || 'Mc Rich').split('\n')[0].replace(/#\S+/g, '').replace(/https?:\/\/\S+/g, '').trim();
     const title = `${(opt.title || first || w.title || 'คลิปใหม่').slice(0, 88)} #Shorts`.slice(0, 100);
     const description = `${caps.facebook || caps.instagram || ''}${tags.length ? '\n\n' + tags.join(' ') : ''}`.slice(0, 4900);
@@ -121,7 +122,7 @@ export function registerSocial(app, { q, auth, wrap, log, DATA_DIR, rand, PUBLIC
     back(res, 'ok');
   }));
   const gfetch = async (url, opt) => { const r = await fetch(url, opt); const j = await r.json().catch(() => ({})); if (!r.ok || j.error) { const e = new Error(`meta ${r.status} ${j.error?.message || ''}`.trim()); e.code = j.error?.code; throw e; } return j; };
-  const capFor = (w, k) => `${(w.captions || {})[k] || (w.captions || {}).facebook || ''}${(w.hashtags || []).length ? '\n\n' + w.hashtags.join(' ') : ''}`.trim();
+  const capFor = (w, k) => `${(origLinks(w) || {})[k] || (origLinks(w) || {}).facebook || ''}${(w.hashtags || []).length ? '\n\n' + w.hashtags.join(' ') : ''}`.trim();
   async function postFacebook(acc, w, opt) {
     const tok = dec(acc.token_enc), page = acc.ext_id, msg = capFor(w, 'facebook').slice(0, 5000);
     const files = (w.files || []).map((f) => ({ ...f, path: path.join(WORK_DIR, path.basename(f.name)) })).filter((f) => fs.existsSync(f.path));

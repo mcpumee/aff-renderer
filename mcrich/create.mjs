@@ -371,7 +371,7 @@ export function registerCreate(app, { q, pool, auth, wrap, log, DATA_DIR, me, ra
     if (!style) return { error: 'เลือกแนวภาพก่อน' };
     const tier = TIERS.find((t) => t.id === b.tier) || TIERS[1];
     const versions = tier.free ? 1 : Math.min(4, Math.max(1, Number(b.versions) || 1));
-    const link = clean(b.link, 300);
+    const link = (String(b.link || '').match(/https?:\/\/[^\s"'<>]+/i)?.[0] || '').replace(/[),.!]+$/, '').slice(0, 300); // วางข้อความแชร์ทั้งก้อนได้ เก็บเฉพาะลิงก์ Affiliate เดิม
     const p = {
       goal: GOALS.some((g) => g.id === b.goal) ? b.goal : 'sell',
       link: /^https?:\/\/\S+$/i.test(link) ? link : '',
@@ -395,7 +395,7 @@ export function registerCreate(app, { q, pool, auth, wrap, log, DATA_DIR, me, ra
   function normalizeVideo(b, brand) {
     const style = V.VIDEO_STYLES.find((s) => s.id === b.style);
     if (!style) return { error: 'เลือกแนวคลิปก่อน' };
-    const link = clean(b.link, 300);
+    const link = (String(b.link || '').match(/https?:\/\/[^\s"'<>]+/i)?.[0] || '').replace(/[),.!]+$/, '').slice(0, 300); // วางข้อความแชร์ทั้งก้อนได้ เก็บเฉพาะลิงก์ Affiliate เดิม
     const length = V.LENGTHS.some((l) => l.id === Number(b.length)) ? Number(b.length) : 30;
     const isSelf = style.id === 'v_self';
     const mode = isSelf && b.selfMode === 'voice' ? 'voice' : 'subs';
@@ -1135,8 +1135,8 @@ export function registerCreate(app, { q, pool, auth, wrap, log, DATA_DIR, me, ra
   // ---------- อ่านลิงก์สินค้า → ชื่อ/จุดเด่น/ราคา/รูป (ผู้ใช้แก้ไขได้ก่อนสร้าง) ----------
   const LINK_USE = new Map();
   app.post('/api/link/read', auth, wrap(async (req, res) => {
-    const link = clean(req.body?.url, 500);
-    if (!/^https?:\/\/\S+$/i.test(link)) return res.status(400).json({ error: 'ลิงก์ต้องขึ้นต้นด้วย https://' });
+    const link = (String(req.body?.url || '').match(/https?:\/\/[^\s"'<>]+/i)?.[0] || '').replace(/[),.!]+$/, '').slice(0, 500);
+    if (!/^https?:\/\/\S+$/i.test(link)) return res.status(400).json({ error: 'ไม่พบลิงก์ · วางลิงก์ที่ขึ้นต้นด้วย https://' });
     const day = thaiToday(), u = LINK_USE.get(req.uid), used = u && u.day === day ? u.n : 0;
     if (used >= 80) return res.status(429).json({ error: 'วันนี้อ่านลิงก์ครบแล้ว พิมพ์ชื่อสินค้าเองได้เลย' });
     LINK_USE.set(req.uid, { day, n: used + 1 });

@@ -960,6 +960,15 @@ function keepLinkCard() {
     try { const b = atob(LINKIMG.split(',')[1]); const u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); REFS = [new File([u], 'link-product.jpg', { type: 'image/jpeg' }), ...REFS].slice(0, 8); } catch { /* */ }
   } else if (D.useLinkImg === false) REFS = REFS.filter((f) => f.name !== 'link-product.jpg');
 }
+// แชร์จากแอป Shopee/Lazada/TikTok มักได้ "ชื่อสินค้า + ข้อความ + ลิงก์" → แยกเอาลิงก์ (และชื่อสินค้าไว้สำรอง)
+function splitShare(text) {
+  const t = String(text || '').trim();
+  const m = t.match(/https?:\/\/[^\s"'<>]+/i);
+  if (!m) return { url: '', hint: '' };
+  const url = m[0].replace(/[),.。!]+$/, '');
+  const hint = t.replace(m[0], ' ').replace(/(ดูสินค้า|ซื้อเลย|ช้อปเลย|ลดราคา|check out|buy now|shopee|lazada|tiktok)[^\n]*?[:：]?/gi, ' ').replace(/[\s|·•\-–:：]+/g, ' ').trim().slice(0, 120);
+  return { url, hint: hint.length >= 4 ? hint : '' };
+}
 async function readLink(force) {
   const link = D.link;
   if (!/^https?:\/\/\S+$/i.test(link || '') || LINKBUSY) return;
@@ -979,10 +988,17 @@ async function readLink(force) {
   if (D.step === 0 && location.hash.startsWith('#create')) { const b2 = $('#lkbox'); if (b2) { b2.innerHTML = linkCard(); bindLink(true); } }
 }
 function bindLink(onlyCard) {
-  const go = () => { const v = $('#link')?.value.trim() || ''; D.link = v; if (['aff', 'sell'].includes(D.goal) && /^https?:\/\/\S+$/i.test(v)) readLink(); };
+  const take = () => {
+    const el = $('#link'); const raw = el?.value.trim() || '';
+    const { url, hint } = splitShare(raw);
+    if (url && url !== raw) { el.value = url; if (hint && !D.product) D.product = hint; } // เหลือแค่ลิงก์ในช่อง (ลิงก์ Affiliate เดิม ไม่ถูกเปลี่ยน)
+    D.link = url || raw;
+    return D.link;
+  };
+  const go = () => { take(); if (['aff', 'sell'].includes(D.goal) && /^https?:\/\/\S+$/i.test(D.link)) readLink(); };
   const li = $('#link');
   if (li && !onlyCard) { li.addEventListener('change', go); li.addEventListener('paste', () => setTimeout(go, 50)); }
-  const b = $('#lkread'); if (b) b.onclick = () => { D.link = $('#link').value.trim(); readLink(true); };
+  const b = $('#lkread'); if (b) b.onclick = () => { take(); readLink(true); };
 }
 function stepShell(inner, { next = 'ถัดไป', nextId = 'next', disabled = false } = {}) {
   const s = D.step;

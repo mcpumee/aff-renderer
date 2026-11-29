@@ -924,13 +924,15 @@ export async function orVideo({ model, prompt, imageUrl, duration = 5, resolutio
     s = await fetch(`${OR_URL()}/videos/${j.id}`, { headers: H, signal: AbortSignal.timeout(30000) }).then((x) => x.json()).catch(() => s);
   }
   if (s.status !== 'completed') throw new Error(`openrouter ${s.status} ${s.error?.message || s.error || ''}`.trim());
-  const url = s.unsigned_urls?.[0];
-  if (url) await download(url, outFile);
-  else {
-    const v = await fetch(`${OR_URL()}/videos/${j.id}/content?index=0`, { headers: H, signal: AbortSignal.timeout(180000) });
-    if (!v.ok) throw new Error(`openrouter download ${v.status}`);
-    fs.writeFileSync(outFile, Buffer.from(await v.arrayBuffer()));
+  // ลิงก์วิดีโอของ OpenRouter ต้องแนบคีย์ (ไม่แนบ = 401) → ลองลิงก์ที่ได้ก่อน แล้วค่อยใช้ /content
+  const tries = [...(s.unsigned_urls || []).slice(0, 1), `${OR_URL()}/videos/${j.id}/content?index=0`];
+  let last = '';
+  for (const u of tries) {
+    const v = await fetch(u, { headers: { authorization: H.authorization }, signal: AbortSignal.timeout(180000) }).catch((e) => ({ ok: false, status: e.message }));
+    if (v.ok) { const b = Buffer.from(await v.arrayBuffer()); if (b.length > 1000) { fs.writeFileSync(outFile, b); last = ''; break; } }
+    last = `openrouter download ${v.status}`;
   }
+  if (last) throw new Error(last);
   return { file: outFile, cost: Number(s.usage?.cost) || null };
 }
 

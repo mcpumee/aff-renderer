@@ -867,7 +867,8 @@ export function registerCreate(app, { q, pool, auth, wrap, log, DATA_DIR, me, ra
     for (const k of ['facebook', 'instagram', 'tiktok', 'shopee']) captions[k] = one;
     // ใส่ลิงก์: ลิงก์สั้นแยกตามแพลตฟอร์ม (นับคลิกได้) ถ้าไม่มีระบบลิงก์สั้นใช้ลิงก์จริง
     if (p.link) {
-      const short = hooks.shortLinks ? await hooks.shortLinks(w, Object.keys(captions)).catch((e) => { log('shortlink', e.message); return {}; }) : {};
+      // ใช้ลิงก์ Affiliate ที่ลูกค้าวางมาตรงๆ (ลิงก์สั้นของระบบ = ลิงก์พาไปต่อ ร้านค้า/แพลตฟอร์มไม่รับ) · เปิดลิงก์สั้นได้ด้วย MCRICH_SHORTLINK=1
+      const short = hooks.shortLinks && process.env.MCRICH_SHORTLINK === '1' ? await hooks.shortLinks(w, Object.keys(captions)).catch((e) => { log('shortlink', e.message); return {}; }) : {};
       for (const k of Object.keys(captions)) {
         const url = short[k] || p.link;
         captions[k] = captions[k].includes('{LINK}') ? captions[k].replaceAll('{LINK}', url) : captions[k].split(p.link).join(url);

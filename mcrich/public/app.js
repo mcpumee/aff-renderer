@@ -1948,7 +1948,7 @@ async function workView(qs) {
     const tags = (w.hashtags || []).join(' ');
     // แยกลิงก์ออกจากแคปชั่น (ลิงก์สั้นแยกตามแพลตฟอร์ม)
     const URL_RE = /https?:\/\/[^\s)]+/g;
-    const linkOf = (k) => (String(w.captions?.[k] || '').match(URL_RE) || [])[0] || w.params?.link || '';
+    const linkOf = (k) => w.params?.link || (String(w.captions?.[k] || '').match(URL_RE) || [])[0] || ''; // ลิงก์ Affiliate เดิมที่ลูกค้าวางก่อนเสมอ
     const hasLink = caps.some(([k]) => linkOf(k));
     const stripLink = (t) => String(t || '').replace(URL_RE, '').split('\n').filter((ln) => !/^[\s👉🛒🔗:：\-–>|]*(ลิงก์|link|สั่งซื้อ|กดเลย|คลิก)?[\s👉🛒🔗:：\-–>|]*$/i.test(ln) || !ln.trim()).join('\n').replace(/\n{3,}/g, '\n\n').trim();
     const capText = (k) => (hasLink ? stripLink(w.captions[k]) : w.captions[k]) + (tags ? '\n\n' + tags : '');

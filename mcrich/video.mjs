@@ -167,7 +167,7 @@ ${dlg ? 'รูปแบบ: บทสนทนาระหว่าง A กั
 โทน/สไตล์การเขียน: ${toneOf(p.tone, 'เป็นกันเอง')}
 กฎ: ภาษาพูดไทยธรรมชาติ ประโยคสั้น · รวมทั้งบทประมาณ ${chars} ตัวอักษร · ห้ามอ้างรักษาโรค ห้ามคำเกินจริง (100%, เห็นผลทันที) ตามกฎ อย. · ปิดท้ายด้วยคำชวน${p.goal === 'aff' ? 'กดตะกร้า/ลิงก์' : p.goal === 'promo' ? 'มาที่ร้าน' : 'สั่งซื้อ/ทักแชท'} · ห้ามใส่อีโมจิ สัญลักษณ์ หรือวงเล็บในบทพากย์
 ตอบเป็น JSON เท่านั้น:
-{${top ? `"intro":["ประโยคเปิด 1-2 ประโยค เช่น ${p.items.length} อันดับ...ที่ต้องมี"],"ranks":[{"rank":${p.items.length},"lines":["..."]},"... ไล่ลงไปถึง rank 1"],"outro":["ประโยคปิด ชวนซื้อ"],` : '"lines":["ประโยคพากย์ทีละประโยค"],'}"highlights":["จุดเด่นสั้นมาก 3 ข้อ ข้อละไม่เกิน 14 ตัวอักษร สำหรับป้ายบนจอ"],"hookText":"ข้อความบนจอช่วงเปิด 2 บรรทัด คั่นด้วย \\n บรรทัดละไม่เกิน 12 ตัวอักษร","cta":"ปุ่มท้ายคลิป สั้นมาก","facebook":"แคปชั่น FB 3-6 บรรทัด ใส่ {LINK} ถ้ามีลิงก์","instagram":"แคปชั่น IG 2-4 บรรทัด","tiktok":"แคปชั่น TikTok 1-2 บรรทัด มีฮุค","shopee":"แคปชั่นขาย สั้น ชัด","hashtags":["5-8 แท็ก"]}
+{${top ? `"intro":["ประโยคเปิด 1-2 ประโยค เช่น ${p.items.length} อันดับ...ที่ต้องมี"],"ranks":[{"rank":${p.items.length},"lines":["..."]},"... ไล่ลงไปถึง rank 1"],"outro":["ประโยคปิด ชวนซื้อ"],` : '"lines":["ประโยคพากย์ทีละประโยค"],'}"highlights":["จุดเด่นสั้นมาก 3 ข้อ ข้อละไม่เกิน 14 ตัวอักษร สำหรับป้ายบนจอ"],"hookText":"ข้อความบนจอช่วงเปิด 2 บรรทัด คั่นด้วย \\n บรรทัดละไม่เกิน 12 ตัวอักษร","cta":"ปุ่มท้ายคลิป สั้นมาก","facebook":"แคปชั่นสั้น 2-3 บรรทัด ไม่เกิน 100 ตัวอักษร ใส่ {LINK} ถ้ามีลิงก์","instagram":"แคปชั่น IG 2-4 บรรทัด","tiktok":"แคปชั่น TikTok 1-2 บรรทัด มีฮุค","shopee":"แคปชั่นขาย สั้น ชัด","hashtags":["5-8 แท็ก"]}
 ${p.link ? 'มีลิงก์สินค้า: ใส่ {LINK} ในแคปชั่น ห้ามเขียน URL เอง' : 'ไม่มีลิงก์'}`;
   const j = await gpost(`${API()}/v1beta/models/${TEXT_MODEL}:generateContent`, {
     contents: [{ role: 'user', parts: [{ text: prompt }] }],
@@ -474,7 +474,7 @@ look ของตัวละครเขียนเป็นภาษาอั
 {"title":"ชื่อเรื่องสั้น","characters":[{"name":"ชื่อ","gender":"female|male","age":"child|young|middle|old","look":"English visual description"}],
 "scenes":[{"scene":"English scene description","onscreen":"ข้อความบนจอสั้นๆ ไม่บังคับ","lines":[{"name":"ชื่อตัวละคร","text":"บทพูด"}]}],
 "hookText":"ฮุคบนจอ 2 บรรทัด คั่นด้วย \\n","cta":"ปุ่มท้ายคลิป สั้นมาก",
-"facebook":"แคปชั่น FB 3-6 บรรทัด ใส่ {LINK} ถ้ามีลิงก์","instagram":"แคปชั่น IG","tiktok":"แคปชั่น TikTok สั้นมีฮุค","shopee":"แคปชั่นขาย","hashtags":["5-8 แท็ก"]}`;
+"facebook":"แคปชั่นสั้น 2-3 บรรทัด ไม่เกิน 100 ตัวอักษร ใส่ {LINK} ถ้ามีลิงก์","instagram":"แคปชั่น IG","tiktok":"แคปชั่น TikTok สั้นมีฮุค","shopee":"แคปชั่นขาย","hashtags":["5-8 แท็ก"]}`;
   const j = await gpost(`${API()}/v1beta/models/${TEXT_MODEL}:generateContent`, {
     contents: [{ role: 'user', parts: [{ text: prompt }] }],
     generationConfig: { responseMimeType: 'application/json', temperature: p.plot ? 0.55 : 0.95 },
@@ -569,7 +569,7 @@ look ของตัวละครเขียนเป็นภาษาอั
 {"title":"ชื่อเรื่อง${prev ? ' (ใช้ชื่อเดิม)' : ''}","epTitle":"ชื่อตอนสั้นๆ","characters":[{"name":"ชื่อ","gender":"female|male","age":"child|young|middle|old","look":"English visual description"}],
 "scenes":[{"scene":"English scene description","onscreen":"ข้อความบนจอสั้นๆ ไม่บังคับ","lines":[{"name":"ชื่อตัวละคร หรือ ผู้บรรยาย","text":"บทพูด"}]}],
 "hookText":"ฮุคบนจอ 2 บรรทัด คั่นด้วย \\n","summary":"สรุปเรื่องทั้งหมดถึงตอนนี้ 2-3 ประโยค","cliff":"ตอนนี้จบค้างไว้ที่อะไร 1 ประโยค",${own && !prev?.arc?.length ? '"arc":["แผนเรื่องทั้งหมดของผู้ใช้ แบ่งเป็นตอนตามลำดับ ตอนละ 1-2 ประโยค (ตอนแรก = ตอนนี้) จำนวนตอนให้พอดีกับความยาวเรื่องย่อ ไม่ยืดไม่อัด"],' : ''}
-"facebook":"แคปชั่น FB 2-4 บรรทัด ชวนติดตามตอนต่อไป","instagram":"แคปชั่น IG","tiktok":"แคปชั่น TikTok สั้นมีฮุค","hashtags":["5-8 แท็ก เช่น #ซีรีส์แนวตั้ง"]}`;
+"facebook":"แคปชั่นสั้น 2-3 บรรทัด ไม่เกิน 100 ตัวอักษร ชวนติดตามตอนต่อไป","instagram":"แคปชั่น IG","tiktok":"แคปชั่น TikTok สั้นมีฮุค","hashtags":["5-8 แท็ก เช่น #ซีรีส์แนวตั้ง"]}`;
   const j = await gpost(`${API()}/v1beta/models/${TEXT_MODEL}:generateContent`, {
     contents: [{ role: 'user', parts: [{ text: prompt }] }],
     generationConfig: { responseMimeType: 'application/json', temperature: own ? 0.5 : 0.9 },
@@ -824,7 +824,7 @@ User idea (Thai): ${p.plot || '-'}
 ${hasPhoto ? 'A reference photo of the real product is provided: the video must show this exact product (same shape, packaging, colors and logo), do not redesign it.' : ''}
 Rules for the video prompt: English, 60-120 words, describe subject, action, camera movement, lighting, setting (Thai context if people appear), and audio as music and sound effects only (no speech, no dialogue, no narration). No on-screen text, captions, logos added or watermarks. No celebrities, no children, no unsafe or exaggerated health claims.
 Also write Thai social captions for this clip.
-Return JSON only: {"prompt":"...","hookText":"Thai hook 2 short lines separated by \\n","facebook":"Thai caption 3-5 lines, use {LINK} if a link fits","instagram":"Thai caption","tiktok":"short Thai caption with hook","shopee":"Thai selling caption","hashtags":["5-8 Thai/English hashtags"]}`;
+Return JSON only: {"prompt":"...","hookText":"Thai hook 2 short lines separated by \\n","facebook":"Thai caption, max 100 characters, 2-3 short lines, use {LINK} if a link fits","instagram":"Thai caption","tiktok":"short Thai caption with hook","shopee":"Thai selling caption","hashtags":["5-8 Thai/English hashtags"]}`;
   const j = await gpost(`${API()}/v1beta/models/${TEXT_MODEL}:generateContent`, {
     contents: [{ role: 'user', parts: [{ text: prompt }] }],
     generationConfig: { responseMimeType: 'application/json', temperature: 0.9 },
@@ -895,7 +895,7 @@ ${nPhotos ? `แนบรูปมา ${nPhotos} รูป ต้องมีส
 กฎ: แต่ละสไลด์มีบทพากย์ 1-2 ประโยคสั้น · title ไม่เกิน 22 ตัวอักษร · body ไม่เกิน 50 ตัวอักษร · emoji 1 ตัวที่เข้ากับสไลด์ · ห้ามใส่อีโมจิในบทพากย์ · ห้ามคำเกินจริง
 ตอบเป็น JSON เท่านั้น:
 {"slides":[{"title":"","body":"","emoji":"","photo":0,"lines":["บทพากย์"]}],"badge":"ป้ายมุมจอ 1-3 คำ เช่น ${formal ? 'ประชาสัมพันธ์' : styleId === 'v_tips' || styleId === 'v_agent_tips' ? 'ทิปน่ารู้' : styleId === 'v_agent_listing' ? 'ทรัพย์แนะนำ' : agent ? 'ปรึกษาฟรี' : 'ร้านแนะนำ'}",
-"facebook":"แคปชั่น FB 3-6 บรรทัด${formal ? ' ภาษาทางการ' : ''} ใส่ {LINK} ถ้ามีลิงก์","instagram":"","tiktok":"","shopee":"${formal ? 'เว้นว่าง' : 'แคปชั่นสั้น'}","hashtags":["5-8 แท็ก"]}
+"facebook":"แคปชั่นสั้น 2-3 บรรทัด ไม่เกิน 100 ตัวอักษร${formal ? ' ภาษาทางการ' : ''} ใส่ {LINK} ถ้ามีลิงก์","instagram":"","tiktok":"","shopee":"${formal ? 'เว้นว่าง' : 'แคปชั่นสั้น'}","hashtags":["5-8 แท็ก"]}
 ${p.link ? 'มีลิงก์: ใส่ {LINK} ในแคปชั่น ห้ามเขียน URL เอง' : 'ไม่มีลิงก์'}`;
   const parts = [...photos.map((b) => ({ inlineData: { mimeType: 'image/jpeg', data: b.toString('base64') } })), { text: prompt }];
   const j = await gpost(`${API()}/v1beta/models/${TEXT_MODEL}:generateContent`, {

@@ -16,6 +16,8 @@ const rand = (n) => crypto.randomBytes(n).toString('hex').toUpperCase();
 const KEY = () => process.env.GEMINI_API_KEY || '';
 const API = () => (process.env.GEMINI_URL || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '');
 const TEXT_MODEL = process.env.MCRICH_TEXT_MODEL || 'gemini-flash-latest';
+// แคปชั่น + แฮชแท็ก รวมไม่เกินกี่ตัวอักษร (ไม่นับลิงก์) · 0 = ไม่จำกัด
+const CAP_MAX = Number(process.env.MCRICH_CAPTION_MAX ?? 140);
 const KEEP_DAYS = 7;
 const WORKERS = Number(process.env.MCRICH_WORKERS || 3);
 const MAX_ACTIVE = 3; // งานที่รอ/กำลังทำ ต่อคน
@@ -312,7 +314,7 @@ function captionPrompt(p, style, brand) {
 ลิงก์: ${p.link ? 'มี — เขียน {LINK} ตรงตำแหน่งที่จะใส่ลิงก์ ห้ามเขียน URL เอง' : '-'}
 สไตล์การเขียน: ${p.goal === 'pr' ? 'ทางการ สุภาพ เป็นข่าวประชาสัมพันธ์ ไม่ขายของ' : `${p.tone || 'เป็นกันเอง'}${TONE_HINT[p.tone] ? ` — ${TONE_HINT[p.tone]}` : ''}`}
 ${agentOf(p) ? `สาย: ตัวแทน/นายหน้า ${agentOf(p).label} — เขียนแบบผู้เชี่ยวชาญที่จริงใจ ให้ข้อมูลก่อนขาย ชวนทักปรึกษา/นัดดู ไม่กดดัน\nกติกาสายนี้: ${agentOf(p).rule}\n${p.info?.org ? `สังกัด: ${p.info.org}\n` : ''}${p.info?.contact ? `ติดต่อ: ${p.info.contact}\n` : ''}` : ''}กฎ: ห้ามอ้างรักษาโรค ห้ามคำเกินจริง (100%, เห็นผลทันที, ดีที่สุดในโลก) ตามกฎหมาย อย. และคุ้มครองผู้บริโภค · ใช้อีโมจิพอดี · ถ้ามีลิงก์ให้ใส่ {LINK} 1 ครั้งต่อแคปชั่น · ถ้าเป็น Affiliate ให้ชวนกดตะกร้า/ลิงก์
-ตอบเป็น JSON เท่านั้น: {"facebook":"แคปชั่นเดียวใช้ได้ทุกแพลตฟอร์ม: บรรทัดแรกเป็นฮุค ตามด้วยเนื้อหาตามสไตล์การเขียน","hashtags":["#แท็ก", "... 5-8 แท็กภาษาไทย/อังกฤษที่เกี่ยวข้อง"]}`;
+ตอบเป็น JSON เท่านั้น: {"facebook":"แคปชั่นเดียวใช้ได้ทุกแพลตฟอร์ม สั้นกระชับไม่เกิน ${Math.max(60, CAP_MAX - 40) || 400} ตัวอักษร (ไม่รวมแฮชแท็ก): บรรทัดแรกเป็นฮุค ตามด้วยจุดขาย/ชวนกด ตามสไตล์การเขียน","hashtags":["#แท็ก", "... 5-8 แท็กภาษาไทย/อังกฤษที่เกี่ยวข้อง"]}`;
 }
 
 // ---------- โลโก้ร้าน (ผลงานทุกชิ้นไม่มีลายน้ำ ทั้งฟรีและเสียดาว) ----------
@@ -835,7 +837,33 @@ export function registerCreate(app, { q, pool, auth, wrap, log, DATA_DIR, me, ra
     const captions = {};
     const keepLines = (v) => String(v ?? '').replace(/[\u0000-\u0009\u000b-\u001f]/g, ' ').replace(/\n{3,}/g, '\n\n').trim().slice(0, 2200);
     // แคปชั่นเดียว (ตามสไตล์การเขียน) ใช้ทุกแพลตฟอร์ม — เก็บแยก key ไว้เพื่อระบบโพสต์/ลิงก์สั้นแยกแพลตฟอร์ม
-    const one = keepLines(cap.facebook || cap.instagram || cap.shopee || cap.tiktok || cap.caption);
+    let one = keepLines(cap.facebook || cap.instagram || cap.shopee || cap.tiktok || cap.caption);
+    // ---- จำกัดความยาว: แคปชั่น + แฮชแท็ก รวมไม่เกิน CAP_MAX ตัวอักษร (ไม่นับลิงก์ ซึ่งต่อท้ายแยก) ----
+    let allTags = [...new Set([...(p.hashtags || []), ...(Array.isArray(cap.hashtags) ? cap.hashtags : []).map((t) => '#' + String(t).replace(/^#+/, '').replace(/\s+/g, ''))])].filter((t) => t.length > 1);
+    if (CAP_MAX > 0) {
+      const URLX = /https?:\/\/\S+/g;
+      let body = one.replace(URLX, '').replaceAll('{LINK}', '').split('\n').filter((l) => !/^[\s👉🛒🔗:：\-–>|]*(ลิงก์|link|สั่งซื้อ|กดเลย|คลิก)?[\s👉🛒🔗:：\-–>|]*$/i.test(l) || !l.trim()).join('\n').replace(/#\S+/g, '').replace(/\n{2,}/g, '\n').trim();
+      const userTags = (p.hashtags || []).length;
+      let tags = allTags.slice(0, Math.max(3, Math.min(5, userTags || 4)));
+      const len = (b, t) => b.length + (t.length ? 1 + t.join(' ').length : 0);
+      while (tags.length > 2 && len(body, tags) > CAP_MAX && body.length < CAP_MAX * 0.55) tags = tags.slice(0, -1);
+      const room = CAP_MAX - (tags.length ? 1 + tags.join(' ').length : 0);
+      if (body.length > room) {
+        // ให้ AI ย่อให้พอดี (คงฮุค + จุดขาย + ชวนกด) · พังก็ตัดตามรอยประโยค
+        try {
+          const j = await gpost(`${API()}/v1beta/models/${TEXT_MODEL}:generateContent`, { contents: [{ role: 'user', parts: [{ text: `ย่อแคปชั่นนี้ให้เหลือไม่เกิน ${room - 4} ตัวอักษร (นับทุกตัวรวมเว้นวรรค/อีโมจิ) คงฮุคบรรทัดแรก จุดขายหลัก และประโยคชวนซื้อ/ติดตาม โทนเดิม ห้ามใส่แฮชแท็ก ห้ามใส่ลิงก์ ตอบเฉพาะแคปชั่น:\n<<<\n${body}\n>>>` }] }], generationConfig: { temperature: 0.3, maxOutputTokens: 400 } }, 30000);
+          const t = keepLines(findText(j.candidates?.[0]?.content || j)).replace(/^<<<|>>>$/g, '').replace(/#\S+/g, '').trim();
+          if (t && t.length <= room) body = t;
+        } catch (e) { log('caption shorten', w.id, e.message.slice(0, 120)); }
+        if (body.length > room) {
+          const cut = Array.from(body).reduce((o, ch) => (o.length + ch.length <= room - 1 ? o + ch : o), '');
+          const at = Math.max(cut.lastIndexOf('\n'), cut.lastIndexOf(' '), cut.lastIndexOf('!'), cut.lastIndexOf('.'));
+          body = (at > room * 0.6 ? cut.slice(0, at) : cut).trim() + '…';
+        }
+      }
+      one = body + (p.link ? '\n{LINK}' : '');
+      allTags = tags;
+    }
     for (const k of ['facebook', 'instagram', 'tiktok', 'shopee']) captions[k] = one;
     // ใส่ลิงก์: ลิงก์สั้นแยกตามแพลตฟอร์ม (นับคลิกได้) ถ้าไม่มีระบบลิงก์สั้นใช้ลิงก์จริง
     if (p.link) {
@@ -852,7 +880,7 @@ export function registerCreate(app, { q, pool, auth, wrap, log, DATA_DIR, me, ra
       if (p.info?.license && !captions[k].includes(p.info.license)) captions[k] += `\nใบอนุญาตเลขที่ ${p.info.license}`;
       if (ag.note && !captions[k].includes(ag.note.slice(1, 20))) captions[k] += `\n\n${ag.note}`;
     }
-    const tags = [...new Set([...p.hashtags, ...(Array.isArray(cap.hashtags) ? cap.hashtags : []).map((t) => '#' + String(t).replace(/^#+/, '').replace(/\s+/g, ''))])].filter((t) => t.length > 1).slice(0, 25);
+    const tags = allTags.slice(0, 25);
     return { captions, tags };
   }
 

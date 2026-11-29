@@ -298,6 +298,7 @@ Adults only for any romance. No text, no subtitles, no logos, no watermark.`;
             // Seedream แล้วก็ยังไม่ผ่าน → ช็อตนี้ใช้ภาพนิ่งเคลื่อนกล้องแทน งานไม่ล้มทั้งตอน
             if (!realFace(e)) throw e;
             log('film cine face blocked → still', id, i + 1, e.message.slice(0, 120));
+            try { const bd = path.join(path.dirname(WORK_DIR), 'or-blocked'); fs.mkdirSync(bd, { recursive: true }); fs.copyFileSync(keys[i], path.join(bd, `f${id}-s${i + 1}.jpg`)); } catch {}
             used.cineBlocked++; cineStill = true;
           }
         } else {

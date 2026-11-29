@@ -114,7 +114,27 @@ export const VOICES = [
   { id: 'Fenrir', label: 'ชาย ตื่นเต้น เร้าใจ', gender: 'male' },
   { id: 'Charon', label: 'ชาย สุขุม น่าเชื่อถือ', gender: 'male' },
   { id: 'Achird', label: 'ชาย เป็นกันเอง', gender: 'male' },
+  // เสียงวัย: ใช้เสียงฐานของ Gemini แล้วปรับระดับเสียง/จังหวะ (ffmpeg) — เด็กเสียงสูงเร็วขึ้นนิด · คนแก่เสียงต่ำ ช้า สั่นเล็กน้อย
+  { id: 'kid_girl', label: 'เด็กหญิง', gender: 'female', base: 'Leda', fx: 'child' },
+  { id: 'kid_boy', label: 'เด็กชาย', gender: 'male', base: 'Puck', fx: 'child' },
+  { id: 'old_woman', label: 'หญิงสูงอายุ', gender: 'female', base: 'Sulafat', fx: 'old' },
+  { id: 'old_man', label: 'ชายสูงอายุ', gender: 'male', base: 'Charon', fx: 'old' },
 ];
+const voiceBase = (id) => { const v = VOICES.find((x) => x.id === id); return { name: v?.base || id, fx: v?.fx || '' }; };
+// ปรับเสียงตามวัย (PCM 16-bit mono) → คืน PCM ใหม่
+async function fxPcm(pcm, rate, fx) {
+  const af = fx === 'child' ? `asetrate=${Math.round(rate * 1.25)},aresample=${rate},atempo=0.85`
+    : fx === 'old' ? `asetrate=${Math.round(rate * 0.92)},aresample=${rate},vibrato=f=5.5:d=0.12,lowpass=f=6500` : '';
+  if (!af) return pcm;
+  const os = await import('node:os');
+  const base = path.join(os.tmpdir(), `vfx-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`);
+  try {
+    fs.writeFileSync(`${base}.raw`, pcm);
+    await run('ffmpeg', ['-y', '-v', 'error', '-f', 's16le', '-ar', String(rate), '-ac', '1', '-i', `${base}.raw`, '-af', af, '-f', 's16le', '-ar', String(rate), '-ac', '1', `${base}.out`], { timeout: 60000 });
+    return fs.readFileSync(`${base}.out`);
+  } catch (e) { console.log(new Date().toISOString(), 'voice fx fail', fx, e.message.slice(0, 120)); return pcm; }
+  finally { fs.rm(`${base}.raw`, { force: true }, () => {}); fs.rm(`${base}.out`, { force: true }, () => {}); }
+}
 // เสียงพรีเมียม ElevenLabs (ต้องมี key แพ็กเสียเงิน)
 export const EL_VOICES = [
   { id: 'cgSgspJ2msm6clMCkdW9', label: 'พรีเมียม · หญิงสาว สดใส', gender: 'female' },
@@ -127,7 +147,7 @@ export const premiumReady = () => !!EL_KEY();
 /** เสียงคู่สนทนา: เพศตรงข้ามกับเสียงหลัก */
 export function partnerVoice(id) {
   const v = VOICES.find((x) => x.id === id) || VOICES[0];
-  const pool = VOICES.filter((x) => x.gender !== v.gender);
+  const pool = VOICES.filter((x) => x.gender !== v.gender && !x.fx);
   return (pool[0] || VOICES[1]).id;
 }
 
@@ -323,7 +343,12 @@ export async function voiceGemini(lines, voice, tone, speakers = [], voiceB = ''
   const out = new Array(lines.length);
   let idx = 0;
   await Promise.all(Array.from({ length: Math.min(4, lines.length) }, async () => {
-    while (idx < lines.length) { const i = idx++; out[i] = await ttsLine(lines[i], speakers[i] === 'B' && voiceB ? voiceB : voice, i === 0 ? 'very excited, suspenseful' : tEn); }
+    while (idx < lines.length) {
+      const i = idx++;
+      const vb = voiceBase(speakers[i] === 'B' && voiceB ? voiceB : voice);
+      out[i] = await ttsLine(lines[i], vb.name, i === 0 ? 'very excited, suspenseful' : tEn);
+      if (vb.fx) out[i] = { ...out[i], pcm: await fxPcm(out[i].pcm, out[i].rate, vb.fx) };
+    }
   }));
   const rate = out[0].rate;
   const chunks = [], characters = [], st = [], en = [];
@@ -998,19 +1023,19 @@ async function imgData(file) {
 }
 const tmpOf = (outFile, ext) => `${outFile}.${Math.random().toString(36).slice(2, 8)}${ext}`;
 /** ภาพนิ่ง → วิดีโอขยับ · imageFile = ไฟล์ภาพในเครื่อง · urlOf = ฟังก์ชันทำลิงก์สาธารณะ (ใช้ตอนถอยไป fal) */
-export async function i2v({ imageFile, prompt, duration = 5, outFile, tier = 'std', urlOf, negative = '', cacheKey = '' }) {
+export async function i2v({ imageFile, prompt, duration = 5, outFile, tier = 'std', urlOf, negative = '', cacheKey = '', audio = false, resolution = '' }) {
   let orErr = null;
   if (orReady()) {
     try {
-      const r = await orVideo({ model: OR_I2V_MODEL(), prompt, imageUrl: await imgData(imageFile), duration, resolution: OR_I2V_RES(), aspect: '9:16', audio: false, outFile, cacheKey });
-      return { file: outFile, by: 'openrouter', cost: r.cost };
+      const r = await orVideo({ model: OR_I2V_MODEL(), prompt, imageUrl: await imgData(imageFile), duration: Math.max(2, Math.min(30, Math.round(duration))), resolution: resolution || OR_I2V_RES(), aspect: '9:16', audio, outFile, cacheKey });
+      return { file: outFile, by: 'openrouter', cost: r.cost, audio };
     } catch (e) { orErr = e; console.log(new Date().toISOString(), 'i2v openrouter fail → fal', e.message.slice(0, 200)); }
   }
   if (!klingReady() || !urlOf) throw orErr || new Error('i2v_not_ready');
   const o = await falRun(FAL_I2V[tier === 'pro' ? 'pro' : 'std'](), { prompt, image_url: urlOf(imageFile), duration: String(duration >= 8 ? 10 : 5), cfg_scale: 0.5,
     negative_prompt: negative || 'text, subtitles, watermark, extra limbs, distorted face, morphing, blur, low quality' });
   await download(o.video.url, outFile);
-  return { file: outFile, by: 'fal' };
+  return { file: outFile, by: 'fal', audio: false };
 }
 /** ภาพคน + เสียงพูด → วิดีโอพูดปากตรงเสียง · ใส่เสียงต้นฉบับทับตอนท้าย (คลิปสั้นกว่าเสียง → ค้างเฟรมสุดท้าย ไม่ตัดคำท้าย)
  *  audioFile = ไฟล์เสียง (wav/mp3) · คืน { file, sec, by } */

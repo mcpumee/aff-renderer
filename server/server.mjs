@@ -382,7 +382,7 @@ async function buildProps(id, req, stage = () => {}) {
       comp: 'InfoClip',
       props: {
         durationSec: endStart + 3.2, audioUrl: `${LOCAL}/tmp/${id}-vo.${vext}`, captions,
-        captionStyle: ['pop', 'box', 'karaoke', 'big'].includes(req.captionStyle) ? req.captionStyle : 'pop',
+        captionStyle: ['pop', 'box', 'karaoke', 'big', 'plain'].includes(req.captionStyle) ? req.captionStyle : 'pop',
         accent: /^#[0-9a-f]{6}$/i.test(req.accent || '') ? req.accent : undefined,
         music: ['fun', 'hype', 'suspense', 'chill', 'luxury'].includes(req.music) ? req.music : undefined, musicVolume: Math.min(0.3, Math.max(0, Number(req.musicVolume) || 0.08)),
         slides, endStart, endTitle: String(req.endTitle || '').slice(0, 60) || undefined, endLines: (req.endLines || []).map((l) => String(l).slice(0, 70)).filter(Boolean).slice(0, 5),
@@ -421,7 +421,7 @@ async function buildProps(id, req, stage = () => {}) {
       comp: 'ShowClip',
       props: {
         durationSec: endStart + 2.8, audioUrl: `${LOCAL}/tmp/${id}-vo.${vext}`, captions,
-        captionStyle: ['pop', 'box', 'karaoke', 'big'].includes(req.captionStyle) ? req.captionStyle : 'pop',
+        captionStyle: ['pop', 'box', 'karaoke', 'big', 'plain'].includes(req.captionStyle) ? req.captionStyle : 'pop',
         accent: /^#[0-9a-f]{6}$/i.test(req.accent || '') ? req.accent : '#C8F94A',
         music: ['fun', 'hype', 'suspense', 'chill', 'luxury'].includes(req.music) ? req.music : undefined, musicVolume: 0.12,
         mode: req.mode === 'top' ? 'top' : 'show', template: ['kenburns', 'flash', 'cards'].includes(req.template) ? req.template : 'kenburns',
@@ -478,12 +478,13 @@ async function buildProps(id, req, stage = () => {}) {
       captions = captionsFromAlignment(req.voiceover.normalized_alignment || req.voiceover.alignment);
       mainSec = Math.max(videoSec, voSec + 0.4);
     }
+    const outro = req.noOutro ? 0 : OUTRO_SEC; // ไม่มีการ์ดท้าย (เช่น หนังตอนจบที่ไม่ได้ติ๊ก "ฉากจบ")
     return {
       comp: 'SelfClip',
       props: {
-        durationSec: mainSec + OUTRO_SEC, videoSec, mainSec, videoUrl: `${LOCAL}/tmp/${id}-v.mp4`, vertical, posterUrl,
+        durationSec: mainSec + outro, outroSec: outro, videoSec, mainSec, videoUrl: `${LOCAL}/tmp/${id}-v.mp4`, vertical, posterUrl,
         captions, price: req.price || '', cta: req.cta || 'กดตะกร้าได้เลย\n👇',
-        captionStyle: ['pop', 'box', 'karaoke', 'big'].includes(req.captionStyle) ? req.captionStyle : 'pop',
+        captionStyle: ['pop', 'box', 'karaoke', 'big', 'plain'].includes(req.captionStyle) ? req.captionStyle : 'pop',
         accent: /^#[0-9a-f]{6}$/i.test(req.accent || '') ? req.accent : '#C8F94A',
         hookText: String(req.hookText || '').slice(0, 60) || undefined,
         audioUrl, origVolume: Math.min(1, Math.max(0, req.origVolume ?? (audioUrl ? 0.15 : 1))),

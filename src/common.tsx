@@ -96,7 +96,7 @@ export const Captions: React.FC<{ captions: Caption[]; bottom?: number }> = ({ c
 };
 
 /** ซับหลายสไตล์: pop (ขอบดำ) · box (กล่องสี) · karaoke (ไฮไลต์ไล่สี) · big (ตัวโตกลางจอ) */
-export type CaptionStyle = 'pop' | 'box' | 'karaoke' | 'big';
+export type CaptionStyle = 'pop' | 'box' | 'karaoke' | 'big' | 'plain';
 export const StyledCaptions: React.FC<{ captions: Caption[]; style?: CaptionStyle; accent?: string; bottom?: number }> = ({ captions, style = 'pop', accent = '#C8F94A', bottom = 330 }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
@@ -106,6 +106,16 @@ export const StyledCaptions: React.FC<{ captions: Caption[]; style?: CaptionStyl
   if (!cur) return null;
   const local = (t - cur.start) * fps;
   const k = Math.min(1, Math.max(0, (t - cur.start) / Math.max(0.2, cur.end - cur.start - 0.15)));
+  if (style === 'plain') {
+    // ซับแบบหนังทั่วไป: ตัวขาว เงาเข้ม ค่อยๆ ปรากฏ ไม่เด้ง ไม่หมุน
+    const op = interpolate(local, [0, 4], [0, 1], { extrapolateRight: 'clamp' });
+    return (
+      <div style={{ position: 'absolute', left: 60, right: 60, bottom, display: 'flex', justifyContent: 'center' }}>
+        <div style={{ fontFamily: FONT, fontWeight: 600, fontSize: 54, lineHeight: 1.3, color: '#FFFFFF', textAlign: 'center', opacity: op,
+          textShadow: '0 2px 4px rgba(0,0,0,0.9), 0 0 12px rgba(0,0,0,0.6)', background: 'rgba(0,0,0,0.28)', padding: '6px 18px', borderRadius: 10 }}>{cur.text}</div>
+      </div>
+    );
+  }
   if (style === 'box') {
     const hex = /^#[0-9a-f]{6}$/i.test(accent) ? accent : '#C8F94A';
     const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);

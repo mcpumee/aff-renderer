@@ -20,6 +20,7 @@ export type SelfProps = {
   music?: string;
   musicVolume?: number;
   logoUrl?: string;
+  outroSec?: number;     // 0 = ไม่มีการ์ดท้าย
 };
 
 export const OUTRO_SEC = 2.5;
@@ -28,7 +29,7 @@ export const SelfClip: React.FC<SelfProps> = (p) => {
   const { fps } = useVideoConfig();
   const vidF = Math.max(1, Math.round(p.videoSec * fps));
   const mainF = Math.max(vidF, Math.round((p.mainSec || p.videoSec) * fps));
-  const outF = Math.round(OUTRO_SEC * fps);
+  const outF = Math.round((p.outroSec ?? OUTRO_SEC) * fps);
   const vol = p.origVolume ?? 1;
   const video = (
     <OffthreadVideo src={p.videoUrl} volume={vol} muted={vol <= 0}
@@ -56,9 +57,11 @@ export const SelfClip: React.FC<SelfProps> = (p) => {
       </Sequence>
       {p.audioUrl ? <Audio src={p.audioUrl} /> : null}
       {p.music ? <Audio src={staticFile(`music/${p.music}.mp3`)} volume={p.musicVolume ?? 0.1} loop /> : null}
-      <Sequence from={mainF} durationInFrames={outF}>
-        <Outro price={p.price} cta={p.cta} />
-      </Sequence>
+      {outF > 0 ? (
+        <Sequence from={mainF} durationInFrames={outF}>
+          <Outro price={p.price} cta={p.cta} />
+        </Sequence>
+      ) : null}
     </AbsoluteFill>
   );
 };

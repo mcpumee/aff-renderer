@@ -53,6 +53,18 @@ export const FILM_QUALITIES = ['std', 'pro', 'cine'];
 export const filmPrices = () => (CINE_ON() ? FILM_PRICE : { std: FILM_PRICE.std, pro: FILM_PRICE.pro });
 const qOf = (x) => (FILM_QUALITIES.includes(x) && (x !== 'cine' || CINE_ON()) ? x : 'std');
 const SHOT_SEC = 5;
+// ความยาวช็อตตามเนื้อหา 5–15 วิ (ช็อตพูดยาวเท่าบท) · สคริปต์เก่าไม่มี sec → 5 วิ
+const MIN_SHOT = 5, MAX_SHOT = 15;
+const secOf = (s) => Math.max(MIN_SHOT, Math.min(MAX_SHOT, Math.round(Number(s?.sec) || SHOT_SEC)));
+/** ตัดช็อตให้รวมไม่เกินความยาวตอนที่จ่าย (+10%) */
+function fitShots(shots, epLen) {
+  const out = []; let t = 0;
+  for (const s of shots || []) { const d = secOf(s); if (out.length && t + d > epLen * 1.1) break; out.push(s); t += d; }
+  return out;
+}
+const maxShotsOf = (epLen) => Math.ceil(epLen / MIN_SHOT);
+// ใส่ผู้พูดในภาพเสมอ (ไม่งั้นช็อตพูดจะไม่ได้ขยับปาก)
+const withSpeaker = (chars, sp) => (sp && !chars.includes(sp) ? [sp, ...chars].slice(0, 3) : chars);
 // ffmpeg ในหนังสั้น: จำกัดทำพร้อมกัน 2 งาน + เธรดน้อย (ไม่แย่ง CPU/RAM กับ AFF Studio) · ล้มแล้วลองซ้ำ 1 ครั้ง · เก็บสาเหตุจริง (stderr/ถูกฆ่า)
 let FF_RUN = 0; const FF_Q = [];
 const FF_MAX = () => Math.max(1, Number(process.env.FILM_FF_PAR) || 2);
@@ -119,10 +131,10 @@ ${castText(f.cast)}
 /** สคริปต์ 1 ตอน: ช็อตละ 5 วิ + บทพูดตัวละคร (ยาวพอดีเวลา) */
 export async function filmScript(f, ep) {
   const L = langOf(f.lang);
-  const shots = Math.max(4, Math.round(f.ep_len / SHOT_SEC));
-  const maxChars = Math.round(L.cps * SHOT_SEC * 0.8);
+  const shots = maxShotsOf(f.ep_len);
+  const cps = L.cps;
   const prev = f.episodes.filter((e) => e.n < ep.n).slice(-2).map((e) => `ตอน ${e.n} ${e.title}: ${e.summary} (ค้าง: ${e.cliff})`).join('\n');
-  const o = await ask(`เขียนสคริปต์ถ่ายทำไมโครดราม่าแนวตั้ง 9:16 ตอนที่ ${ep.n}/${f.episodes.length} ยาว ${f.ep_len} วินาที = ${shots} ช็อต ช็อตละ ${SHOT_SEC} วินาที
+  const o = await ask(`เขียนสคริปต์ถ่ายทำไมโครดราม่าแนวตั้ง 9:16 ตอนที่ ${ep.n}/${f.episodes.length} ยาวรวมประมาณ ${f.ep_len} วินาที แบ่งเป็นช็อต ช็อตละ ${MIN_SHOT}-${MAX_SHOT} วินาทีตามเนื้อหา (รวม sec ทุกช็อต ≈ ${f.ep_len} วินาที ไม่เกิน ${shots} ช็อต)
 เรื่อง: ${f.title} — ${f.logline}
 โลกและโทน: ${f.bible?.world || ''} · ${f.bible?.tone || ''} · ${f.bible?.rules || ''}
 ตอนก่อนหน้า:
@@ -133,18 +145,23 @@ ${prev || '-'}
 ${castText(f.cast)}
 กฎสำคัญ:
 - ช็อตแรกต้องเป็นฮุคแรงหยุดนิ้วทันที ช็อตสุดท้ายคือ cliffhanger
-- แต่ละช็อตมีคนพูดได้ไม่เกิน 1 คน และพูดได้ไม่เกิน ${maxChars} ตัวอักษร (ให้พูดจบใน ${SHOT_SEC} วินาที) บางช็อตไม่มีบทพูดได้ (ใช้ภาพเล่าเรื่อง)
+- sec = ความยาวช็อต ${MIN_SHOT}-${MAX_SHOT} วินาที เลือกตามเหตุการณ์: ช็อตพูด sec ≈ เวลาพูดบทจบ + 1 วิ (พูดได้ราว ${cps} ตัวอักษรต่อวินาที) · ช็อตแอ็กชัน/บรรยากาศ 5-8 วิ · ช็อตสำคัญยาวได้ถึง ${MAX_SHOT}
+- แต่ละช็อตมีคนพูดได้ไม่เกิน 1 คน (บทยาวไม่เกิน ${cps} × (sec−1) ตัวอักษร) คนพูดต้องอยู่ในภาพ (อยู่ใน chars) บางช็อตไม่มีบทพูดได้ (ใช้ภาพเล่าเรื่อง)
+- action ต้องมีการกระทำต่อเนื่องตลอดช็อต (เดิน ทำงาน หยิบของ หันไปมอง) ห้ามยืนนิ่งเฉยๆ
+- sfx = เสียงบรรยากาศของช็อตเป็นภาษาอังกฤษ เช่น "busy Thai market crowd chatter, wok sizzling, motorbikes passing" (ไม่ใส่เสียงพูดเป็นคำ ไม่ใส่ดนตรี)
 - บทพูดเป็นภาษา ${L.name} เป็นธรรมชาติ ดราม่าจัด สั้นและคม
 - scene/action/camera เขียนเป็นภาษาอังกฤษสำหรับ AI สร้างภาพ (ระบุสถานที่ แสง อารมณ์ ท่าทาง มุมกล้อง) ห้ามมีตัวหนังสือในภาพ
 - ห้ามเนื้อหาทางเพศโจ่งแจ้ง ความรุนแรงเกินเหตุ หรือเด็กในฉากอันตราย
-ตอบ JSON: {"shots":[{"scene":"EN location + time + lighting","action":"EN what happens and facial expression","camera":"EN shot type and movement e.g. close-up slow push-in","chars":["ชื่อตัวละครในภาพ"],"speaker":"ชื่อคนพูด หรือ ว่าง","line":"บทพูด หรือ ว่าง","mood":"tense|sad|sweet|funny|scary|epic"}],"hook":"ข้อความฮุคบนจอช่วงเปิด 2 บรรทัด คั่นด้วย \\n (ภาษาไทย)","facebook":"แคปชั่นโพสต์ภาษาไทย 2-4 บรรทัด ชวนดูต่อ","tiktok":"แคปชั่นสั้น","instagram":"แคปชั่น","hashtags":["5-8 แท็ก"]}`, 0.6, 150000);
+ตอบ JSON: {"shots":[{"sec":7,"scene":"EN location + time + lighting","action":"EN continuous action and facial expression","camera":"EN shot type and movement e.g. close-up slow push-in","chars":["ชื่อตัวละครในภาพ"],"speaker":"ชื่อคนพูด หรือ ว่าง","line":"บทพูด หรือ ว่าง","mood":"tense|sad|sweet|funny|scary|epic","sfx":"EN ambient sound"}],"hook":"ข้อความฮุคบนจอช่วงเปิด 2 บรรทัด คั่นด้วย \\n (ภาษาไทย)","facebook":"แคปชั่นโพสต์ภาษาไทย 2-4 บรรทัด ชวนดูต่อ","tiktok":"แคปชั่นสั้น","instagram":"แคปชั่น","hashtags":["5-8 แท็ก"]}`, 0.6, 150000);
   const names = new Set(f.cast.map((c) => c.name));
   const out = (o.shots || []).slice(0, shots).map((s, i) => {
     const sp = names.has(String(s.speaker || '').trim()) ? String(s.speaker).trim() : '';
-    return { n: i + 1, scene: clean(s.scene, 300), action: clean(s.action, 400), camera: clean(s.camera, 120), chars: (Array.isArray(s.chars) ? s.chars : []).map((x) => String(x).trim()).filter((x) => names.has(x)).slice(0, 3),
-      speaker: sp, line: sp ? clean(s.line, Math.round(maxChars * 1.25)) : '', mood: clean(s.mood, 20) };
+    const sec = secOf(s);
+    return { n: i + 1, sec, scene: clean(s.scene, 300), action: clean(s.action, 400), camera: clean(s.camera, 120), chars: withSpeaker((Array.isArray(s.chars) ? s.chars : []).map((x) => String(x).trim()).filter((x) => names.has(x)).slice(0, 3), sp),
+      speaker: sp, line: sp ? clean(s.line, Math.round(cps * MAX_SHOT)) : '', mood: clean(s.mood, 20), sfx: clean(s.sfx, 160) };
   });
   if (!out.length) throw new Error('film_no_shots');
+  out.splice(0, out.length, ...fitShots(out, f.ep_len)); out.forEach((s, i) => { s.n = i + 1; });
   return { shots: out, hook: clean(o.hook, 80), captions: { facebook: clean(o.facebook, 1200), tiktok: clean(o.tiktok, 300), instagram: clean(o.instagram, 1000), shopee: '' }, hashtags: (o.hashtags || []).map((t) => '#' + String(t).replace(/^#+/, '').replace(/\s+/g, '')).slice(0, 10) };
 }
 
@@ -156,11 +173,15 @@ const COST = {
   cinePerSec: () => Number(process.env.FILM_COST_CINE_SEC || (cineOR() ? (CINE_RES() === '480p' ? 0.068 : 0.152) : CINE_RES() === '480p' ? 0.206 : 0.462)),
 };
 COST.key.cine = COST.key.pro;
+// ราคาจริงจากการทดสอบ 30 พ.ย. 69: Wan 3.0 720p ≈ $0.06/วิ (480p $0.03) · HeyGen Avatar 6 Turbo $0.05/วิ · Avatar 6 ≈ $0.10/วิ
+COST.wanSec = Number(process.env.FILM_COST_WAN_SEC || 0.06);
+COST.ambSec = Number(process.env.FILM_COST_AMB_SEC || 0.03);
+COST.talkSec = { std: Number(process.env.FILM_COST_TALK_STD || 0.05), pro: Number(process.env.FILM_COST_TALK_PRO || 0.10) };
 // ช็อตพูด: Kling AI Avatar v2 (ภาพ + เสียง → ตัวละครพูดทั้งหน้า ขยับหัว กะพริบตา ปากตรงเสียง)
 const AVATAR_MODEL = { std: () => process.env.FILM_AVATAR_STD || 'fal-ai/kling-video/ai-avatar/v2/standard', pro: () => process.env.FILM_AVATAR_PRO || 'fal-ai/kling-video/ai-avatar/v2/pro' };
 COST.avatar = { std: Number(process.env.FILM_COST_AV_STD || 0.0562), pro: Number(process.env.FILM_COST_AV_PRO || 0.115) };
 const avTier = (q) => (q === 'std' ? 'std' : 'pro');
-const isTalk = (s) => !!(s.speaker && s.line && (s.chars || []).includes(s.speaker));
+const isTalk = (s) => !!(s.speaker && s.line); // ผู้พูดถูกใส่ในภาพเสมอ (withSpeaker)
 const i2vCost = (q) => (q === 'cine' ? COST.cinePerSec() * SHOT_SEC : COST.i2v[q]);
 /** วางแผนช็อต: มาตรฐาน = ช็อตพูดใช้ภาพนิ่งเคลื่อนกล้อง + ขยับปาก, ช็อตแอ็กชันใช้วิดีโอ AI เฉพาะช็อตสำคัญ · คุณภาพสูง = วิดีโอ AI ทุกช็อต */
 export function planShots(shots, quality, lang = 'th') {
@@ -178,8 +199,9 @@ export function planShots(shots, quality, lang = 'th') {
 export function estimateCost(shots, quality, plan = planShots(shots, quality), lang = 'th') {
   const q = qOf(quality);
   const n = shots.length, motion = plan.filter((m) => m === 'motion').length, talk = plan.filter((m) => m === 'talk').length;
-  const lip = shots.filter((s, i) => s.speaker && s.line && plan[i] !== 'talk' && !(q === 'cine' && plan[i] === 'motion')).length;
-  return +(n * COST.key[q] + motion * i2vCost(q) + talk * SHOT_SEC * COST.avatar[avTier(q)] + lip * SHOT_SEC * COST.lipPerSec + 0.02).toFixed(2);
+  const sec = (k) => shots.reduce((a, s, i) => a + (plan[i] === k ? secOf(s) : 0), 0);
+  const scenes = new Set(shots.map((s, i) => s.scene || `#${i}`)).size;
+  return +(n * COST.key[q] + sec('motion') * COST.wanSec + sec('talk') * COST.talkSec[avTier(q)] + (motion ? 0 : scenes) * 5 * COST.ambSec + 0.02).toFixed(2);
 }
 // ทำงานพร้อมกันทีละ n
 async function pool(items, n, fn) { let i = 0; await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) { const k = i++; await fn(items[k], k); } })); }
@@ -189,13 +211,12 @@ export async function renderEpisode({ f, ep, quality, castImgs, WORK_DIR, pubUrl
   const A = (FILM_ARTS.find((a) => a.id === f.art) || FILM_ARTS[0]);
   const q = qOf(quality);
   const tier = q !== 'std' ? TIERS.find((t) => t.id === 'pro') : TIERS.find((t) => t.id === 'std') || TIERS[1];
-  const cine = q === 'cine', dub = !cine || cineVoice(f.lang) === 'dub';
   // ล็อกความยาว: ไม่เกินจำนวนช็อตของความยาวตอนที่จ่าย
   const tmp = []; const T = (ext) => { const p = path.join(WORK_DIR, `fl-${id}-${tmp.length}-${Math.random().toString(36).slice(2, 6)}${ext}`); tmp.push(p); return p; };
   const castBy = Object.fromEntries(f.cast.map((c) => [c.name, c]));
-  const shots = ep.script.shots.slice(0, Math.max(1, Math.round((f.ep_len || 60) / SHOT_SEC)));
+  const shots = fitShots(ep.script.shots, f.ep_len || 60).map((s) => ({ ...s, chars: withSpeaker(s.chars || [], s.speaker) }));
   const plan = planShots(shots, q, f.lang);
-  const used = { key: 0, i2v: 0, lipSec: 0, cineSec: 0, avSec: 0, avFail: 0, seedream: 0, cineBlocked: 0, cineKling: 0 };
+  const used = { key: 0, i2v: 0, i2vSec: 0, ambSec: 0, avSec: 0, avFail: 0, motionFail: 0, talkMissing: 0 };
   let falDown = false; // fal เครดิตหมดระหว่างทำ → หนังโรงสลับช็อตพูดไป Seedance (OpenRouter) แทน
   try {
     // 1) ภาพหลัก: รอบแรกวาดช็อตแรกของแต่ละฉากพร้อมกัน → รอบสองวาดช็อตที่เหลือพร้อมกัน โดยอ้างอิงภาพแรกของฉากนั้น (ต่อเนื่องแต่เร็ว)
@@ -223,14 +244,19 @@ Adults only for any romance. No text, no subtitles, no logos, no watermark.`;
     await pool(firsts, 5, (i) => drawKey(shots[i], i));
     await pool(shots.map((_, i) => i).filter((i) => !keys[i]), 5, (i) => drawKey(shots[i], i));
 
-    // 2) ทุกช็อตพร้อมกัน: วิดีโอ AI หรือภาพนิ่งเคลื่อนกล้อง → เสียงตัวละคร → ขยับปาก → ช็อตสำเร็จ
+    // 2) ทุกช็อตพร้อมกัน · ความยาวช็อตตามเนื้อหา (5–15 วิ) · ช็อตพูด = ยาวเท่าบท + หายใจนิดเดียว (ไม่ยืนนิ่งหลังพูดจบ)
+    //    เสียง: บทพูด (ดังเท่ากันทุกช็อต) + เสียงบรรยากาศของฉาก (จากวิดีโอ AI) ใส่ทุกช็อต ไม่เงียบ
     const clips = new Array(shots.length); let done = 0;
+    const ambOf = {}; // ฉาก → ไฟล์เสียงบรรยากาศ
+    const sceneKey = (s, i) => s.scene || `#${i}`;
+    const sfxPrompt = (s) => `Ambient sound effects only: ${s.sfx || `natural background sounds of ${s.scene}`}. No speech, no voices, no singing, no music.`;
     await pool(shots.map((_, i) => i), 6, async (i) => {
       const s = shots[i];
-      let v1 = T('.mp4'), sfx = null;
-      // เสียงพากย์ก่อน (ช็อตพูดต้องใช้เสียงสร้างวิดีโอ): ตัดเงียบหัวท้าย → ปรับดังเท่ากันทุกช็อต → เว้นหายใจ 0.2 วิ
+      const D = secOf(s);
+      const v1 = T('.mp4');
+      // เสียงพากย์: ตัดเงียบหัวท้าย → ดังเท่ากันทุกช็อต (−16 LUFS) → เว้นหายใจ 0.2 วิ
       let voice = null, vSecVoice = 0;
-      if (s.speaker && s.line && dub) {
+      if (s.speaker && s.line) {
         const c = castBy[s.speaker];
         const vo = await V.voiceGemini([s.line], c?.voice || (c?.gender === 'male' ? 'Puck' : 'Kore'), { tense: 'ตื่นเต้น', sad: 'อบอุ่น ใส่ใจ', sweet: 'อบอุ่น ใส่ใจ', funny: 'ตลก ขำๆ' }[s.mood] || 'เป็นกันเอง');
         const raw = T('.wav'); fs.writeFileSync(raw, Buffer.from(vo.audio_base64, 'base64'));
@@ -238,138 +264,104 @@ Adults only for any romance. No text, no subtitles, no logos, no watermark.`;
         let sp = (await V.probe(raw)).sec;
         const tight = T('.wav'); await ffL(['-i', raw, '-af', `${trim},areverse,${trim},areverse`, '-ac', '1', '-ar', '48000', tight]);
         sp = (await V.probe(tight)).sec || sp;
-        const room = SHOT_SEC - 0.6;
-        const k = sp > room ? Math.min(1.15, sp / room) : 1; // เร่งได้นิดเดียว ไม่ให้เสียงเพี้ยน
+        const k = sp > MAX_SHOT - 0.8 ? Math.min(1.15, sp / (MAX_SHOT - 0.8)) : 1; // ยาวเกิน 15 วิเท่านั้นถึงเร่งนิดหน่อย
         voice = T('.wav');
         await ffL(['-i', tight, '-af', `${k > 1 ? `atempo=${k.toFixed(3)},` : ''}loudnorm=I=-16:TP=-1.5:LRA=7,adelay=200,afade=t=in:d=0.02,aresample=48000`, '-ac', '1', '-ar', '48000', voice]);
         vSecVoice = sp / k + 0.2;
+        if (!vSecVoice || vSecVoice < 0.4) throw new Error(`voice_empty shot ${i + 1}`);
       }
-      // ภาพนิ่งเคลื่อนกล้องช้าๆ (ฟรี) — ซูมเข้า/ออก/แพนสลับกันให้ไม่ซ้ำ
-      const stillShot = async () => {
-        const fr = SHOT_SEC * 30, mv = i % 3;
-        const z = mv === 1 ? `'max(1.12-0.0008*on,1)'` : `'min(1+0.0008*on,1.12)'`;
+      // ช็อตพูด: ยาวเท่าบท + 0.5 วิ · ช็อตไม่พูด: ตามสคริปต์
+      const want = voice ? Math.min(MAX_SHOT + 1, Math.max(2.5, vSecVoice + 0.5)) : D;
+      // ภาพนิ่งเคลื่อนกล้องช้าๆ — ซูมเข้า/ออก/แพนสลับกันให้ไม่ซ้ำ
+      const stillShot = async (len) => {
+        const fr = Math.round(len * 30), mv = i % 3, step = (0.12 / fr).toFixed(5);
+        const z = mv === 1 ? `'max(1.12-${step}*on,1)'` : `'min(1+${step}*on,1.12)'`;
         const x = mv === 2 ? `'(iw-iw/zoom)*on/${fr}'` : `'iw/2-(iw/zoom/2)'`;
-        await ffL(['-loop', '1', '-i', keys[i], '-vf', `scale=1440:2560,zoompan=z=${z}:x=${x}:y='ih/2-(ih/zoom/2)':d=${fr}:s=720x1280:fps=30,format=yuv420p`, '-t', String(SHOT_SEC), '-c:v', 'libx264', '-crf', '18', '-preset', 'veryfast', v1]);
+        await ffL(['-loop', '1', '-i', keys[i], '-vf', `scale=1440:2560,zoompan=z=${z}:x=${x}:y='ih/2-(ih/zoom/2)':d=${fr}:s=720x1280:fps=30,format=yuv420p`, '-t', len.toFixed(2), '-c:v', 'libx264', '-crf', '18', '-preset', 'veryfast', v1]);
       };
-      let cineStill = false, cineKling = false;
-      // Kling 2.5 pro (fal) จากภาพหลักของช็อต — ใช้กับช็อตปกติเกรดโปร และเป็นตัวสำรองของหนังโรง
-      // ภาพขยับ: OpenRouter (Wan) เป็นหลัก · fal (Kling) สำรอง
-      const klingShot = async (outV, tier = 'pro') => {
-        await V.i2v({ imageFile: keys[i], outFile: outV, tier, urlOf: pubUrl, duration: 5,
-          prompt: `${s.action}. Camera: ${s.camera}. ${s.speaker ? `${s.speaker} talks naturally, subtle lip movement.` : ''} Cinematic, consistent faces, smooth natural motion, ${s.mood} mood. No text, no subtitles.` });
+      // ภาพขยับ (Wan ผ่าน OpenRouter · มีเสียงบรรยากาศในตัว) → แยกเสียงบรรยากาศเก็บไว้ใช้ทั้งฉาก
+      let sfx = null;
+      const motionShot = async (len, tier) => {
+        const v0 = T('.mp4');
+        const o = await V.i2v({ imageFile: keys[i], outFile: v0, tier, urlOf: falDown ? null : pubUrl, duration: Math.ceil(len), audio: true,
+          prompt: `${s.action}. Camera: ${s.camera}. The characters keep doing the action continuously through the whole shot (no freezing, no idle standing), natural body language. ${s.speaker && !voice ? '' : ''}Cinematic, consistent faces, smooth natural motion, ${s.mood} mood. ${sfxPrompt(s)} No text, no subtitles.` });
+        used.i2v++; used.i2vSec += Math.ceil(len);
+        await ffL(['-i', v0, '-an', '-vf', 'scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,fps=30', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '18', '-preset', 'veryfast', v1]);
+        if (o.audio && (await V.probe(v0)).hasAudio) {
+          const a = T('.wav');
+          try { await ffL(['-i', v0, '-vn', '-ac', '1', '-ar', '48000', a]); sfx = a; if (!ambOf[sceneKey(s, i)]) ambOf[sceneKey(s, i)] = a; } catch { /* ไม่มีเสียง */ }
+        }
       };
       let avDone = false;
-      if (plan[i] === 'talk' && voice && (V.orReady() || !falDown)) {
-        // AI Avatar: เสียงเติมเงียบให้ครบช็อต → ตัวละครพูดแล้วนิ่งฟังตามธรรมชาติ
+      if (plan[i] === 'talk' && voice) {
+        // อวตารพูด (HeyGen ผ่าน OpenRouter · สำรอง fal): ปากตรงเสียง ขยับหัว/ไหล่ ไม่ยืนนิ่ง
         try {
-          const pad = T('.mp3');
-          await ffL(['-i', voice, '-af', `apad=whole_dur=${Math.max(SHOT_SEC, vSecVoice + 0.4).toFixed(2)}`, '-ac', '1', '-ar', '44100', '-b:a', '128k', pad]);
-          // อวตารพูด: OpenRouter (HeyGen) เป็นหลัก · fal (Kling AI Avatar) สำรอง
+          const pad = T('.wav');
+          await ffL(['-i', voice, '-af', `apad=whole_dur=${want.toFixed(2)}`, '-ac', '1', '-ar', '48000', pad]);
           const v0 = T('.mp4');
           const o = await V.talk({ imageFile: keys[i], audioFile: pad, outFile: v0, tier: avTier(q), urlOf: falDown ? null : pubUrl,
-            prompt: `${s.speaker} speaks naturally in a drama scene, ${s.mood} mood, natural blinking, subtle head and shoulder movement, small expressive gestures, cinematic, stable camera.` });
+            prompt: `${s.speaker} speaks expressively in a drama scene: ${s.action}. ${s.mood} mood, natural blinking, head and shoulder movement, hand gestures that match the words, keeps acting naturally (never frozen). Cinematic, stable camera.` });
           used.avSec += o.sec;
           await ffL(['-i', v0, '-an', '-vf', 'scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,fps=30', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '17', '-preset', 'veryfast', v1]);
           avDone = true;
         } catch (e) {
-          used.avFail++; log('film avatar fallback', id, i + 1, e.message.slice(0, 160));
-          // fal เครดิตหมด: หนังโรงที่มี OpenRouter → ช็อตพูดใช้ Seedance + พากย์ทับแทน งานไม่ล้ม
-          if (/exhausted balance|locked/i.test(e.message)) { falDown = true; if (!V.orReady() && !(cine && cineOR())) throw e; }
+          used.avFail++; log('film talk fail', id, i + 1, e.message.slice(0, 200));
+          if (/exhausted balance|locked/i.test(e.message)) falDown = true;
         }
       }
-      if (avDone) { /* ได้วิดีโอพูดแล้ว */ } else if (cine && (plan[i] === 'motion' || (plan[i] === 'talk' && cineOR()))) {
-        // Seedance 2.5: ภาพแรก = ภาพหลักของช็อต · มีเสียงฉากในตัว (และบทพูดถ้าเป็นโหมด native)
-        const v0 = T('.mp4');
-        const talk = s.speaker && s.line;
-        const cinePrompt = `${A.en}. ${s.action}. Camera: ${s.camera}. Mood: ${s.mood}. Cinematic film shot, natural physics, consistent faces and costumes, no cuts within the shot.${talk ? (dub ? ` ${s.speaker} is talking (mouth moving naturally) but keep the audio to ambient sound effects only, no voices, no music.` : ` ${s.speaker} says in ${langOf(f.lang).name}: "${s.line}"`) : ' Ambient sound effects only, no voices, no music.'} No text, no subtitles, no watermark.`;
-        if (cineOR()) {
-          // OpenRouter: Seedance 2.5 Flash (~$0.152/วิ ที่ 720p ถูกกว่า fal ราว 3 เท่า)
-          // Seedance ไม่รับภาพหน้าคนเหมือนจริง ("may contain real person" · คำขอที่โดนปฏิเสธไม่คิดเงิน)
-          // ทดสอบจริงแล้ว: ให้ Seedream วาดใหม่จากหน้าคนจริงก็ยังไม่ผ่าน → ช็อตที่โดนบล็อกใช้ Kling (fal) แทน · fal ใช้ไม่ได้ → ภาพนิ่งเคลื่อนกล้อง
-          const ck = `film${f.id}-ep${ep?.n ?? ep}-s${i}-${CINE_RES()}-${crypto.createHash('md5').update(cinePrompt).digest('hex').slice(0, 10)}`;
-          const orV = (imageUrl) => V.orVideo({ model: CINE_OR_MODEL(), prompt: cinePrompt, imageUrl, duration: SHOT_SEC, resolution: CINE_RES(), aspect: '9:16', audio: true, outFile: v0, cacheKey: ck });
-          const realFace = (e) => /real person|real-person|contain.*person/i.test(e.message || '');
-          try { await orV(pubUrl(keys[i])); } catch (e) {
-            if (!realFace(e)) throw e;
-            log('film cine face blocked', id, i + 1);
-            try { const bd = path.join(path.dirname(WORK_DIR), 'or-blocked'); fs.mkdirSync(bd, { recursive: true }); fs.copyFileSync(keys[i], path.join(bd, `f${id}-s${i + 1}.jpg`)); } catch {}
-            let ok = false;
-            if (V.orReady() || (!falDown && V.klingReady())) {
-              try { await klingShot(v0); ok = true; used.cineKling++; } catch (e2) {
-                log('film cine kling fallback fail', id, i + 1, e2.message.slice(0, 120));
-                if (/exhausted balance|locked/i.test(e2.message)) falDown = true;
-              }
-            }
-            if (!ok) { used.cineBlocked++; cineStill = true; }
-            else cineKling = true;
-          }
-        } else {
-          const o = await V.falRun(I2V.cine(), { prompt: cinePrompt, image_url: pubUrl(keys[i]), duration: String(SHOT_SEC), resolution: CINE_RES(), aspect_ratio: '9:16', generate_audio: true });
-          await V.download(o.video?.url || o.video_url || o.url, v0);
-        }
-        if (cineStill) await stillShot();
-        else if (cineKling) {
-          used.i2v++;
-          await ffL(['-i', v0, '-an', '-vf', 'scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,fps=30', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '17', '-preset', 'veryfast', v1]);
-        } else {
-          used.i2v++; used.cineSec += SHOT_SEC;
-          await ffL(['-i', v0, '-an', '-vf', 'scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,fps=30', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '17', '-preset', 'veryfast', v1]);
-          sfx = T('.wav');
-          try { await ffL(['-i', v0, '-vn', '-ac', '1', '-ar', '44100', sfx]); } catch { sfx = null; }
-        }
-      } else if (plan[i] === 'motion' || (plan[i] === 'talk' && q !== 'std')) {
-        const v0 = T('.mp4');
-        await klingShot(v0, q === 'std' ? 'std' : 'pro');
-        used.i2v++;
-        await ffL(['-i', v0, '-an', '-vf', 'scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,fps=30', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '18', '-preset', 'veryfast', v1]);
-      } else await stillShot();
-      let vid = v1, audio = null, aSec = 0, lineSec = 0;
-      if (s.speaker && s.line && !dub) { audio = sfx; lineSec = SHOT_SEC - 0.4; } // Seedance พูดเองแล้ว
-      else if (voice) {
-        audio = voice; aSec = lineSec = vSecVoice;
-        // สำรอง: AI Avatar ไม่สำเร็จ → ขยับปากบนวิดีโอเดิม (ลองซ้ำ 1 ครั้ง)
-        if (!avDone && isTalk(s) && !falDown && V.klingReady()) {
-          for (let t = 0; t < 2; t++) {
-            try {
-              const mp3 = T('.mp3'); await ffL(['-i', audio, '-af', `apad=whole_dur=${SHOT_SEC}`, '-ac', '1', '-ar', '44100', '-b:a', '128k', mp3]);
-              const ls = await V.falRun(V.KLING_LIPSYNC_MODEL(), { video_url: pubUrl(v1), audio_url: pubUrl(mp3) });
-              used.lipSec += SHOT_SEC;
-              const lv = T('.mp4'); await V.download(ls.video.url, lv); vid = lv; break;
-            } catch (e) {
-              log('film lipsync fail', id, i + 1, t, e.message.slice(0, 160));
-              if (/exhausted balance|locked/i.test(e.message)) { falDown = true; if (V.orReady() || (cine && cineOR())) break; throw e; }
-            }
-          }
-        }
-      }
-      if (sfx && audio && audio !== sfx) {
-        // เสียงพากย์ + เสียงฉากจาก Seedance
-        const mix = T('.wav');
-        await ffL(['-i', audio, '-i', sfx, '-filter_complex', '[1:a]volume=0.45[s];[0:a][s]amix=inputs=2:duration=longest:normalize=0', '-ac', '1', '-ar', '44100', mix]);
-        audio = mix;
-      } else if (sfx && !audio) audio = sfx;
-      const vSec = (await V.probe(vid)).sec || SHOT_SEC;
-      // ช็อตยาวไม่เกิน 5.2 วิ (ยืดได้นิดเดียวถ้าเสียงยังไม่จบ สูงสุด 5.6 วิ)
-      const len = Math.min(SHOT_SEC + 2, Math.max(Math.min(vSec, SHOT_SEC + 0.2), aSec + 0.35));
-      const out = T('.mp4');
-      const enc = (src) => ffL(['-i', src, ...(audio ? ['-i', audio] : ['-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=mono']),
-        '-filter_complex', `[0:v]tpad=stop_mode=clone:stop_duration=6,scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,fps=30,format=yuv420p[v];[1:a]aresample=48000,aformat=channel_layouts=mono,apad,afade=t=in:d=0.02,afade=t=out:st=${Math.max(0, len - 0.08).toFixed(3)}:d=0.08[a]`,
-        '-map', '[v]', '-map', '[a]', '-t', len.toFixed(3), '-c:v', 'libx264', '-crf', '19', '-preset', 'veryfast', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', out], 300000);
-      try { await enc(vid); } catch (e) { if (vid === v1) throw e; log('film shot encode fallback', id, i + 1, e.message.slice(0, 200)); await enc(v1); }
-      clips[i] = { file: out, len, line: s.line, lineSec };
-      done++; stage(`ถ่ายทำช็อต ${done}/${shots.length}`, 30 + Math.round((done / shots.length) * 50));
+      if (avDone) { /* ได้วิดีโอพูดแล้ว */ }
+      else if (plan[i] === 'motion' || (plan[i] === 'talk' && q !== 'std')) {
+        try { await motionShot(want, q === 'std' ? 'std' : 'pro'); }
+        catch (e) { used.motionFail++; log('film motion fail → still', id, i + 1, e.message.slice(0, 200)); if (/exhausted balance|locked/i.test(e.message)) falDown = true; await stillShot(want); }
+      } else await stillShot(want);
+      if (plan[i] === 'talk' && !avDone) used.talkMissing++;
+      const vSec = (await V.probe(v1)).sec || want;
+      const len = voice ? want : Math.min(Math.max(vSec, 2), want + 0.2);
+      clips[i] = { v: v1, voice, sfx, len, line: s.line, lineSec: voice ? vSecVoice : 0, scene: sceneKey(s, i) };
+      done++; stage(`ถ่ายทำช็อต ${done}/${shots.length}`, 30 + Math.round((done / shots.length) * 45));
     });
-    // หนังโรงแต่ช็อตเคลื่อนไหวถูกบล็อกหน้าคนจริงเกินครึ่ง → ไม่คุ้มดาว ให้ล้ม (คืนดาวเต็ม) ดีกว่าส่งภาพนิ่ง
-    if (cine && used.cineBlocked && used.cineBlocked * 2 >= plan.filter((m) => m === 'motion' || m === 'talk').length) {
-      throw new Error(`openrouter real person: blocked ${used.cineBlocked} shots`);
-    }
-    // 3) ต่อทุกช็อต
+    // ช็อตพูดเกินครึ่งทำไม่ได้ (ไม่มีปากขยับ) → ไม่คุ้มดาว ให้ล้มคืนดาวดีกว่าส่งงานไม่ครบ
+    const talks = plan.filter((m) => m === 'talk').length;
+    if (talks && used.talkMissing * 2 > talks) throw new Error(`film talk failed ${used.talkMissing}/${talks} shots`);
+
+    // 3) เสียงบรรยากาศ: ช็อตที่ยังไม่มี → ใช้ของฉากเดียวกัน → ฉากไหนไม่มีเลย สร้างวิดีโอสั้น 480p เอาแค่เสียง (ถูก)
+    const needAmb = [...new Set(clips.filter((c) => !c.sfx && !ambOf[c.scene]).map((c) => c.scene))];
+    await pool(needAmb, 3, async (sk) => {
+      const i = clips.findIndex((c) => c.scene === sk);
+      try {
+        const v0 = T('.mp4');
+        const o = await V.i2v({ imageFile: keys[i], outFile: v0, duration: 5, audio: true, resolution: '480p',
+          prompt: `Subtle ambient motion of the scene: ${shots[i].scene}. ${sfxPrompt(shots[i])}` });
+        if (o.audio && (await V.probe(v0)).hasAudio) { const a = T('.wav'); await ffL(['-i', v0, '-vn', '-ac', '1', '-ar', '48000', a]); ambOf[sk] = a; used.ambSec += 5; }
+      } catch (e) { log('film ambience fail', id, sk.slice(0, 40), e.message.slice(0, 160)); }
+    });
+    const anyAmb = Object.values(ambOf)[0] || null;
+
+    // 4) ประกอบแต่ละช็อต: ภาพ + บทพูด + บรรยากาศ (เบากว่าเสียงพูด ~14 dB, ดังเท่ากันทุกช็อต)
+    await pool(clips.map((_, i) => i), 4, async (i) => {
+      const c = clips[i];
+      const amb = c.sfx || ambOf[c.scene] || anyAmb;
+      const out = T('.mp4');
+      const ins = ['-i', c.v, ...(c.voice ? ['-i', c.voice] : ['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=mono']), ...(amb ? ['-stream_loop', '-1', '-i', amb] : [])];
+      const fade = `afade=t=in:d=0.15,afade=t=out:st=${Math.max(0, c.len - 0.25).toFixed(3)}:d=0.25`;
+      const af = amb
+        ? `[1:a]aresample=48000,aformat=channel_layouts=mono,apad[vo];[2:a]aresample=48000,aformat=channel_layouts=mono,loudnorm=I=-30:TP=-8,${fade}[am];[vo][am]amix=inputs=2:duration=first:normalize=0[a]`
+        : `[1:a]aresample=48000,aformat=channel_layouts=mono,apad[a]`;
+      await ffL([...ins, '-filter_complex', `[0:v]tpad=stop_mode=clone:stop_duration=16,scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,fps=30,format=yuv420p[v];${af}`,
+        '-map', '[v]', '-map', '[a]', '-t', c.len.toFixed(3), '-c:v', 'libx264', '-crf', '19', '-preset', 'veryfast', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', out], 300000);
+      c.file = out;
+    });
+    stage('ต่อช็อตและปรับเสียงให้เท่ากัน', 80);
+    // 5) ต่อทุกช็อต → ปรับความดังทั้งตอนให้สม่ำเสมอ
     const list = T('.txt'); fs.writeFileSync(list, clips.map((c) => `file '${c.file}'`).join('\n'));
+    const joined = T('.mp4');
+    await ffL(['-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', joined], 300000);
     const full = path.join(WORK_DIR, `fl-${id}-full-${Math.random().toString(36).slice(2, 6)}.mp4`);
-    await ffL(['-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', full], 300000);
+    await ffL(['-i', joined, '-c:v', 'copy', '-af', 'loudnorm=I=-16:TP=-1.5:LRA=9', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', full], 300000);
     const segments = []; let t = 0;
     for (const c of clips) { if (c.line) segments.push({ start: t + 0.2, end: t + Math.max(0.8, c.lineSec || c.len - 0.3), text: c.line }); t += c.len; }
-    const costUsd = +(used.key * COST.key[q] + (cine ? used.cineSec * COST.cinePerSec() + Math.max(0, used.i2v - used.cineSec / SHOT_SEC) * COST.i2v.pro : used.i2v * COST.i2v[q]) + used.avSec * COST.avatar[avTier(q)] + used.lipSec * COST.lipPerSec + used.seedream * 0.035 + 0.02).toFixed(2);
+    // ต้นทุนโดยประมาณ (ต้นทุนจริงดูหน้า ต้นทุน–กำไร): ภาพหลัก + Wan ต่อวินาที + HeyGen ต่อวินาที + เสียงบรรยากาศ
+    const costUsd = +(used.key * COST.key[q] + used.i2vSec * COST.wanSec + used.ambSec * COST.ambSec + used.avSec * COST.talkSec[avTier(q)] + 0.02).toFixed(2);
     return { file: full, segments, sec: t, costUsd, used: { ...used, shots: shots.length, motion: plan.filter((m) => m === 'motion').length } };
   } finally { tmp.forEach((p) => fs.rmSync(p, { force: true })); }
 }
@@ -393,7 +385,7 @@ export function registerFilm(app, { q, auth, wrap, log }) {
   };
   const view = (f) => ({ id: Number(f.id), title: f.title, genre: f.genre, art: f.art, lang: f.lang, logline: f.logline, premise: f.premise, epLen: f.ep_len, cast: f.cast || f.cast_list || [], bible: f.bible,
     episodes: (f.episodes || []).map((e) => ({ n: e.n, title: e.title, summary: e.summary, cliff: e.cliff, hasScript: !!e.script, script: e.script, workId: e.workId || null,
-      plan: e.script ? Object.fromEntries(FILM_QUALITIES.map((k) => [k, planShots(e.script.shots, k, f.lang)])) : null, estUsd: e.script ? Object.fromEntries(FILM_QUALITIES.map((k) => [k, estimateCost(e.script.shots, k, planShots(e.script.shots, k, f.lang), f.lang)])) : null, maxShots: Math.round(f.ep_len / SHOT_SEC) })), createdAt: f.created_at });
+      plan: e.script ? Object.fromEntries(FILM_QUALITIES.map((k) => [k, planShots(e.script.shots, k, f.lang)])) : null, estUsd: e.script ? Object.fromEntries(FILM_QUALITIES.map((k) => [k, estimateCost(e.script.shots, k, planShots(e.script.shots, k, f.lang), f.lang)])) : null, maxShots: maxShotsOf(f.ep_len) })), createdAt: f.created_at });
   const get = async (uid, id) => (await q('SELECT * FROM films WHERE id=$1 AND user_id=$2', [Number(id) || 0, uid])).rows[0];
 
   app.get('/api/films', auth, wrap(async (req, res) => {
@@ -455,12 +447,13 @@ export function registerFilm(app, { q, auth, wrap, log }) {
     const f0 = await get(req.uid, req.params.id); if (!f0) return res.status(404).json({ error: 'ไม่พบโปรเจกต์' });
     const f = norm(f0); const ep = f.episodes.find((e) => e.n === Number(req.params.n)); if (!ep?.script) return res.status(404).json({ error: 'ยังไม่มีสคริปต์' });
     const names = new Set(f.cast.map((c) => c.name));
-    const L = langOf(f.lang); const maxChars = Math.round(L.cps * SHOT_SEC * 1.6);
-    const shots = (Array.isArray(req.body?.shots) ? req.body.shots : []).slice(0, Math.round(f.ep_len / SHOT_SEC)).map((s, i) => ({
-      n: i + 1, scene: clean(s.scene, 300), action: clean(s.action, 400), camera: clean(s.camera, 120), mood: clean(s.mood, 20),
-      chars: (Array.isArray(s.chars) ? s.chars : []).filter((x) => names.has(x)).slice(0, 3),
-      speaker: names.has(s.speaker) ? s.speaker : '', line: names.has(s.speaker) ? clean(s.line, maxChars) : '',
-    })).filter((s) => s.scene || s.action);
+    const L = langOf(f.lang); const maxChars = Math.round(L.cps * MAX_SHOT * 1.2);
+    const shots = fitShots((Array.isArray(req.body?.shots) ? req.body.shots : []).slice(0, maxShotsOf(f.ep_len)).map((s, i) => {
+      const sp = names.has(s.speaker) ? s.speaker : '';
+      return { n: i + 1, sec: secOf(s), scene: clean(s.scene, 300), action: clean(s.action, 400), camera: clean(s.camera, 120), mood: clean(s.mood, 20), sfx: clean(s.sfx, 160),
+        chars: withSpeaker((Array.isArray(s.chars) ? s.chars : []).filter((x) => names.has(x)).slice(0, 3), sp),
+        speaker: sp, line: sp ? clean(s.line, maxChars) : '' };
+    }).filter((s) => s.scene || s.action), f.ep_len);
     if (!shots.length) return res.status(400).json({ error: 'ต้องมีอย่างน้อย 1 ช็อต' });
     const c = checkContent({ script: shots.map((s) => s.line), plot: shots.map((s) => `${s.scene} ${s.action}`) }); if (c.blocked) return res.status(400).json({ error: c.blocked });
     ep.script = { ...ep.script, shots };

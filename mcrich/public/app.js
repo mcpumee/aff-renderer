@@ -2193,37 +2193,42 @@ async function filmProject(id) {
   $('#delf').onclick = async (e) => { const b = e.currentTarget; if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'แตะอีกครั้งเพื่อลบ (ตอนที่ถ่ายแล้วยังอยู่ในผลงาน)'; return; } await api(`api/films/${id}`, { method: 'DELETE' }); go('film'); };
 }
 let FQ = 'std'; // เกรดที่เลือก (หนังโรงถูกปิด → กลับเป็นมาตรฐาน)
+let FFINAL = false;
 async function filmEp(id, n) {
   let f = await api(`api/films/${id}`); const C = FILMCAT; if (FQ === 'cine' && !C.prices?.cine) FQ = 'std';
   let ep = f.episodes.find((e) => e.n === n);
   if (!ep) return go(`film?id=${id}`);
+  FFINAL = false;
   const names = f.cast.map((c) => c.name);
   const draw = () => {
     const sc = ep.script;
     app.innerHTML = `${topbar(`EP.${ep.n} ${ep.title}`, `film?id=${id}`)}<main>
       <section class="card"><b>EP.${ep.n} ${esc(ep.title)}</b><span class="muted">${esc(ep.summary)}</span></section>
-      ${!sc ? `<button type="button" class="btn" id="wscript">✨ ให้ AI เขียนสคริปต์ตอนนี้ (ฟรี)</button><p class="muted">AI จะแบ่งเป็นช็อตละ 5 วินาที พร้อมบทพูดของแต่ละตัวละครที่ยาวพอดีเวลา แก้ได้ทุกช็อตก่อนถ่ายทำ</p>`
-        : `${sc.shots.map((s, i) => `<section class="card" style="gap:6px"><b>ช็อต ${i + 1} · 5 วิ <span class="badge ${['motion', 'talk'].includes(ep.plan?.[FQ]?.[i]) ? 'b-lime' : ''}">${ep.plan?.[FQ]?.[i] === 'talk' ? '🗣️ ตัวละครพูด AI (ปากตรงเสียง)' : ep.plan?.[FQ]?.[i] === 'motion' ? (FQ === 'cine' ? '🎞️ หนังโรง Seedance' : '🎥 วิดีโอ AI') : s.speaker && s.line ? '🗣️ กล้องเคลื่อน + ปากขยับ' : '📷 กล้องเคลื่อน'}</span></b>
+      ${!sc ? `<button type="button" class="btn" id="wscript">✨ ให้ AI เขียนสคริปต์ตอนนี้ (ฟรี)</button><p class="muted">AI จะแบ่งเป็นช็อตละ 5–15 วินาทีตามเนื้อหา พร้อมบทพูดและเสียงบรรยากาศของแต่ละฉาก แก้ได้ทุกช็อตก่อนถ่ายทำ</p>`
+        : `${sc.shots.map((s, i) => `<section class="card" style="gap:6px"><b>ช็อต ${i + 1} · ${s.sec || 5} วิ <span class="badge ${['motion', 'talk'].includes(ep.plan?.[FQ]?.[i]) ? 'b-lime' : ''}">${ep.plan?.[FQ]?.[i] === 'talk' ? '🗣️ ตัวละครพูด AI (ปากตรงเสียง)' : ep.plan?.[FQ]?.[i] === 'motion' ? (FQ === 'cine' ? '🎞️ หนังโรง Seedance' : '🎥 วิดีโอ AI') : s.speaker && s.line ? '🗣️ กล้องเคลื่อน + ปากขยับ' : '📷 กล้องเคลื่อน'}</span></b>
           <label class="f">ฉาก / สิ่งที่เกิดขึ้น (AI ใช้สร้างภาพ)<textarea data-sa="${i}" rows="2" maxlength="400">${esc(s.action)}</textarea></label>
           <label class="f">สถานที่ / แสง<input type="text" data-ss="${i}" maxlength="300" value="${esc(s.scene)}"></label>
+          <div class="grid2"><label class="f">ความยาวช็อต (วินาที)<select data-sd="${i}">${[5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].map((x) => `<option value="${x}" ${Number(s.sec || 5) === x ? 'selected' : ''}>${x} วิ</option>`).join('')}</select></label>
+          <label class="f">เสียงบรรยากาศ<input type="text" data-sx="${i}" maxlength="160" value="${esc(s.sfx || '')}" placeholder="เช่น market chatter, wok sizzling"></label></div>
           <span class="muted">ในภาพ:</span><div class="chips">${names.map((nm) => `<button type="button" class="chip" data-sc="${i}" data-v="${esc(nm)}" aria-pressed="${s.chars.includes(nm)}">${esc(nm)}</button>`).join('')}</div>
           <label class="f">คนพูด<select data-sp="${i}"><option value="">(ไม่มีบทพูด)</option>${names.map((nm) => `<option ${s.speaker === nm ? 'selected' : ''}>${esc(nm)}</option>`).join('')}</select></label>
-          <label class="f">บทพูด<input type="text" data-sl="${i}" maxlength="120" value="${esc(s.line)}" placeholder="ประโยคสั้นๆ พูดจบใน 5 วิ"></label>
+          <label class="f">บทพูด<input type="text" data-sl="${i}" maxlength="200" value="${esc(s.line)}" placeholder="บทพูด (ช็อตพูดยาวตามบทอัตโนมัติ)"></label>
           <button type="button" class="btn ghost sm" data-del="${i}">ลบช็อตนี้</button></section>`).join('')}
-        <p class="muted" style="margin:0">${sc.shots.length}/${ep.maxShots || sc.shots.length} ช็อต · ยาวประมาณ ${sc.shots.length * 5} วิ (ตอนละ ${f.epLen} วิ)</p>
+        <p class="muted" style="margin:0">${sc.shots.length}/${ep.maxShots || sc.shots.length} ช็อต · ยาวประมาณ ${sc.shots.reduce((a, s) => a + Number(s.sec || 5), 0)} วิ (ตอนละ ${f.epLen} วิ · ช็อตพูดยาวตามบทจริง)</p>
         ${sc.shots.length < (ep.maxShots || 99) ? '<button type="button" class="btn ghost" id="addshot">+ เพิ่มช็อต</button>' : ''}
         <div class="grid2"><button type="button" class="btn dark" id="rescript">เขียนใหม่ทั้งตอน</button><button type="button" class="btn dark" id="savescript">บันทึกสคริปต์</button></div>
         <section class="hero"><b>ถ่ายทำตอนนี้</b>${fchips([{ id: 'std', label: `มาตรฐาน · ${C.prices.std[f.epLen]} ดาว` }, { id: 'pro', label: `คุณภาพสูง · ${C.prices.pro[f.epLen]} ดาว` }, ...(C.prices.cine ? [{ id: 'cine', label: `🎞️ หนังโรง · ${C.prices.cine[f.epLen]} ดาว` }] : [])], FQ, 'q')}
-          <span class="muted">${FQ === 'cine' ? 'หนังโรง: Seedance 2.5 ทุกช็อต ฉากแอ็กชันลื่นระดับภาพยนตร์ มีเสียงประกอบฉากในตัว ภาพคม 720p · ใช้เวลาประมาณ 8–15 นาที' : FQ === 'pro' ? 'คุณภาพสูง: วิดีโอ AI เคลื่อนไหวจริงทุกช็อต ภาพคมระดับโปร เหมาะเอาไปทำรายได้ · ใช้เวลาประมาณ 8–15 นาที' : 'มาตรฐาน: ช็อตแอ็กชันสำคัญเป็นวิดีโอ AI ช็อตบทพูดเป็นกล้องเคลื่อน+ปากขยับตามเสียง ถูกและเร็ว · ใช้เวลาประมาณ 4–8 นาที'} · ไม่สำเร็จคืนดาวอัตโนมัติ</span>
+          <span class="muted">${FQ === 'cine' ? 'หนังโรง: Seedance 2.5 ทุกช็อต ฉากแอ็กชันลื่นระดับภาพยนตร์ มีเสียงประกอบฉากในตัว ภาพคม 720p · ใช้เวลาประมาณ 8–15 นาที' : FQ === 'pro' ? 'คุณภาพสูง: วิดีโอ AI เคลื่อนไหวจริงทุกช็อต ตัวละครพูดปากตรงเสียง มีเสียงบรรยากาศ ภาพคมระดับโปร · ใช้เวลาประมาณ 8–15 นาที' : 'มาตรฐาน: ช็อตบทพูดตัวละครพูดปากตรงเสียง · ช็อตแอ็กชันสำคัญเป็นวิดีโอ AI · มีเสียงบรรยากาศทุกฉาก · ใช้เวลาประมาณ 5–10 นาที'} · ไม่สำเร็จคืนดาวอัตโนมัติ</span>
+          <label class="f" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="ffinal" ${FFINAL ? 'checked' : ''}> ตอนนี้เป็นตอนจบ (ขึ้นการ์ด "จบบริบูรณ์")</label>
           <button type="button" class="btn" id="shoot" ${C.ready ? '' : 'disabled'}>🎬 ถ่ายทำ EP.${ep.n} · ${C.prices[FQ][f.epLen]} ดาว</button>${C.ready ? '' : '<span class="badge b-warn">ระบบถ่ายทำกำลังตั้งค่า</span>'}</section>`}
     </main>${nav('create')}`;
-    const keep = () => { if (!ep.script) return; ep.script.shots.forEach((s, i) => { s.action = $(`[data-sa="${i}"]`).value; s.scene = $(`[data-ss="${i}"]`).value; s.speaker = $(`[data-sp="${i}"]`).value; s.line = $(`[data-sl="${i}"]`).value; }); };
+    const keep = () => { if (!ep.script) return; const ff = $('#ffinal'); if (ff) FFINAL = ff.checked; ep.script.shots.forEach((s, i) => { s.action = $(`[data-sa="${i}"]`).value; s.scene = $(`[data-ss="${i}"]`).value; s.speaker = $(`[data-sp="${i}"]`).value; s.line = $(`[data-sl="${i}"]`).value; s.sec = Number($(`[data-sd="${i}"]`).value) || 5; s.sfx = $(`[data-sx="${i}"]`).value; if (s.speaker && !s.chars.includes(s.speaker)) s.chars = [s.speaker, ...s.chars].slice(0, 3); }); };
     const ws = $('#wscript'); if (ws) ws.onclick = async () => { ws.disabled = true; ws.textContent = 'AI กำลังเขียนสคริปต์… (20–60 วิ)'; try { f = await api(`api/films/${id}/episodes/${n}/script`, { method: 'POST' }); ep = f.episodes.find((e) => e.n === n); draw(); } catch (e) { toast(e.message); ws.disabled = false; ws.textContent = '✨ ให้ AI เขียนสคริปต์ตอนนี้ (ฟรี)'; } };
     if (!ep.script) return;
     bindF({ set q(v) { FQ = v; } }, () => { keep(); draw(); });
     app.querySelectorAll('[data-sc]').forEach((b) => b.onclick = () => { keep(); const s = ep.script.shots[Number(b.dataset.sc)]; const nm = b.dataset.v; s.chars = s.chars.includes(nm) ? s.chars.filter((x) => x !== nm) : [...s.chars, nm].slice(0, 3); draw(); });
     app.querySelectorAll('[data-del]').forEach((b) => b.onclick = () => { keep(); ep.script.shots.splice(Number(b.dataset.del), 1); draw(); });
-    if ($('#addshot')) $('#addshot').onclick = () => { keep(); ep.script.shots.push({ scene: ep.script.shots.at(-1)?.scene || '', action: '', camera: 'medium shot', chars: [], speaker: '', line: '', mood: 'tense' }); draw(); };
+    if ($('#addshot')) $('#addshot').onclick = () => { keep(); ep.script.shots.push({ sec: 5, scene: ep.script.shots.at(-1)?.scene || '', action: '', camera: 'medium shot', chars: [], speaker: '', line: '', mood: 'tense', sfx: ep.script.shots.at(-1)?.sfx || '' }); draw(); };
     const save = async () => { keep(); f = await api(`api/films/${id}/episodes/${n}/script`, { method: 'PUT', body: { shots: ep.script.shots } }); ep = f.episodes.find((e) => e.n === n); };
     $('#savescript').onclick = async () => { try { await save(); toast('บันทึกแล้ว'); draw(); } catch (e) { toast(e.message); } };
     $('#rescript').onclick = async (e) => { const b = e.currentTarget; if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'แตะอีกครั้ง (บทที่แก้ไว้จะหาย)'; return; } b.disabled = true; b.textContent = 'AI กำลังเขียน…'; try { f = await api(`api/films/${id}/episodes/${n}/script`, { method: 'POST' }); ep = f.episodes.find((x) => x.n === n); draw(); } catch (er) { toast(er.message); b.disabled = false; } };
@@ -2231,7 +2236,7 @@ async function filmEp(id, n) {
       const b = e.currentTarget; b.disabled = true;
       try {
         await save();
-        const fd = new FormData(); fd.append('data', JSON.stringify({ kind: 'video', goal: 'content', style: 'v_film', filmId: id, ep: n, quality: FQ, epLen: f.epLen }));
+        const fd = new FormData(); fd.append('data', JSON.stringify({ kind: 'video', goal: 'content', style: 'v_film', filmId: id, ep: n, quality: FQ, epLen: f.epLen, final: FFINAL }));
         const r = await api('api/works', { method: 'POST', body: fd });
         if (r.me) ME = r.me; CAT = null;
         toast('เริ่มถ่ายทำแล้ว เสร็จแล้วแจ้งเตือน'); go(`work?id=${r.id}`);

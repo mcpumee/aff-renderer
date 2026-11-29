@@ -46,8 +46,12 @@ export const FILM_ARTS = [
 ];
 export const FILM_LENS = [30, 60, 90];
 export const FILM_PRICE = { std: { 30: 89, 60: 169, 90: 249 }, pro: { 30: 249, 60: 479, 90: 699 }, cine: { 30: 899, 60: 1690, 90: 2490 } };
+// ⏸️ เกรดหนังโรง (Seedance) ปิดไว้ก่อน: Seedance บน OpenRouter ไม่รับภาพหน้าคนเหมือนจริง (ดู claude/mcrich-backlog.md)
+//    เปิดกลับด้วย FILM_CINE=1 ใน .env เมื่อแก้ได้แล้ว
+export const CINE_ON = () => process.env.FILM_CINE === '1';
 export const FILM_QUALITIES = ['std', 'pro', 'cine'];
-const qOf = (x) => (FILM_QUALITIES.includes(x) ? x : 'std');
+export const filmPrices = () => (CINE_ON() ? FILM_PRICE : { std: FILM_PRICE.std, pro: FILM_PRICE.pro });
+const qOf = (x) => (FILM_QUALITIES.includes(x) && (x !== 'cine' || CINE_ON()) ? x : 'std');
 const SHOT_SEC = 5;
 // ffmpeg ในหนังสั้น: จำกัดทำพร้อมกัน 2 งาน + เธรดน้อย (ไม่แย่ง CPU/RAM กับ AFF Studio) · ล้มแล้วลองซ้ำ 1 ครั้ง · เก็บสาเหตุจริง (stderr/ถูกฆ่า)
 let FF_RUN = 0; const FF_Q = [];
@@ -402,7 +406,7 @@ export function registerFilm(app, { q, auth, wrap, log }) {
 
   app.get('/api/films', auth, wrap(async (req, res) => {
     const { rows } = await q('SELECT * FROM films WHERE user_id=$1 ORDER BY id DESC LIMIT 50', [req.uid]);
-    res.json({ items: rows.map(view), ready: filmReady(), genres: FILM_GENRES.map(({ id, label }) => ({ id, label })), arts: FILM_ARTS.map(({ id, label }) => ({ id, label })), lens: FILM_LENS, prices: FILM_PRICE, cine: { res: CINE_RES(), voice: cineVoice('th') }, langs: V.AVATAR_LANGS.map(({ id, label }) => ({ id, label })), voices: V.VOICES });
+    res.json({ items: rows.map(view), ready: filmReady(), genres: FILM_GENRES.map(({ id, label }) => ({ id, label })), arts: FILM_ARTS.map(({ id, label }) => ({ id, label })), lens: FILM_LENS, prices: filmPrices(), cine: { res: CINE_RES(), voice: cineVoice('th') }, langs: V.AVATAR_LANGS.map(({ id, label }) => ({ id, label })), voices: V.VOICES });
   }));
   app.get('/api/films/:id', auth, wrap(async (req, res) => { const f = await get(req.uid, req.params.id); if (!f) return res.status(404).json({ error: 'ไม่พบโปรเจกต์' }); res.json(view(f)); }));
   app.post('/api/films/ideas', auth, wrap(async (req, res) => {

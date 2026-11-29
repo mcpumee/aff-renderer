@@ -610,7 +610,7 @@ Dramatic composition, expressive faces. No text, no letters, no subtitles, no wa
 // ---------- อวตารพูดได้ (ภาพอวตาร + เสียง AI → HeyGen ขยับปาก) ----------
 const HEYGEN = () => (process.env.HEYGEN_URL || 'https://api.heygen.com').replace(/\/+$/, '');
 const HEYGEN_KEY = () => process.env.HEYGEN_API_KEY || '';
-export const avatarReady = () => !!HEYGEN_KEY() || !!(process.env.FAL_KEY || '');
+export const avatarReady = () => !!HEYGEN_KEY() || klingReady();
 // มาตรฐาน = Kling (ถูก) · พรีเมียม = HeyGen (ท่าทางเป็นธรรมชาติกว่า)
 export const AVATAR_PRICE = { 15: 19, 30: 29, 60: 49 };
 export const AVATAR_PRO_PRICE = { 15: 45, 30: 75, 60: 140 };
@@ -709,7 +709,10 @@ export async function heygenAvatar({ image, audio, outFile, motion, onStage }) {
 // ---------- อวตารมาตรฐาน (Kling ผ่าน fal.ai): วิดีโอฐานต่ออวตาร 1 ครั้ง + LipSync ทุกคลิป ----------
 const FAL_KEY = () => process.env.FAL_KEY || '';
 const FALQ = () => (process.env.FAL_QUEUE_URL || 'https://queue.fal.run').replace(/\/+$/, '');
-export const klingReady = () => !!FAL_KEY();
+// fal เครดิตหมด ("Exhausted balance") → ปิดงานที่ต้องใช้ fal อัตโนมัติ 30 นาที แล้วลองเปิดใหม่ (ลูกค้าไม่ต้องเจองานล้ม)
+let falLockedUntil = 0;
+export const falLocked = () => Date.now() < falLockedUntil;
+export const klingReady = () => !!FAL_KEY() && !falLocked();
 export const heygenReady = () => !!HEYGEN_KEY();
 export const KLING_BASE_MODEL = () => process.env.KLING_BASE_MODEL || 'fal-ai/kling-video/v2.5-turbo/standard/image-to-video';
 export const KLING_LIPSYNC_MODEL = () => process.env.KLING_LIPSYNC_MODEL || 'fal-ai/kling-video/lipsync/audio-to-video';
@@ -717,7 +720,11 @@ export async function falRun(model, input, { timeout = 15 * 60e3, onStatus } = {
   const H = { authorization: `Key ${FAL_KEY()}`, 'content-type': 'application/json' };
   const r = await fetch(`${FALQ()}/${model}`, { method: 'POST', headers: H, body: JSON.stringify(input), signal: AbortSignal.timeout(120000) });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok || !j.request_id) throw new Error(`fal_submit ${r.status} ${JSON.stringify(j.detail || j).slice(0, 300)}`);
+  if (!r.ok || !j.request_id) {
+    const msg = `fal_submit ${r.status} ${JSON.stringify(j.detail || j).slice(0, 300)}`;
+    if (/exhausted balance|user is locked/i.test(msg)) { falLockedUntil = Date.now() + 30 * 60e3; console.log(new Date().toISOString(), 'fal locked (balance) → pause fal features 30m'); }
+    throw new Error(msg);
+  }
   const st = j.status_url || `${FALQ()}/${model}/requests/${j.request_id}/status`;
   const rs = j.response_url || `${FALQ()}/${model}/requests/${j.request_id}`;
   const t0 = Date.now();

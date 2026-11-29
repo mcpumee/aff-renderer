@@ -451,6 +451,7 @@ export function registerCreate(app, { q, pool, auth, wrap, log, DATA_DIR, me, ra
     }
     if (style.id === 'v_film') {
       const quality = FM.FILM_QUALITIES.includes(b.quality) ? b.quality : 'std';
+      if (quality === 'cine' && !FM.CINE_ON()) return { error: 'เกรดหนังโรงปิดปรับปรุงชั่วคราว · เลือกเกรดคุณภาพสูงแทน' };
       const epLen = FM.FILM_LENS.includes(Number(b.epLen)) ? Number(b.epLen) : 30;
       Object.assign(p, { filmId: Math.max(0, Number(b.filmId) || 0), ep: Math.max(1, Number(b.ep) || 1), quality, epLen, dialogue: false, premium: false });
       if (!p.filmId) return { error: 'เลือกโปรเจกต์หนังก่อน' };
@@ -553,7 +554,7 @@ export function registerCreate(app, { q, pool, auth, wrap, log, DATA_DIR, me, ra
         lengths: V.LENGTHS, prices: V.VIDEO_PRICE, premiumExtra: V.PREMIUM_VOICE_EXTRA,
         genres: V.GENRES, art: V.ART.map(({ id, label }) => ({ id, label })), dramaPrices: V.DRAMA_PRICE, seriesGenres: V.SERIES_GENRES, seriesPrices: V.SERIES_PRICE, seriesMotion: V.klingReady() && pubUrl ? V.SERIES_MOTION : null, seriesLen: V.SERIES_LEN,
         motionPresets: V.MOTION_PRESETS.map(({ id, label, desc }) => ({ id, label, desc })), motionPrice: V.MOTION_PRICE.std,
-        film: { ready: FM.filmReady(), prices: FM.FILM_PRICE },
+        film: { ready: FM.filmReady(), prices: FM.filmPrices() },
         avatar: { ready: V.avatarReady(), std: V.klingReady(), pro: V.heygenReady(), prices: V.AVATAR_PRICE, proPrices: V.AVATAR_PRO_PRICE, langs: V.AVATAR_LANGS.map(({ id, label, cps }) => ({ id, label, cps })), designPrice: V.AVATAR_DESIGN_PRICE.std },
         captionStyles: V.CAPTION_STYLES, selfMaxSec: V.SELF_MAX_SEC, selfPrices: { subs: [V.selfPrice(60, 'subs'), V.selfPrice(120, 'subs'), V.selfPrice(180, 'subs')], voiceExtra: 5 },
         voices: V.VOICES.map(({ id, label, gender }) => ({ id, label, gender })),

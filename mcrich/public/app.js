@@ -2176,9 +2176,9 @@ async function filmProject(id) {
   $('#addep').onclick = async () => { try { await api(`api/films/${id}`, { method: 'PATCH', body: { addEpisode: { title: '' } } }); filmProject(id); } catch (e) { toast(e.message); } };
   $('#delf').onclick = async (e) => { const b = e.currentTarget; if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'แตะอีกครั้งเพื่อลบ (ตอนที่ถ่ายแล้วยังอยู่ในผลงาน)'; return; } await api(`api/films/${id}`, { method: 'DELETE' }); go('film'); };
 }
-let FQ = 'std';
+let FQ = 'std'; // เกรดที่เลือก (หนังโรงถูกปิด → กลับเป็นมาตรฐาน)
 async function filmEp(id, n) {
-  let f = await api(`api/films/${id}`); const C = FILMCAT;
+  let f = await api(`api/films/${id}`); const C = FILMCAT; if (FQ === 'cine' && !C.prices?.cine) FQ = 'std';
   let ep = f.episodes.find((e) => e.n === n);
   if (!ep) return go(`film?id=${id}`);
   const names = f.cast.map((c) => c.name);

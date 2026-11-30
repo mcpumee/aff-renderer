@@ -288,32 +288,19 @@ export async function renderEpisode({ f, ep, quality, castImgs, WORK_DIR, pubUrl
     const keyOf = (s, i) => (setOf(s) ? `set:${s.set}` : s.scene || `#${i}`);
     const firstOf = {}; shots.forEach((s, i) => { const k = keyOf(s, i); if (firstOf[k] === undefined) firstOf[k] = i; });
     const SETDIR = path.join(process.env.DATA_DIR || '/data/mcrich', 'film-sets'); fs.mkdirSync(SETDIR, { recursive: true });
-    // ภาพฉากเปล่า (ไม่มีคน) ต่อสถานที่ — ใช้อ้างอิงห้อง/ของ/แสง ทุกช็อตและทุกคลิปของตอน · หน้าคนเอาจากรูปอวตารเท่านั้น (ไม่ปนหน้ากับคนในภาพอื่น)
-    const plateFile = (id) => path.join(SETDIR, `${Number(f.id)}-${ep.ep ?? ep.n}-${String(id).replace(/[^\w-]+/g, '_').slice(0, 40)}-plate.jpg`);
-    const needPlates = [...new Set(shots.map((s) => setOf(s)?.id).filter(Boolean))].filter((id) => !fs.existsSync(plateFile(id)));
-    await pool(needPlates, 3, async (id) => {
-      const st = look.sets.find((x) => x.id === id);
-      try {
-        const buf = await genImage({ model: tier.model, ratio: '9:16', size: tier.size, refs: [],
-          prompt: `${A.en}. Vertical 9:16 establishing shot of an EMPTY film set, no people at all: ${st.desc}. Wide angle showing the whole room layout, furniture and props clearly, natural cinematic lighting. No text, no logos, no watermark.` });
-        used.key++;
-        await sharp(buf).resize(1080, 1920, { fit: 'cover' }).jpeg({ quality: 90 }).toFile(plateFile(id));
-      } catch (e) { log('film plate fail', id, e.message.slice(0, 160)); }
-    });
+    // ใช้ภาพแรกของฉาก "ในคลิปเดียวกัน" เป็นต้นแบบ (แบบงานที่ออกมาดี) · ไม่ใช้ภาพจากคลิปก่อน (เคยทำให้หน้าตัวละครปนกัน)
     const drawKey = async (s, i) => {
       const refs = s.chars.map((n) => castImgs[n]).filter(Boolean).slice(0, MAX_IN_FRAME);
-      const st = setOf(s);
-      const plate = st && fs.existsSync(plateFile(st.id)) ? plateFile(st.id) : null;
-      // ไม่มีข้อมูลฉาก (สคริปต์เก่า) → ใช้ภาพแรกของฉากเป็นต้นแบบแบบเดิม
       const anchor = firstOf[keyOf(s, i)];
-      const anchorFile = plate || (!st && anchor !== i && keys[anchor] ? keys[anchor] : null);
+      const anchorFile = anchor !== i && keys[anchor] ? keys[anchor] : null;
       if (anchorFile) refs.push(fs.readFileSync(anchorFile));
+      const st = setOf(s);
       const wear = (n) => look?.outfits?.[n] ? `, wearing ${look.outfits[n]}` : '';
-      const who = s.chars.map((n) => `${n}: ${castBy[n]?.look || ''}${castBy[n]?.desc ? ` (personality: ${castBy[n].desc})` : ''}${wear(n)}`).join('; ');
+      const who = s.chars.map((n) => `${n}: ${castBy[n]?.look || castBy[n]?.desc || ''}${wear(n)}`).join('; ');
       const prompt = `${A.en}. Vertical 9:16 frame from a short drama series "${f.title}".
 ${st ? `Location (identical in every shot of this episode): ${st.desc}. This shot shows: ${s.scene}.` : `Scene: ${s.scene}.`} Action: ${s.action}. Camera: ${s.camera}. Mood: ${s.mood}.
 ${s.chars.length ? `Characters in frame: ${who}. The attached portrait photos show exactly how each character looks — keep the same face, hair, age and body (same actor).${look?.outfits ? ' Clothing must be exactly the episode outfit described above (same in every shot).' : ' Keep the same outfit style.'}` : 'No main characters in frame.'}
-${plate ? 'The last attached image is the EMPTY location of this scene — match its room layout, furniture, props, colors and lighting exactly. It has no people: take every face ONLY from the portrait photos.' : anchorFile ? 'The last attached image is another shot from the same location — keep the room layout, furniture, props, colors, lighting and clothing consistent with it, but take faces only from the portrait photos.' : ''}
+${anchorFile ? 'The last attached image is another shot from the same location in this episode — keep the room layout, furniture, props, colors, lighting and every character\'s clothing exactly consistent with it.' : ''}
 ${plan[i] === 'talk' ? `Medium close-up of ${s.speaker} speaking: ONLY ${s.speaker}'s face is clearly visible (others out of focus, from behind or out of frame), face toward camera at a slight angle, mouth slightly open, eyes open, sharp and well lit, cinematic depth of field.` : s.speaker ? `${s.speaker} is speaking, face clearly visible and well lit, facing the camera.` : ''}
 Adults only for any romance. No text, no subtitles, no logos, no watermark.`;
       let buf;
@@ -341,9 +328,9 @@ Adults only for any romance. No text, no subtitles, no logos, no watermark.`;
         const c = castBy[s.speaker];
         const tone = { tense: 'ตื่นเต้น', sad: 'อบอุ่น ใส่ใจ', sweet: 'อบอุ่น ใส่ใจ', funny: 'ตลก ขำๆ' }[s.mood] || 'เป็นกันเอง';
         const vid0 = c?.voice || (c?.gender === 'male' ? 'Puck' : 'Kore');
-        // พากย์ + ตรวจว่าไม่เงียบ: เงียบ/เบาผิดปกติ → พากย์ใหม่ → ยังไม่ได้ → ใช้เสียงมาตรฐานตามเพศแทน (ดีกว่าบทหาย)
+        // พากย์ + ตรวจว่าไม่เงียบ: เงียบ/เบาผิดปกติ → พากย์ใหม่ด้วยเสียงเดิม
         const raw = T('.wav');
-        const tries = [vid0, vid0, c?.gender === 'male' ? 'Charon' : 'Kore'];
+        const tries = [vid0, vid0, vid0]; // เสียงเดิมของตัวละครเท่านั้น (ไม่สลับเสียง) · เงียบครบ 3 รอบ = ล้ม+คืนดาว
         for (let t = 0; t < tries.length; t++) {
           const vo = await V.voiceGemini([s.line], tries[t], tone);
           fs.writeFileSync(raw, Buffer.from(vo.audio_base64, 'base64'));

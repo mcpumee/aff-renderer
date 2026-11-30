@@ -1069,8 +1069,7 @@ function order(kind, tier, model, res, canFal) {
   const or = orReady(), fal = canFal && klingReady();
   if (force === 'fal' && fal) return or ? ['fal', 'or'] : ['fal'];
   if (force === 'openrouter' && or) return fal ? ['or', 'fal'] : ['or'];
-  // ภาพขยับ: ใช้ Wan (OpenRouter) ก่อน — คุณภาพและความต่อเนื่องดีกว่าที่ทดสอบ แม้ Kling std ถูกกว่าเล็กน้อย · อวตารพูด: เลือกตามราคา
-  const cheapFal = fal && (kind === 'i2v' ? !or : FAL_SEC[kind][tier === 'pro' ? 'pro' : 'std'] < orSec(kind, model, res));
+  const cheapFal = fal && FAL_SEC[kind][tier === 'pro' ? 'pro' : 'std'] < orSec(kind, model, res);
   return [...(cheapFal ? ['fal'] : []), ...(or ? ['or'] : []), ...(fal && !cheapFal ? ['fal'] : [])];
 }
 /** ภาพนิ่ง → วิดีโอขยับ · imageFile = ไฟล์ภาพในเครื่อง · urlOf = ฟังก์ชันทำลิงก์สาธารณะ (ใช้ตอนถอยไป fal) */

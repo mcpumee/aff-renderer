@@ -147,6 +147,10 @@ export async function filmScript(f, ep) {
 เหตุการณ์ในคลิปก่อนหน้า (ล่าสุดอยู่ท้าย):
 ${before || '-'}
 ${ep.summary ? `คลิปนี้ให้เกิด: ${ep.summary}` : 'เดินเรื่องต่อไปตามสรุปตอน (ส่วนที่ยังไม่ได้เล่า) ไม่ข้ามไปตอนถัดไป'}` : '';
+  // ตัวละครที่เพิ่งเพิ่มในคลิปนี้ (ไม่มีในคลิปก่อนหน้า) → ต้องได้เข้าฉากและมีบท
+  const prevPart = P > 1 ? f.episodes.filter((e) => (e.ep ?? e.n) === E && (e.part || 1) < P).sort((a, b) => b.part - a.part)[0] : null;
+  const prevNames = new Set(castOf(f, prevPart).map((c) => c.name));
+  const fresh = P > 1 ? castOf(f, ep).filter((c) => !prevNames.has(c.name)).map((c) => c.name) : [];
   const o = await ask(`เขียนสคริปต์ถ่ายทำไมโครดราม่าแนวตั้ง 9:16 ตอนที่ ${E}/${epCount(f)}${P > 1 ? ` คลิปที่ ${P}` : ''} ยาวรวมประมาณ ${lenOf(f, ep)} วินาที แบ่งเป็นช็อต ช็อตละ ${MIN_SHOT}-${MAX_SHOT} วินาทีตามเนื้อหา (รวม sec ทุกช็อต ≈ ${lenOf(f, ep)} วินาที ไม่เกิน ${shots} ช็อต)
 เรื่อง: ${f.title} — ${f.logline}
 โลกและโทน: ${f.bible?.world || ''} · ${f.bible?.tone || ''} · ${f.bible?.rules || ''}
@@ -155,7 +159,7 @@ ${prev || '-'}
 ตอนนี้: ${head.title} — ${head.summary} · ค้างคาท้ายตอน: ${head.cliff}${cont}
 เขียนเฉพาะเหตุการณ์ของตอนนี้ตามลำดับ ไม่เพิ่มเหตุการณ์ใหม่ที่ไม่อยู่ในสรุปตอน · เกลาคำพูดให้เป็นธรรมชาติ สั้น ชัด
 ตัวละคร (ใช้ชื่อตามนี้เท่านั้น):
-${castText(castOf(f, ep))}
+${castText(castOf(f, ep))}${fresh.length ? `\nตัวละครที่เพิ่งเข้ามาในคลิปนี้: ${fresh.join(', ')} — ต้องได้ปรากฏในฉาก (อยู่ใน chars) และมีบทพูดอย่างน้อย 1 ครั้ง ตามบทบาทที่กำหนด` : ''}
 กฎสำคัญ:
 - ${P > 1 ? 'ช็อตแรกต่อจากคลิปก่อนหน้าทันที (ไม่ใช่ฉากเปิดเรื่อง)' : 'ช็อตแรกต้องเป็นฮุคแรงหยุดนิ้วทันที'} ช็อตสุดท้ายคือ cliffhanger ชวนดูต่อ
 - sec = ความยาวช็อต ${MIN_SHOT}-${MAX_SHOT} วินาที เลือกตามเหตุการณ์: ช็อตพูด sec ≈ เวลาพูดบทจบ + 1 วิ (พูดได้ราว ${cps} ตัวอักษรต่อวินาที) · ช็อตแอ็กชัน/บรรยากาศ 5-8 วิ · ช็อตสำคัญยาวได้ถึง ${MAX_SHOT}
@@ -464,6 +468,13 @@ export function registerFilm(app, { q, auth, wrap, log }) {
     }
     const maxN = eps.reduce((a, e) => Math.max(a, Number(e.n) || 0), 0), maxEp = eps.reduce((a, e) => Math.max(a, e.ep), 0);
     if (b.addEpisode && maxEp < 30 && eps.length < 90) eps.push({ n: maxN + 1, ep: maxEp + 1, part: 1, title: clean(b.addEpisode.title, 60) || `ตอนที่ ${maxEp + 1}`, summary: clean(b.addEpisode.summary, 500), cliff: '', script: null, workId: null });
+    // แก้นักแสดง/ความยาว/เหตุการณ์ของคลิป (ใช้ตอนเขียนสคริปต์ครั้งถัดไป)
+    if (b.setPart) {
+      const x = eps.find((e) => e.n === Number(b.setPart.n)); if (!x) return res.status(404).json({ error: 'ไม่พบคลิปนี้' });
+      if (Array.isArray(b.setPart.cast)) { const pc = await castFrom(req.uid, b.setPart.cast); if (!pc.length) return res.status(400).json({ error: 'เลือกนักแสดงอย่างน้อย 1 คน' }); x.cast = pc; }
+      if (FILM_LENS.includes(Number(b.setPart.len))) x.len = Number(b.setPart.len);
+      if (b.setPart.summary != null) x.summary = clean(b.setPart.summary, 1500);
+    }
     // สร้างคลิปต่อในตอนเดิม (ไม่ขึ้น EP ใหม่)
     if (b.addPart && eps.length < 90) {
       const E = Number(b.addPart.ep); const same = eps.filter((e) => e.ep === E);

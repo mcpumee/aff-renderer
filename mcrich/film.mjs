@@ -153,6 +153,8 @@ ${ep.summary ? `คลิปนี้ให้เกิด: ${ep.summary}` : '�
   const prevPart = P > 1 ? f.episodes.filter((e) => (e.ep ?? e.n) === E && (e.part || 1) < P).sort((a, b) => b.part - a.part)[0] : null;
   const prevNames = new Set(castOf(f, prevPart).map((c) => c.name));
   const fresh = P > 1 ? castOf(f, ep).filter((c) => !prevNames.has(c.name)).map((c) => c.name) : [];
+  // ความต่อเนื่องของตอน (look): ฉากที่ใช้ร่วมกัน + ชุดของตัวละคร — คลิปต่อเนื่องใช้ของเดิม
+  const prevLook = P > 1 ? f.episodes.filter((e) => (e.ep ?? e.n) === E && (e.part || 1) < P && e.script?.look).sort((a, b) => b.part - a.part)[0]?.script.look : null;
   const o = await ask(`เขียนสคริปต์ถ่ายทำไมโครดราม่าแนวตั้ง 9:16 ตอนที่ ${E}/${epCount(f)}${P > 1 ? ` คลิปที่ ${P}` : ''} ยาวรวมประมาณ ${lenOf(f, ep)} วินาที แบ่งเป็นช็อต ช็อตละ ${MIN_SHOT}-${MAX_SHOT} วินาทีตามเนื้อหา (รวม sec ทุกช็อต ≈ ${lenOf(f, ep)} วินาที ไม่เกิน ${shots} ช็อต)
 เรื่อง: ${f.title} — ${f.logline}
 โลกและโทน: ${f.bible?.world || ''} · ${f.bible?.tone || ''} · ${f.bible?.rules || ''}
@@ -162,6 +164,9 @@ ${prev || '-'}
 เขียนเฉพาะเหตุการณ์ของตอนนี้ตามลำดับ ไม่เพิ่มเหตุการณ์ใหม่ที่ไม่อยู่ในสรุปตอน · เกลาคำพูดให้เป็นธรรมชาติ สั้น ชัด
 ตัวละคร (ใช้ชื่อตามนี้เท่านั้น):
 ${castText(castOf(f, ep))}${fresh.length ? `\nตัวละครที่เพิ่งเข้ามาในคลิปนี้: ${fresh.join(', ')} — ต้องได้ปรากฏในฉาก (อยู่ใน chars) และมีบทพูดอย่างน้อย 1 ครั้ง ตามบทบาทที่กำหนด` : ''}
+ความต่อเนื่องของฉากและเสื้อผ้า (สำคัญมาก — ทั้งตอนต้องดูเป็นกองถ่ายเดียวกัน):
+${prevLook ? `- ใช้ look เดิมของตอนนี้ (ห้ามเปลี่ยนรายละเอียดฉากเดิมและชุดเดิม เพิ่มได้เฉพาะฉากใหม่/ชุดของตัวละครใหม่): ${JSON.stringify(prevLook)}` : '- กำหนด look ของตอนนี้: sets = สถานที่ที่ใช้ 1-4 แห่ง แต่ละแห่งอธิบายเป็นภาษาอังกฤษละเอียด (ผังห้อง เฟอร์นิเจอร์และของประกอบฉากพร้อมตำแหน่ง สี วัสดุ เวลา แสง) · outfits = ชุดของตัวละครแต่ละคนในตอนนี้ภาษาอังกฤษ (สี ทรง เนื้อผ้า เครื่องประดับ) ใส่ชุดเดิมตลอดตอน เว้นแต่เรื่องบังคับให้เปลี่ยน'}
+- ทุกช็อตต้องระบุ set (id ของสถานที่ใน sets) · scene เขียนแค่มุม/ส่วนของสถานที่ที่เห็นในช็อต
 กฎสำคัญ:
 - ${P > 1 ? 'ช็อตแรกต่อจากคลิปก่อนหน้าทันที (ไม่ใช่ฉากเปิดเรื่อง)' : 'ช็อตแรกต้องเป็นฮุคแรงหยุดนิ้วทันที'} ช็อตสุดท้ายคือ cliffhanger ชวนดูต่อ
 - sec = ความยาวช็อต ${MIN_SHOT}-${MAX_SHOT} วินาที เลือกตามเหตุการณ์: ช็อตพูด sec ≈ เวลาพูดบทจบ + 1 วิ (พูดได้ราว ${cps} ตัวอักษรต่อวินาที) · ช็อตแอ็กชัน/บรรยากาศ 5-8 วิ · ช็อตสำคัญยาวได้ถึง ${MAX_SHOT}
@@ -171,17 +176,23 @@ ${castText(castOf(f, ep))}${fresh.length ? `\nตัวละครที่เ�
 - บทพูดเป็นภาษา ${L.name} เป็นธรรมชาติ ดราม่าจัด สั้นและคม
 - scene/action/camera เขียนเป็นภาษาอังกฤษสำหรับ AI สร้างภาพ (ระบุสถานที่ แสง อารมณ์ ท่าทาง มุมกล้อง) ห้ามมีตัวหนังสือในภาพ
 - ห้ามเนื้อหาทางเพศโจ่งแจ้ง ความรุนแรงเกินเหตุ หรือเด็กในฉากอันตราย
-ตอบ JSON: {"shots":[{"sec":7,"scene":"EN location + time + lighting","action":"EN continuous action and facial expression","camera":"EN shot type and movement e.g. close-up slow push-in","chars":["ชื่อตัวละครในภาพ"],"speaker":"ชื่อคนพูด หรือ ว่าง","line":"บทพูด หรือ ว่าง","mood":"tense|sad|sweet|funny|scary|epic","sfx":"EN ambient sound"}],"hook":"ข้อความฮุคบนจอช่วงเปิด 2 บรรทัด คั่นด้วย \\n (ภาษาไทย)","facebook":"แคปชั่นโพสต์ภาษาไทย 2-4 บรรทัด ชวนดูต่อ","tiktok":"แคปชั่นสั้น","instagram":"แคปชั่น","hashtags":["5-8 แท็ก"]}`, 0.6, 150000);
+ตอบ JSON: {"look":{"sets":[{"id":"office","desc":"EN detailed set description"}],"outfits":{"ชื่อตัวละคร":"EN outfit"}},"shots":[{"sec":7,"set":"office","scene":"EN location + time + lighting","action":"EN continuous action and facial expression","camera":"EN shot type and movement e.g. close-up slow push-in","chars":["ชื่อตัวละครในภาพ"],"speaker":"ชื่อคนพูด หรือ ว่าง","line":"บทพูด หรือ ว่าง","mood":"tense|sad|sweet|funny|scary|epic","sfx":"EN ambient sound"}],"hook":"ข้อความฮุคบนจอช่วงเปิด 2 บรรทัด คั่นด้วย \\n (ภาษาไทย)","facebook":"แคปชั่นโพสต์ภาษาไทย 2-4 บรรทัด ชวนดูต่อ","tiktok":"แคปชั่นสั้น","instagram":"แคปชั่น","hashtags":["5-8 แท็ก"]}`, 0.6, 150000);
   const names = new Set(castOf(f, ep).map((c) => c.name));
   const out = (o.shots || []).slice(0, shots).map((s, i) => {
     const sp = names.has(String(s.speaker || '').trim()) ? String(s.speaker).trim() : '';
     const sec = secOf(s);
-    return { n: i + 1, sec, scene: clean(s.scene, 300), action: clean(s.action, 400), camera: clean(s.camera, 120), chars: withSpeaker((Array.isArray(s.chars) ? s.chars : []).map((x) => String(x).trim()).filter((x) => names.has(x)).slice(0, 3), sp),
+    return { n: i + 1, sec, set: clean(s.set, 40), scene: clean(s.scene, 300), action: clean(s.action, 400), camera: clean(s.camera, 120), chars: withSpeaker((Array.isArray(s.chars) ? s.chars : []).map((x) => String(x).trim()).filter((x) => names.has(x)).slice(0, 3), sp),
       speaker: sp, line: sp ? clean(s.line, Math.round(cps * MAX_SHOT)) : '', mood: clean(s.mood, 20), sfx: clean(s.sfx, 160) };
   });
   if (!out.length) throw new Error('film_no_shots');
   out.splice(0, out.length, ...fitShots(out, lenOf(f, ep))); out.forEach((s, i) => { s.n = i + 1; });
-  return { shots: out, hook: clean(o.hook, 80), captions: { facebook: clean(o.facebook, 1200), tiktok: clean(o.tiktok, 300), instagram: clean(o.instagram, 1000), shopee: '' }, hashtags: (o.hashtags || []).map((t) => '#' + String(t).replace(/^#+/, '').replace(/\s+/g, '')).slice(0, 10) };
+  // รวม look: ของเดิมเป็นหลัก (ห้ามเปลี่ยน) + ของใหม่ที่ AI เพิ่ม
+  const nl = o.look || {};
+  const sets = [...(prevLook?.sets || [])];
+  for (const x of Array.isArray(nl.sets) ? nl.sets : []) { const id = clean(x?.id, 40); if (id && !sets.some((y) => y.id === id)) sets.push({ id, desc: clean(x.desc, 700) }); }
+  const outfits = { ...Object.fromEntries(Object.entries(nl.outfits || {}).map(([k, v]) => [clean(k, 30), clean(v, 300)])), ...(prevLook?.outfits || {}) };
+  const look = sets.length || Object.keys(outfits).length ? { sets: sets.slice(0, 8), outfits } : null;
+  return { look, shots: out, hook: clean(o.hook, 80), captions: { facebook: clean(o.facebook, 1200), tiktok: clean(o.tiktok, 300), instagram: clean(o.instagram, 1000), shopee: '' }, hashtags: (o.hashtags || []).map((t) => '#' + String(t).replace(/^#+/, '').replace(/\s+/g, '')).slice(0, 10) };
 }
 
 // ราคาต้นทุน (USD) ใช้ประเมินต่อตอน · ปรับตามราคาผู้ให้บริการได้ทาง env
@@ -245,23 +256,33 @@ export async function renderEpisode({ f, ep, quality, castImgs, WORK_DIR, pubUrl
   try {
     // 1) ภาพหลัก: รอบแรกวาดช็อตแรกของแต่ละฉากพร้อมกัน → รอบสองวาดช็อตที่เหลือพร้อมกัน โดยอ้างอิงภาพแรกของฉากนั้น (ต่อเนื่องแต่เร็ว)
     const keys = new Array(shots.length); let kd = 0;
-    const firstOf = {}; shots.forEach((s, i) => { const k = s.scene || `#${i}`; if (firstOf[k] === undefined) firstOf[k] = i; });
+    // ความต่อเนื่อง: ฉากเดียวกันในตอน (set) → ภาพแรกของฉากเป็นต้นแบบให้ทุกช็อต และเก็บไว้ให้คลิปต่อไปของตอนเดียวกันใช้
+    const look = ep.script.look || null;
+    const setOf = (s) => (s.set && look?.sets?.find((x) => x.id === s.set)) || null;
+    const keyOf = (s, i) => (setOf(s) ? `set:${s.set}` : s.scene || `#${i}`);
+    const firstOf = {}; shots.forEach((s, i) => { const k = keyOf(s, i); if (firstOf[k] === undefined) firstOf[k] = i; });
+    const SETDIR = path.join(process.env.DATA_DIR || '/data/mcrich', 'film-sets'); fs.mkdirSync(SETDIR, { recursive: true });
+    const setFile = (s) => path.join(SETDIR, `${Number(f.id)}-${ep.ep ?? ep.n}-${String(s.set).replace(/[^\w-]+/g, '_').slice(0, 40)}.jpg`);
     const drawKey = async (s, i) => {
       const refs = s.chars.map((n) => castImgs[n]).filter(Boolean).slice(0, 3);
-      const anchor = firstOf[s.scene || `#${i}`];
-      const useAnchor = anchor !== i && keys[anchor];
-      if (useAnchor) refs.push(fs.readFileSync(keys[anchor]));
-      const who = s.chars.map((n) => `${n}: ${castBy[n]?.look || castBy[n]?.desc || ''}`).join('; ');
+      const anchor = firstOf[keyOf(s, i)];
+      const saved = setOf(s) && fs.existsSync(setFile(s)) ? setFile(s) : null;
+      const anchorFile = anchor !== i && keys[anchor] ? keys[anchor] : saved;
+      if (anchorFile) refs.push(fs.readFileSync(anchorFile));
+      const st = setOf(s);
+      const wear = (n) => look?.outfits?.[n] ? `, wearing ${look.outfits[n]}` : '';
+      const who = s.chars.map((n) => `${n}: ${castBy[n]?.look || castBy[n]?.desc || ''}${wear(n)}`).join('; ');
       const prompt = `${A.en}. Vertical 9:16 frame from a short drama series "${f.title}".
-Scene: ${s.scene}. Action: ${s.action}. Camera: ${s.camera}. Mood: ${s.mood}.
-${s.chars.length ? `Characters in frame: ${who}. The attached portrait photos show exactly how each character looks — keep the same face, hair, age and outfit style (same actor).` : 'No main characters in frame.'}
-${useAnchor ? 'The last attached image is another shot of the same scene — keep location, lighting and costumes consistent.' : ''}
+${st ? `Location (identical in every shot of this episode): ${st.desc}. This shot shows: ${s.scene}.` : `Scene: ${s.scene}.`} Action: ${s.action}. Camera: ${s.camera}. Mood: ${s.mood}.
+${s.chars.length ? `Characters in frame: ${who}. The attached portrait photos show exactly how each character looks — keep the same face, hair, age and body (same actor).${look?.outfits ? ' Clothing must be exactly the episode outfit described above (same in every shot).' : ' Keep the same outfit style.'}` : 'No main characters in frame.'}
+${anchorFile ? 'The last attached image is another shot from the same location in this episode — keep the room layout, furniture, props, colors, lighting and every character\'s clothing exactly consistent with it.' : ''}
 ${plan[i] === 'talk' ? `Medium close-up of ${s.speaker} speaking: ONLY ${s.speaker}'s face is clearly visible (others out of focus, from behind or out of frame), face toward camera at a slight angle, mouth slightly open, eyes open, sharp and well lit, cinematic depth of field.` : s.speaker ? `${s.speaker} is speaking, face clearly visible and well lit, facing the camera.` : ''}
 Adults only for any romance. No text, no subtitles, no logos, no watermark.`;
       let buf;
       try { buf = await genImage({ model: tier.model, prompt, refs, ratio: '9:16', size: tier.size }); used.key++; }
       catch (e) { const err = new Error(`keyframe ${i + 1}: ${e.message}`); err.shot = i + 1; err.text = e.text; throw err; }
       const k = T('.jpg'); await sharp(buf).resize(1080, 1920, { fit: 'cover' }).jpeg({ quality: 92 }).toFile(k); keys[i] = k;
+      if (st && !fs.existsSync(setFile(s))) { try { fs.copyFileSync(k, setFile(s)); } catch { /* ไม่เป็นไร */ } }
       kd++; stage(`วาดฉาก ${kd}/${shots.length}`, 5 + Math.round((kd / shots.length) * 25));
     };
     const firsts = [...new Set(Object.values(firstOf))];
@@ -272,8 +293,8 @@ Adults only for any romance. No text, no subtitles, no logos, no watermark.`;
     //    เสียง: บทพูด (ดังเท่ากันทุกช็อต) + เสียงบรรยากาศของฉาก (จากวิดีโอ AI) ใส่ทุกช็อต ไม่เงียบ
     const clips = new Array(shots.length); let done = 0;
     const ambOf = {}; // ฉาก → ไฟล์เสียงบรรยากาศ
-    const sceneKey = (s, i) => s.scene || `#${i}`;
-    const sfxPrompt = (s) => `Ambient sound effects only: ${s.sfx || `natural background sounds of ${s.scene}`}. No speech, no voices, no singing, no music.`;
+    const sceneKey = (s, i) => keyOf(s, i);
+    const sfxPrompt = (s) => `Ambient sound effects only: ${s.sfx || `natural background sounds of ${setOf(s)?.desc?.slice(0, 160) || s.scene}`}. No speech, no voices, no singing, no music.`;
     // 2a) พากย์ทุกบทก่อน (ถูก) → รู้ความยาวช็อตพูดจริง → แบ่งเวลาที่เหลือให้ช็อตไม่พูด ให้ทั้งตอนยาวตามที่จ่าย
     const VO = new Array(shots.length);
     await pool(shots.map((_, i) => i), 4, async (i) => {
@@ -524,7 +545,7 @@ export function registerFilm(app, { q, auth, wrap, log }) {
     const L2 = lenOf(f, ep);
     const shots = fitShots((Array.isArray(req.body?.shots) ? req.body.shots : []).slice(0, maxShotsOf(L2)).map((s, i) => {
       const sp = names.has(s.speaker) ? s.speaker : '';
-      return { n: i + 1, sec: secOf(s), scene: clean(s.scene, 300), action: clean(s.action, 400), camera: clean(s.camera, 120), mood: clean(s.mood, 20), sfx: clean(s.sfx, 160),
+      return { n: i + 1, sec: secOf(s), set: clean(s.set, 40), scene: clean(s.scene, 300), action: clean(s.action, 400), camera: clean(s.camera, 120), mood: clean(s.mood, 20), sfx: clean(s.sfx, 160),
         chars: withSpeaker((Array.isArray(s.chars) ? s.chars : []).filter((x) => names.has(x)).slice(0, 3), sp),
         speaker: sp, line: sp ? clean(s.line, maxChars) : '' };
     }).filter((s) => s.scene || s.action), L2);

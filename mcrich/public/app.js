@@ -2288,7 +2288,7 @@ async function filmEp(id, n) {
           <label class="f">สถานที่ / แสง<input type="text" data-ss="${i}" maxlength="300" value="${esc(s.scene)}"></label>
           <div class="grid2"><label class="f">ความยาวช็อต (วินาที)<select data-sd="${i}">${[5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].map((x) => `<option value="${x}" ${Number(s.sec || 5) === x ? 'selected' : ''}>${x} วิ</option>`).join('')}</select></label>
           <label class="f">เสียงบรรยากาศ<input type="text" data-sx="${i}" maxlength="160" value="${esc(s.sfx || '')}" placeholder="เช่น market chatter, wok sizzling"></label></div>
-          <span class="muted">ในภาพ:</span><div class="chips">${names.map((nm) => `<button type="button" class="chip" data-sc="${i}" data-v="${esc(nm)}" aria-pressed="${s.chars.includes(nm)}">${esc(nm)}</button>`).join('')}</div>
+          <span class="muted">ในภาพ (แตะเพื่อเลือก สูงสุด 4 คน):</span><div class="chips">${names.map((nm) => `<button type="button" class="chip" data-sc="${i}" data-v="${esc(nm)}" aria-pressed="${s.chars.includes(nm)}">${esc(nm)}</button>`).join('')}</div>
           <label class="f">คนพูด<select data-sp="${i}"><option value="">(ไม่มีบทพูด)</option>${names.map((nm) => `<option ${s.speaker === nm ? 'selected' : ''}>${esc(nm)}</option>`).join('')}</select></label>
           <label class="f">บทพูด<input type="text" data-sl="${i}" maxlength="200" value="${esc(s.line)}" placeholder="บทพูด (ช็อตพูดยาวตามบทอัตโนมัติ)"></label>
           <button type="button" class="btn ghost sm" data-del="${i}">ลบช็อตนี้</button></section>`).join('')}
@@ -2302,11 +2302,16 @@ async function filmEp(id, n) {
           <label class="f" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="ffinal" ${FFINAL ? 'checked' : ''}> ตอนนี้เป็นตอนจบ (ขึ้นการ์ด "จบบริบูรณ์")</label>
           <button type="button" class="btn" id="shoot" ${C.ready ? '' : 'disabled'}>🎬 ถ่ายทำ ${lbl} · ${C.prices[FQ][(ep.len || f.epLen)]} ดาว</button>${C.ready ? '' : '<span class="badge b-warn">ระบบถ่ายทำกำลังตั้งค่า</span>'}</section>`}
     </main>${nav('create')}`;
-    const keep = () => { if (!ep.script) return; const ff = $('#ffinal'); if (ff) FFINAL = ff.checked; const fe = $('#feptxt'); if (fe) FEPTXT = fe.checked; ep.script.shots.forEach((s, i) => { s.action = $(`[data-sa="${i}"]`).value; s.scene = $(`[data-ss="${i}"]`).value; s.speaker = $(`[data-sp="${i}"]`).value; s.line = $(`[data-sl="${i}"]`).value; s.sec = Number($(`[data-sd="${i}"]`).value) || 5; s.sfx = $(`[data-sx="${i}"]`).value; if (s.speaker && !s.chars.includes(s.speaker)) s.chars = [s.speaker, ...s.chars].slice(0, 3); }); };
+    const keep = () => { if (!ep.script) return; const ff = $('#ffinal'); if (ff) FFINAL = ff.checked; const fe = $('#feptxt'); if (fe) FEPTXT = fe.checked; ep.script.shots.forEach((s, i) => { s.action = $(`[data-sa="${i}"]`).value; s.scene = $(`[data-ss="${i}"]`).value; s.speaker = $(`[data-sp="${i}"]`).value; s.line = $(`[data-sl="${i}"]`).value; s.sec = Number($(`[data-sd="${i}"]`).value) || 5; s.sfx = $(`[data-sx="${i}"]`).value; if (s.speaker && !s.chars.includes(s.speaker)) s.chars = [s.speaker, ...s.chars].slice(0, 4); }); };
     const ws = $('#wscript'); if (ws) ws.onclick = async () => { ws.disabled = true; ws.textContent = 'AI กำลังเขียนสคริปต์… (20–60 วิ)'; try { f = await api(`api/films/${id}/episodes/${n}/script`, { method: 'POST' }); ep = f.episodes.find((e) => e.n === n); draw(); } catch (e) { toast(e.message); ws.disabled = false; ws.textContent = '✨ ให้ AI เขียนสคริปต์ตอนนี้ (ฟรี)'; } };
     if (!ep.script) return;
     bindF({ set q(v) { FQ = v; } }, () => { keep(); draw(); });
-    app.querySelectorAll('[data-sc]').forEach((b) => b.onclick = () => { keep(); const s = ep.script.shots[Number(b.dataset.sc)]; const nm = b.dataset.v; s.chars = s.chars.includes(nm) ? s.chars.filter((x) => x !== nm) : [...s.chars, nm].slice(0, 3); draw(); });
+    app.querySelectorAll('[data-sc]').forEach((b) => b.onclick = () => {
+      keep(); const s = ep.script.shots[Number(b.dataset.sc)]; const nm = b.dataset.v;
+      if (s.chars.includes(nm)) { if (nm === s.speaker) return toast('คนพูดต้องอยู่ในภาพ เปลี่ยนคนพูดก่อนถึงจะเอาออกได้'); s.chars = s.chars.filter((x) => x !== nm); }
+      else { if (s.chars.length >= 4) return toast('ในภาพได้สูงสุด 4 คนต่อช็อต เอาคนอื่นออกก่อน'); s.chars = [...s.chars, nm]; }
+      draw();
+    });
     app.querySelectorAll('[data-del]').forEach((b) => b.onclick = () => { keep(); ep.script.shots.splice(Number(b.dataset.del), 1); draw(); });
     if ($('#addshot')) $('#addshot').onclick = () => { keep(); ep.script.shots.push({ sec: 5, set: ep.script.shots.at(-1)?.set || '', scene: ep.script.shots.at(-1)?.scene || '', action: '', camera: 'medium shot', chars: [], speaker: '', line: '', mood: 'tense', sfx: ep.script.shots.at(-1)?.sfx || '' }); draw(); };
     const save = async () => { keep(); f = await api(`api/films/${id}/episodes/${n}/script`, { method: 'PUT', body: { shots: ep.script.shots } }); ep = f.episodes.find((e) => e.n === n); };

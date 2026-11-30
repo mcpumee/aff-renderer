@@ -68,7 +68,9 @@ function fitShots(shots, epLen) {
 }
 const maxShotsOf = (epLen) => Math.ceil(epLen / MIN_SHOT);
 // ใส่ผู้พูดในภาพเสมอ (ไม่งั้นช็อตพูดจะไม่ได้ขยับปาก)
-const withSpeaker = (chars, sp) => (sp && !chars.includes(sp) ? [sp, ...chars].slice(0, 3) : chars);
+// คนในภาพต่อช็อตสูงสุด 4 คน · ผู้พูดอยู่ในภาพเสมอ
+const MAX_IN_FRAME = 4;
+const withSpeaker = (chars, sp) => (sp && !chars.includes(sp) ? [sp, ...chars].slice(0, MAX_IN_FRAME) : chars.slice(0, MAX_IN_FRAME));
 // ffmpeg ในหนังสั้น: จำกัดทำพร้อมกัน 2 งาน + เธรดน้อย (ไม่แย่ง CPU/RAM กับ AFF Studio) · ล้มแล้วลองซ้ำ 1 ครั้ง · เก็บสาเหตุจริง (stderr/ถูกฆ่า)
 let FF_RUN = 0; const FF_Q = [];
 const FF_MAX = () => Math.max(1, Number(process.env.FILM_FF_PAR) || 2);
@@ -181,7 +183,7 @@ ${prevLook ? `- ใช้ look เดิมของตอนนี้ (ห้�
   const out = (o.shots || []).slice(0, shots).map((s, i) => {
     const sp = names.has(String(s.speaker || '').trim()) ? String(s.speaker).trim() : '';
     const sec = secOf(s);
-    return { n: i + 1, sec, set: clean(s.set, 40), scene: clean(s.scene, 300), action: clean(s.action, 400), camera: clean(s.camera, 120), chars: withSpeaker((Array.isArray(s.chars) ? s.chars : []).map((x) => String(x).trim()).filter((x) => names.has(x)).slice(0, 3), sp),
+    return { n: i + 1, sec, set: clean(s.set, 40), scene: clean(s.scene, 300), action: clean(s.action, 400), camera: clean(s.camera, 120), chars: withSpeaker((Array.isArray(s.chars) ? s.chars : []).map((x) => String(x).trim()).filter((x) => names.has(x)).slice(0, MAX_IN_FRAME), sp),
       speaker: sp, line: sp ? clean(s.line, Math.round(cps * MAX_SHOT)) : '', mood: clean(s.mood, 20), sfx: clean(s.sfx, 160) };
   });
   if (!out.length) throw new Error('film_no_shots');
@@ -264,7 +266,7 @@ export async function renderEpisode({ f, ep, quality, castImgs, WORK_DIR, pubUrl
     const SETDIR = path.join(process.env.DATA_DIR || '/data/mcrich', 'film-sets'); fs.mkdirSync(SETDIR, { recursive: true });
     const setFile = (s) => path.join(SETDIR, `${Number(f.id)}-${ep.ep ?? ep.n}-${String(s.set).replace(/[^\w-]+/g, '_').slice(0, 40)}.jpg`);
     const drawKey = async (s, i) => {
-      const refs = s.chars.map((n) => castImgs[n]).filter(Boolean).slice(0, 3);
+      const refs = s.chars.map((n) => castImgs[n]).filter(Boolean).slice(0, MAX_IN_FRAME);
       const anchor = firstOf[keyOf(s, i)];
       const saved = setOf(s) && fs.existsSync(setFile(s)) ? setFile(s) : null;
       const anchorFile = anchor !== i && keys[anchor] ? keys[anchor] : saved;
@@ -546,7 +548,7 @@ export function registerFilm(app, { q, auth, wrap, log }) {
     const shots = fitShots((Array.isArray(req.body?.shots) ? req.body.shots : []).slice(0, maxShotsOf(L2)).map((s, i) => {
       const sp = names.has(s.speaker) ? s.speaker : '';
       return { n: i + 1, sec: secOf(s), set: clean(s.set, 40), scene: clean(s.scene, 300), action: clean(s.action, 400), camera: clean(s.camera, 120), mood: clean(s.mood, 20), sfx: clean(s.sfx, 160),
-        chars: withSpeaker((Array.isArray(s.chars) ? s.chars : []).filter((x) => names.has(x)).slice(0, 3), sp),
+        chars: withSpeaker((Array.isArray(s.chars) ? s.chars : []).filter((x) => names.has(x)).slice(0, MAX_IN_FRAME), sp),
         speaker: sp, line: sp ? clean(s.line, maxChars) : '' };
     }).filter((s) => s.scene || s.action), L2);
     if (!shots.length) return res.status(400).json({ error: 'ต้องมีอย่างน้อย 1 ช็อต' });

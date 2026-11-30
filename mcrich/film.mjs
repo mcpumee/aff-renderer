@@ -45,7 +45,8 @@ export const FILM_ARTS = [
   { id: '3d', label: 'แอนิเมชัน 3D', en: 'high-end 3D animated feature film style, soft global illumination, expressive stylized characters' },
 ];
 export const FILM_LENS = [15, 30, 60, 90];
-export const FILM_PRICE = { std: { 15: 49, 30: 89, 60: 169, 90: 249 }, pro: { 15: 139, 30: 249, 60: 479, 90: 699 }, cine: { 15: 479, 30: 899, 60: 1690, 90: 2490 } };
+// รวมค่าภาพตัวอย่างก่อนถ่ายแล้ว (มาตรฐาน +5 / คุณภาพสูง +12 ดาว)
+export const FILM_PRICE = { std: { 15: 54, 30: 94, 60: 174, 90: 254 }, pro: { 15: 151, 30: 261, 60: 491, 90: 711 }, cine: { 15: 479, 30: 899, 60: 1690, 90: 2490 } };
 // ความยาวของคลิป: คลิปต่อเนื่องเลือกเองได้ (ไม่เลือก = ความยาวตอนของเรื่อง)
 export const lenOf = (f, ep) => (FILM_LENS.includes(Number(ep?.len)) ? Number(ep.len) : f.ep_len || 60);
 // ⏸️ เกรดหนังโรง (Seedance) ปิดไว้ก่อน: Seedance บน OpenRouter ไม่รับภาพหน้าคนเหมือนจริง (ดู claude/mcrich-backlog.md)

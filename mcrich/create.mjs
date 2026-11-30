@@ -1675,24 +1675,20 @@ ${art === 'real' ? 'Lighting: soft even key light, natural skin texture with por
     }
     return castImgs;
   }
-  const PREVIEW_STARS = { std: Number(process.env.FILM_PREVIEW_STD || 5), pro: Number(process.env.FILM_PREVIEW_PRO || 12) };
+  const PREVIEW_MAX = Number(process.env.FILM_PREVIEW_MAX || 4); const PREV_COUNT = new Map();
   const PREV = new Map(); // `${filmId}:${n}` → { status, frames, error, q }
   app.post('/api/films/:id/episodes/:n/preview', auth, wrap(async (req, res) => {
     const f = films && await films.get(req.uid, Number(req.params.id)); const ep = f?.episodes.find((e) => e.n === Number(req.params.n));
     if (!ep?.script?.shots?.length) return res.status(404).json({ error: 'ยังไม่มีสคริปต์' });
     const key = `${f.id}:${ep.n}`; if (PREV.get(key)?.status === 'running') return res.json(PREV.get(key));
-    const qq = req.body?.quality === 'pro' ? 'pro' : 'std'; const cost = PREVIEW_STARS[qq];
+    const qq = req.body?.quality === 'pro' ? 'pro' : 'std';
     const redraw = (Array.isArray(req.body?.redraw) ? req.body.redraw : []).map(Number).filter((x) => x >= 0).slice(0, 40);
-    const ref = `preview:${f.id}:${ep.n}:${Date.now()}`;
-    const c = await pool.connect();
-    try {
-      await c.query('BEGIN'); await c.query('SELECT id FROM users WHERE id=$1 FOR UPDATE', [req.uid]);
-      const bal = (await c.query('SELECT COALESCE(sum(delta),0)::int s FROM star_ledger WHERE user_id=$1', [req.uid])).rows[0].s;
-      if (bal < cost) { await c.query('ROLLBACK'); return res.status(402).json({ error: `ดาวไม่พอ (ต้องใช้ ${cost} ดาว)` }); }
-      await c.query("INSERT INTO star_ledger(user_id,delta,kind,ref,note) VALUES($1,$2,'spend',$3,$4)", [req.uid, -cost, ref, `ภาพตัวอย่างหนัง ${f.title} EP.${ep.ep}${ep.part > 1 ? `.${ep.part}` : ''}`]);
-      await c.query('COMMIT');
-    } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
-    const st = { status: 'running', frames: [], error: '', q: qq, done: 0 }; PREV.set(key, st);
+    // ภาพตัวอย่างฟรี (รวมอยู่ในราคาถ่ายทำแล้ว) · กันกดรัว: วาด/วาดใหม่ได้ไม่เกิน PREVIEW_MAX รอบต่อคลิปต่อวัน
+    const day = new Date().toISOString().slice(0, 10), ck = `${key}:${day}`;
+    const used0 = PREV_COUNT.get(ck) || 0;
+    if (used0 >= PREVIEW_MAX) return res.status(429).json({ error: `วาดภาพตัวอย่างครบ ${PREVIEW_MAX} รอบของวันนี้แล้ว กดถ่ายทำได้เลย หรือแก้สคริปต์แล้วลองพรุ่งนี้` });
+    PREV_COUNT.set(ck, used0 + 1);
+    const st = { status: 'running', frames: [], error: '', q: qq, done: 0, left: PREVIEW_MAX - used0 - 1 }; PREV.set(key, st);
     (async () => {
       try {
         const castImgs = await castImgsOf(f, ep, req.uid);
@@ -1700,8 +1696,8 @@ ${art === 'real' ? 'Lighting: soft even key light, natural skin texture with por
         st.frames = r.keys.map((k) => ({ ...k, url: `api/films/${f.id}/keys/${k.file}` })); st.status = 'done';
         log('film preview', key, qq, `${r.used.key} new frames`);
       } catch (e) {
-        st.status = 'error'; st.error = 'วาดภาพตัวอย่างไม่สำเร็จ ลองใหม่อีกครั้ง · คืนดาวแล้ว'; log('film preview fail', key, e.message.slice(0, 200));
-        await q("INSERT INTO star_ledger(user_id,delta,kind,ref,note) VALUES($1,$2,'refund',$3,'คืนดาว ภาพตัวอย่างไม่สำเร็จ') ON CONFLICT DO NOTHING", [req.uid, cost, ref]).catch(() => {});
+        st.status = 'error'; st.error = 'วาดภาพตัวอย่างไม่สำเร็จ ลองใหม่อีกครั้ง'; log('film preview fail', key, e.message.slice(0, 200));
+        PREV_COUNT.set(ck, Math.max(0, (PREV_COUNT.get(ck) || 1) - 1)); // ล้มไม่นับรอบ
       }
     })();
     res.json(st);

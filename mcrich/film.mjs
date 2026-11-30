@@ -57,6 +57,8 @@ const qOf = (x) => (FILM_QUALITIES.includes(x) && (x !== 'cine' || CINE_ON()) ? 
 const SHOT_SEC = 5;
 // ความยาวช็อตตามเนื้อหา 5–15 วิ (ช็อตพูดยาวเท่าบท) · สคริปต์เก่าไม่มี sec → 5 วิ
 const MIN_SHOT = 5, MAX_SHOT = 15;
+// ความดังเสียงบรรยากาศ (LUFS) · ยิ่งติดลบมากยิ่งเบา · ปรับได้ด้วย FILM_AMB_LUFS
+const AMB_LUFS = () => Math.max(-45, Math.min(-24, Number(process.env.FILM_AMB_LUFS || -32)));
 const secOf = (s) => Math.max(MIN_SHOT, Math.min(MAX_SHOT, Math.round(Number(s?.sec) || SHOT_SEC)));
 /** ตัดช็อตให้รวมไม่เกินความยาวตอนที่จ่าย (+10%) */
 function fitShots(shots, epLen) {
@@ -383,7 +385,8 @@ Adults only for any romance. No text, no subtitles, no logos, no watermark.`;
       const ins = ['-i', c.v, ...(c.voice ? ['-i', c.voice] : ['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=mono']), ...(amb ? ['-stream_loop', '-1', '-i', amb] : [])];
       const fade = `afade=t=in:d=0.15,afade=t=out:st=${Math.max(0, c.len - 0.25).toFixed(3)}:d=0.25`;
       const af = amb
-        ? `[1:a]aresample=48000,aformat=channel_layouts=mono,apad[vo];[2:a]aresample=48000,aformat=channel_layouts=mono,loudnorm=I=-30:TP=-8,${fade}[am];[vo][am]amix=inputs=2:duration=first:normalize=0[a]`
+        // บรรยากาศ: เบา (−32 LUFS) · กดย่านเสียงพูด 1–3 kHz · หรี่อัตโนมัติขณะตัวละครพูด (sidechain) → ไม่กลบบทพูด
+        ? `[1:a]aresample=48000,aformat=channel_layouts=mono,apad,asplit=2[vo][sc];[2:a]aresample=48000,aformat=channel_layouts=mono,loudnorm=I=${AMB_LUFS()}:TP=-8,equalizer=f=1800:t=q:w=1.2:g=-7,${fade}[am0];[am0][sc]sidechaincompress=threshold=0.008:ratio=20:attack=5:release=450:makeup=1[am];[vo][am]amix=inputs=2:duration=first:normalize=0[a]`
         : `[1:a]aresample=48000,aformat=channel_layouts=mono,apad[a]`;
       await ffL([...ins, '-filter_complex', `[0:v]tpad=stop_mode=clone:stop_duration=16,scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,fps=30,format=yuv420p[v];${af}`,
         '-map', '[v]', '-map', '[a]', '-t', c.len.toFixed(3), '-c:v', 'libx264', '-crf', '19', '-preset', 'veryfast', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', out], 300000);

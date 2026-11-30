@@ -123,9 +123,10 @@ export const VOICES = [
 const voiceBase = (id) => { const v = VOICES.find((x) => x.id === id); return { name: v?.base || id, fx: v?.fx || '' }; };
 // ปรับเสียงตามวัย (PCM 16-bit mono) → คืน PCM ใหม่
 async function fxPcm(pcm, rate, fx) {
-  const af = fx === 'child' ? `asetrate=${Math.round(rate * 1.25)},aresample=${rate},atempo=0.85`
-    : fx === 'old' ? `asetrate=${Math.round(rate * 0.92)},aresample=${rate},vibrato=f=5.5:d=0.12,lowpass=f=6500` : '';
+  const af = fx === 'child' ? `asetrate=${Math.round(rate * 1.25)},aresample=${rate},atempo=0.85,alimiter=limit=0.89:level=false`
+    : fx === 'old' ? `asetrate=${Math.round(rate * 0.92)},aresample=${rate},vibrato=f=5.5:d=0.12,lowpass=f=6500,volume=0.85,alimiter=limit=0.89:level=false` : '';
   if (!af) return pcm;
+  // กันเสียงแตก: เสียงคนแก่ (สั่น+ต่ำ) ทำให้ยอดเสียงชน 0 dB → ลดยอดลงเล็กน้อย
   const os = await import('node:os');
   const base = path.join(os.tmpdir(), `vfx-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`);
   try {

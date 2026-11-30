@@ -2113,7 +2113,7 @@ async function filmView(qs) {
   app.innerHTML = `${topbar('สตูดิโอหนังสั้น', 'home')}<main>
     <section class="hero"><b style="font-size:20px">🎬 หนังสั้นแนวตั้ง เป็นตอน</b><span class="muted">สร้างเรื่อง เลือกนักแสดง ให้ AI เสนอพล็อตและบทพูด แล้วถ่ายทำทีละตอน ภาพเคลื่อนไหวจริง ปากขยับตามเสียง มีซับและดนตรี พร้อมลง TikTok / Reels</span>
       <a class="btn" href="#film?new=1">+ สร้างหนังเรื่องใหม่</a>${d.ready ? '' : '<span class="badge b-warn">ระบบถ่ายทำกำลังตั้งค่า (เขียนเรื่องได้แล้ว)</span>'}</section>
-    ${d.items.length ? `<div class="list">${d.items.map((f) => `<a href="#film?id=${f.id}"><span><b>${esc(f.title)}</b><br><span class="muted">${esc(d.genres.find((g) => g.id === f.genre)?.label || '')} · ${f.episodes.length} ตอน · ถ่ายแล้ว ${f.episodes.filter((e) => e.workId).length}</span></span><span aria-hidden="true">›</span></a>`).join('')}</div>` : '<p class="muted">ยังไม่มีเรื่อง เริ่มเรื่องแรกได้เลย</p>'}
+    ${d.items.length ? `<div class="list">${d.items.map((f) => `<a href="#film?id=${f.id}"><span><b>${esc(f.title)}</b><br><span class="muted">${esc(d.genres.find((g) => g.id === f.genre)?.label || '')} · ${new Set(f.episodes.map((e) => e.ep)).size} ตอน · ถ่ายแล้ว ${f.episodes.filter((e) => e.workId).length} คลิป</span></span><span aria-hidden="true">›</span></a>`).join('')}</div>` : '<p class="muted">ยังไม่มีเรื่อง เริ่มเรื่องแรกได้เลย</p>'}
   </main>${nav('create')}`;
 }
 async function filmNew() {
@@ -2174,21 +2174,32 @@ async function filmNew() {
 }
 async function filmProject(id) {
   const f = await api(`api/films/${id}`); const C = FILMCAT;
+  // จัดกลุ่มตามตอน: EP เดียวมีได้หลายคลิปต่อเนื่อง
+  const groups = [...f.episodes.reduce((m, e) => m.set(e.ep, [...(m.get(e.ep) || []), e]), new Map())].map(([E, ps]) => [E, ps.sort((a, b) => a.part - b.part)]);
   const price = (q) => C.prices[q][f.epLen];
   app.innerHTML = `${topbar(f.title, 'film')}<main>
-    <section class="card"><b>${esc(f.title)}</b><span>${esc(f.logline)}</span><span class="muted">${esc(C.genres.find((g) => g.id === f.genre)?.label || '')} · ${esc(C.arts.find((a) => a.id === f.art)?.label || '')} · ${f.epLen} วิ/ตอน · ${f.episodes.length} ตอน</span>
+    <section class="card"><b>${esc(f.title)}</b><span>${esc(f.logline)}</span><span class="muted">${esc(C.genres.find((g) => g.id === f.genre)?.label || '')} · ${esc(C.arts.find((a) => a.id === f.art)?.label || '')} · ${f.epLen} วิ/คลิป · ${groups.length} ตอน</span>
       <div class="row" style="gap:8px;flex-wrap:wrap">${f.cast.map((c) => `<span class="chip" aria-pressed="false">${esc(c.name)}${c.role ? ` · ${esc(c.role)}` : ''}</span>`).join('')}</div></section>
-    <div class="list">${f.episodes.map((e) => `<div style="flex-direction:column;align-items:stretch;gap:6px"><span><b>EP.${e.n} ${esc(e.title)}</b><br><span class="muted">${esc(e.summary)}</span>${e.cliff ? `<br><span class="muted">ค้าง: ${esc(e.cliff)}</span>` : ''}</span>
+    <div class="list">${groups.map(([E, parts]) => { const h = parts[0]; return `<div style="flex-direction:column;align-items:stretch;gap:8px"><span><b>EP.${E} ${esc(h.title)}</b>${parts.length > 1 ? ` <span class="badge">${parts.length} คลิป</span>` : ''}<br><span class="muted">${esc(h.summary)}</span>${h.cliff ? `<br><span class="muted">ค้าง: ${esc(h.cliff)}</span>` : ''}</span>
+      ${parts.map((e) => `<div class="row" style="gap:8px;flex-wrap:wrap;align-items:center;${parts.length > 1 ? 'border-left:3px solid var(--lime-text);padding-left:10px' : ''}">
+        ${parts.length > 1 ? `<b style="font-size:14px;min-width:56px">คลิป ${e.part}</b>` : ''}
+        ${e.workId ? `<a class="btn sm" href="#work?id=${e.workId}">▶ ดู</a>` : ''}
+        <a class="btn ${e.hasScript ? 'dark' : ''} sm" href="#film?id=${f.id}&ep=${e.n}">${e.hasScript ? 'สคริปต์ / ถ่ายทำ' : 'เขียนสคริปต์ (ฟรี)'}</a>
+        ${parts.length > 1 ? `<button type="button" class="btn ghost sm" data-delp="${e.n}" aria-label="ลบคลิป ${e.part}">ลบคลิป</button>` : ''}</div>`).join('')}
       <div class="row" style="gap:8px;flex-wrap:wrap">
-        ${e.workId ? `<a class="btn sm" href="#work?id=${e.workId}">▶ ดูตอนนี้</a>` : ''}
-        <a class="btn ${e.hasScript ? 'dark' : ''} sm" href="#film?id=${f.id}&ep=${e.n}">${e.hasScript ? 'สคริปต์ / ถ่ายทำ' : 'เขียนสคริปต์ (ฟรี)'}</a></div></div>`).join('')}</div>
-    <button type="button" class="btn ghost" id="addep">+ เพิ่มตอน</button>
+        <button type="button" class="btn ghost sm" data-addp="${E}">+ สร้างคลิปต่อในตอนนี้</button>
+        ${groups.length > 1 ? `<button type="button" class="btn ghost sm" data-dele="${h.n}">ลบตอนนี้</button>` : ''}</div></div>`; }).join('')}</div>
+    <button type="button" class="btn ghost" id="addep">+ เพิ่มตอนใหม่ (EP ถัดไป)</button>
     <section class="card" style="gap:8px"><b>ความยาวต่อตอน</b>${fchips(C.lens.map((x) => ({ id: x, label: `${x} วิ` })), f.epLen, 'len')}
       <span class="muted" style="font-size:13px">เปลี่ยนความยาว: ตอนที่ยังไม่ถ่ายต้องให้ AI เขียนสคริปต์ใหม่ (ฟรี) · ตอนที่ถ่ายแล้วไม่เปลี่ยน</span>
       <span class="muted">ราคาถ่ายทำต่อตอน ${f.epLen} วิ: มาตรฐาน ${price('std')} · คุณภาพสูง ${price('pro')}${C.prices.cine ? ` · หนังโรง ${price('cine')}` : ''} ดาว</span></section>
     <button type="button" class="btn ghost sm" id="delf">ลบเรื่องนี้</button>
   </main>${nav('create')}`;
   bindF({ set len(v) { if (Number(v) === f.epLen) return; api(`api/films/${id}`, { method: 'PATCH', body: { epLen: Number(v) } }).then(() => { toast(`เปลี่ยนเป็น ${v} วิ/ตอนแล้ว`); filmProject(id); }).catch((e) => toast(e.message)); } }, () => {});
+  const sure = (b, msg) => { if (b.dataset.sure === '1') return true; b.dataset.sure = '1'; b.textContent = msg; return false; };
+  app.querySelectorAll('[data-addp]').forEach((b) => b.onclick = async () => { b.disabled = true; try { const r = await api(`api/films/${id}`, { method: 'PATCH', body: { addPart: { ep: Number(b.dataset.addp) } } }); const nw = r.episodes.reduce((a, e) => (e.n > a.n ? e : a)); go(`film?id=${id}&ep=${nw.n}`); } catch (e) { toast(e.message); b.disabled = false; } });
+  app.querySelectorAll('[data-delp]').forEach((b) => b.onclick = async () => { if (!sure(b, 'แตะอีกครั้งเพื่อลบ')) return; try { await api(`api/films/${id}/episodes/${b.dataset.delp}`, { method: 'DELETE' }); filmProject(id); } catch (e) { toast(e.message); } });
+  app.querySelectorAll('[data-dele]').forEach((b) => b.onclick = async () => { if (!sure(b, 'แตะอีกครั้งเพื่อลบทั้งตอน (คลิปที่ถ่ายแล้วยังอยู่ในผลงาน)')) return; try { await api(`api/films/${id}/episodes/${b.dataset.dele}?all=1`, { method: 'DELETE' }); filmProject(id); } catch (e) { toast(e.message); } });
   $('#addep').onclick = async () => { try { await api(`api/films/${id}`, { method: 'PATCH', body: { addEpisode: { title: '' } } }); filmProject(id); } catch (e) { toast(e.message); } };
   $('#delf').onclick = async (e) => { const b = e.currentTarget; if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'แตะอีกครั้งเพื่อลบ (ตอนที่ถ่ายแล้วยังอยู่ในผลงาน)'; return; } await api(`api/films/${id}`, { method: 'DELETE' }); go('film'); };
 }
@@ -2202,8 +2213,9 @@ async function filmEp(id, n) {
   const names = f.cast.map((c) => c.name);
   const draw = () => {
     const sc = ep.script;
-    app.innerHTML = `${topbar(`EP.${ep.n} ${ep.title}`, `film?id=${id}`)}<main>
-      <section class="card"><b>EP.${ep.n} ${esc(ep.title)}</b><span class="muted">${esc(ep.summary)}</span></section>
+    const lbl = `EP.${ep.ep}${ep.part > 1 ? ` · คลิป ${ep.part}` : ''}`;
+    app.innerHTML = `${topbar(`${lbl} ${ep.title}`, `film?id=${id}`)}<main>
+      <section class="card"><b>${lbl} ${esc(ep.title)}</b>${ep.part > 1 ? '<span class="badge">คลิปต่อเนื่องในตอนเดิม · AI เล่าต่อจากคลิปก่อนหน้า</span>' : ''}<span class="muted">${esc(ep.summary)}</span></section>
       ${!sc ? `<button type="button" class="btn" id="wscript">✨ ให้ AI เขียนสคริปต์ตอนนี้ (ฟรี)</button><p class="muted">AI จะแบ่งเป็นช็อตละ 5–15 วินาทีตามเนื้อหา พร้อมบทพูดและเสียงบรรยากาศของแต่ละฉาก แก้ได้ทุกช็อตก่อนถ่ายทำ</p>`
         : `${sc.shots.map((s, i) => `<section class="card" style="gap:6px"><b>ช็อต ${i + 1} · ${s.sec || 5} วิ <span class="badge ${['motion', 'talk'].includes(ep.plan?.[FQ]?.[i]) ? 'b-lime' : ''}">${ep.plan?.[FQ]?.[i] === 'talk' ? '🗣️ ตัวละครพูด AI (ปากตรงเสียง)' : ep.plan?.[FQ]?.[i] === 'motion' ? (FQ === 'cine' ? '🎞️ หนังโรง Seedance' : '🎥 วิดีโอ AI') : s.speaker && s.line ? '🗣️ กล้องเคลื่อน + ปากขยับ' : '📷 กล้องเคลื่อน'}</span></b>
           <label class="f">ฉาก / สิ่งที่เกิดขึ้น (AI ใช้สร้างภาพ)<textarea data-sa="${i}" rows="2" maxlength="400">${esc(s.action)}</textarea></label>
@@ -2222,7 +2234,7 @@ async function filmEp(id, n) {
           <label class="f" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="feptxt" ${FEPTXT ? 'checked' : ''}> ขึ้นข้อความ EP (ชื่อตอนตอนเปิด + "ติดตาม EP ถัดไป" ตอนท้าย)</label>
           <p class="muted" style="margin:-4px 0 6px;font-size:13px">ไม่ติ๊ก = คลิปไม่มีข้อความ EP เหมาะกับการทำหลายคลิปต่อกันในตอนเดียว</p>
           <label class="f" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="ffinal" ${FFINAL ? 'checked' : ''}> ตอนนี้เป็นตอนจบ (ขึ้นการ์ด "จบบริบูรณ์")</label>
-          <button type="button" class="btn" id="shoot" ${C.ready ? '' : 'disabled'}>🎬 ถ่ายทำ EP.${ep.n} · ${C.prices[FQ][f.epLen]} ดาว</button>${C.ready ? '' : '<span class="badge b-warn">ระบบถ่ายทำกำลังตั้งค่า</span>'}</section>`}
+          <button type="button" class="btn" id="shoot" ${C.ready ? '' : 'disabled'}>🎬 ถ่ายทำ ${lbl} · ${C.prices[FQ][f.epLen]} ดาว</button>${C.ready ? '' : '<span class="badge b-warn">ระบบถ่ายทำกำลังตั้งค่า</span>'}</section>`}
     </main>${nav('create')}`;
     const keep = () => { if (!ep.script) return; const ff = $('#ffinal'); if (ff) FFINAL = ff.checked; const fe = $('#feptxt'); if (fe) FEPTXT = fe.checked; ep.script.shots.forEach((s, i) => { s.action = $(`[data-sa="${i}"]`).value; s.scene = $(`[data-ss="${i}"]`).value; s.speaker = $(`[data-sp="${i}"]`).value; s.line = $(`[data-sl="${i}"]`).value; s.sec = Number($(`[data-sd="${i}"]`).value) || 5; s.sfx = $(`[data-sx="${i}"]`).value; if (s.speaker && !s.chars.includes(s.speaker)) s.chars = [s.speaker, ...s.chars].slice(0, 3); }); };
     const ws = $('#wscript'); if (ws) ws.onclick = async () => { ws.disabled = true; ws.textContent = 'AI กำลังเขียนสคริปต์… (20–60 วิ)'; try { f = await api(`api/films/${id}/episodes/${n}/script`, { method: 'POST' }); ep = f.episodes.find((e) => e.n === n); draw(); } catch (e) { toast(e.message); ws.disabled = false; ws.textContent = '✨ ให้ AI เขียนสคริปต์ตอนนี้ (ฟรี)'; } };

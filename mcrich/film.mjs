@@ -114,7 +114,7 @@ ${castText(cast) || '- (ยังไม่กำหนด ให้เสนอ�
 /** โครงเรื่องทุกตอน + ไบเบิลซีรีส์ */
 export async function filmOutline(f) {
   const G = FILM_GENRES.find((g) => g.id === f.genre) || FILM_GENRES[0];
-  const o = await ask(`เขียนโครงไมโครดราม่าแนวตั้ง ${f.episodes.length || f.n} ตอน ตอนละประมาณ ${f.ep_len} วินาที
+  const o = await ask(`เขียนโครงไมโครดราม่าแนวตั้ง ${epCount(f) || f.n} ตอน ตอนละประมาณ ${f.ep_len} วินาที
 ชื่อเรื่อง: ${f.title}
 แนว: ${G.label} — ${G.en}
 เรื่องย่อ: ${f.logline}
@@ -133,18 +133,27 @@ export async function filmScript(f, ep) {
   const L = langOf(f.lang);
   const shots = maxShotsOf(f.ep_len);
   const cps = L.cps;
-  const prev = f.episodes.filter((e) => e.n < ep.n).slice(-2).map((e) => `ตอน ${e.n} ${e.title}: ${e.summary} (ค้าง: ${e.cliff})`).join('\n');
-  const o = await ask(`เขียนสคริปต์ถ่ายทำไมโครดราม่าแนวตั้ง 9:16 ตอนที่ ${ep.n}/${f.episodes.length} ยาวรวมประมาณ ${f.ep_len} วินาที แบ่งเป็นช็อต ช็อตละ ${MIN_SHOT}-${MAX_SHOT} วินาทีตามเนื้อหา (รวม sec ทุกช็อต ≈ ${f.ep_len} วินาที ไม่เกิน ${shots} ช็อต)
+  const E = ep.ep ?? ep.n, P = ep.part || 1;
+  const head = f.episodes.find((e) => (e.ep ?? e.n) === E && (e.part || 1) === 1) || ep;
+  const prev = f.episodes.filter((e) => (e.ep ?? e.n) < E && (e.part || 1) === 1).slice(-2).map((e) => `ตอน ${e.ep ?? e.n} ${e.title}: ${e.summary} (ค้าง: ${e.cliff})`).join('\n');
+  // คลิปต่อเนื่องในตอนเดียวกัน: ส่งเหตุการณ์ของคลิปก่อนหน้าไปด้วย ให้เล่าต่อทันที
+  const before = P > 1 ? f.episodes.filter((e) => (e.ep ?? e.n) === E && (e.part || 1) < P && e.script?.shots?.length)
+    .map((e) => `คลิป ${e.part}: ${e.script.shots.slice(-6).map((s) => `${s.action}${s.line ? ` — ${s.speaker}: "${s.line}"` : ''}`).join(' / ')}`).join('\n') : '';
+  const cont = P > 1 ? `\nนี่คือ "คลิปที่ ${P}" ของตอนเดิม (ไม่ใช่ตอนใหม่) — เล่าต่อจากจุดที่คลิปก่อนหน้าจบทันที ไม่ต้องเปิดเรื่องใหม่ ไม่ต้องสรุปความเดิม ฉาก/เสื้อผ้า/อารมณ์ต่อเนื่อง
+เหตุการณ์ในคลิปก่อนหน้า (ล่าสุดอยู่ท้าย):
+${before || '-'}
+${ep.summary ? `คลิปนี้ให้เกิด: ${ep.summary}` : 'เดินเรื่องต่อไปตามสรุปตอน (ส่วนที่ยังไม่ได้เล่า) ไม่ข้ามไปตอนถัดไป'}` : '';
+  const o = await ask(`เขียนสคริปต์ถ่ายทำไมโครดราม่าแนวตั้ง 9:16 ตอนที่ ${E}/${epCount(f)}${P > 1 ? ` คลิปที่ ${P}` : ''} ยาวรวมประมาณ ${f.ep_len} วินาที แบ่งเป็นช็อต ช็อตละ ${MIN_SHOT}-${MAX_SHOT} วินาทีตามเนื้อหา (รวม sec ทุกช็อต ≈ ${f.ep_len} วินาที ไม่เกิน ${shots} ช็อต)
 เรื่อง: ${f.title} — ${f.logline}
 โลกและโทน: ${f.bible?.world || ''} · ${f.bible?.tone || ''} · ${f.bible?.rules || ''}
 ตอนก่อนหน้า:
 ${prev || '-'}
-ตอนนี้: ${ep.title} — ${ep.summary} · ค้างคาท้ายตอน: ${ep.cliff}
+ตอนนี้: ${head.title} — ${head.summary} · ค้างคาท้ายตอน: ${head.cliff}${cont}
 เขียนเฉพาะเหตุการณ์ของตอนนี้ตามลำดับ ไม่เพิ่มเหตุการณ์ใหม่ที่ไม่อยู่ในสรุปตอน · เกลาคำพูดให้เป็นธรรมชาติ สั้น ชัด
 ตัวละคร (ใช้ชื่อตามนี้เท่านั้น):
 ${castText(f.cast)}
 กฎสำคัญ:
-- ช็อตแรกต้องเป็นฮุคแรงหยุดนิ้วทันที ช็อตสุดท้ายคือ cliffhanger
+- ${P > 1 ? 'ช็อตแรกต่อจากคลิปก่อนหน้าทันที (ไม่ใช่ฉากเปิดเรื่อง)' : 'ช็อตแรกต้องเป็นฮุคแรงหยุดนิ้วทันที'} ช็อตสุดท้ายคือ cliffhanger ชวนดูต่อ
 - sec = ความยาวช็อต ${MIN_SHOT}-${MAX_SHOT} วินาที เลือกตามเหตุการณ์: ช็อตพูด sec ≈ เวลาพูดบทจบ + 1 วิ (พูดได้ราว ${cps} ตัวอักษรต่อวินาที) · ช็อตแอ็กชัน/บรรยากาศ 5-8 วิ · ช็อตสำคัญยาวได้ถึง ${MAX_SHOT}
 - แต่ละช็อตมีคนพูดได้ไม่เกิน 1 คน (บทยาวไม่เกิน ${cps} × (sec−1) ตัวอักษร) คนพูดต้องอยู่ในภาพ (อยู่ใน chars) บางช็อตไม่มีบทพูดได้ (ใช้ภาพเล่าเรื่อง)
 - action ต้องมีการกระทำต่อเนื่องตลอดช็อต (เดิน ทำงาน หยิบของ หันไปมอง) ห้ามยืนนิ่งเฉยๆ
@@ -405,7 +414,7 @@ export function registerFilm(app, { q, auth, wrap, log }) {
     return out;
   };
   const view = (f) => ({ id: Number(f.id), title: f.title, genre: f.genre, art: f.art, lang: f.lang, logline: f.logline, premise: f.premise, epLen: f.ep_len, cast: f.cast || f.cast_list || [], bible: f.bible,
-    episodes: (f.episodes || []).map((e) => ({ n: e.n, title: e.title, summary: e.summary, cliff: e.cliff, hasScript: !!e.script, script: e.script, workId: e.workId || null,
+    episodes: (f.episodes || []).map((e) => ({ n: e.n, ep: e.ep ?? e.n, part: e.part || 1, title: e.title, summary: e.summary, cliff: e.cliff, hasScript: !!e.script, script: e.script, workId: e.workId || null,
       plan: e.script ? Object.fromEntries(FILM_QUALITIES.map((k) => [k, planShots(e.script.shots, k, f.lang)])) : null, estUsd: e.script ? Object.fromEntries(FILM_QUALITIES.map((k) => [k, estimateCost(e.script.shots, k, planShots(e.script.shots, k, f.lang), f.lang)])) : null, maxShots: maxShotsOf(f.ep_len) })), createdAt: f.created_at });
   const get = async (uid, id) => (await q('SELECT * FROM films WHERE id=$1 AND user_id=$2', [Number(id) || 0, uid])).rows[0];
 
@@ -449,8 +458,30 @@ export function registerFilm(app, { q, auth, wrap, log }) {
       len = Number(b.epLen);
       for (const e of eps) if (!e.workId) e.script = null; // ตอนที่ยังไม่ถ่าย: สคริปต์เดิมเขียนไว้สำหรับความยาวเก่า ต้องเขียนใหม่
     }
-    if (b.addEpisode && eps.length < 30) eps.push({ n: eps.length + 1, title: clean(b.addEpisode.title, 60) || `ตอนที่ ${eps.length + 1}`, summary: clean(b.addEpisode.summary, 500), cliff: '', script: null, workId: null });
-    const r = (await q('UPDATE films SET episodes=$2, title=COALESCE($3,title), ep_len=$4, updated_at=now() WHERE id=$1 RETURNING *', [f.id, JSON.stringify(eps), b.title ? clean(b.title, 60) : null, len])).rows[0];
+    const maxN = eps.reduce((a, e) => Math.max(a, Number(e.n) || 0), 0), maxEp = eps.reduce((a, e) => Math.max(a, e.ep), 0);
+    if (b.addEpisode && maxEp < 30 && eps.length < 90) eps.push({ n: maxN + 1, ep: maxEp + 1, part: 1, title: clean(b.addEpisode.title, 60) || `ตอนที่ ${maxEp + 1}`, summary: clean(b.addEpisode.summary, 500), cliff: '', script: null, workId: null });
+    // สร้างคลิปต่อในตอนเดิม (ไม่ขึ้น EP ใหม่)
+    if (b.addPart && eps.length < 90) {
+      const E = Number(b.addPart.ep); const same = eps.filter((e) => e.ep === E);
+      if (!same.length) return res.status(400).json({ error: 'ไม่พบตอนนี้' });
+      if (same.length >= 10) return res.status(400).json({ error: 'ตอนนี้มีครบ 10 คลิปแล้ว' });
+      eps.push({ n: maxN + 1, ep: E, part: Math.max(...same.map((e) => e.part)) + 1, title: same[0].title, summary: clean(b.addPart.summary, 500), cliff: '', script: null, workId: null });
+    }
+    const r = (await q('UPDATE films SET episodes=$2, title=COALESCE($3,title), ep_len=$4, updated_at=now() WHERE id=$1 RETURNING *', [f.id, JSON.stringify(normEps(eps)), b.title ? clean(b.title, 60) : null, len])).rows[0];
+    res.json(view(norm(r)));
+  }));
+  // ลบคลิป (?all=1 = ลบทั้งตอน) · คลิปที่ถ่ายแล้วยังอยู่ในหน้าผลงาน · เลขตอน/คลิปที่ตามมาเลื่อนขึ้นให้อัตโนมัติ
+  app.delete('/api/films/:id/episodes/:n', auth, wrap(async (req, res) => {
+    const f = await get(req.uid, req.params.id); if (!f) return res.status(404).json({ error: 'ไม่พบโปรเจกต์' });
+    let eps = norm(f).episodes; const x = eps.find((e) => e.n === Number(req.params.n)); if (!x) return res.status(404).json({ error: 'ไม่พบคลิปนี้' });
+    eps = eps.filter((e) => (req.query.all === '1' ? e.ep !== x.ep : e.n !== x.n));
+    if (!eps.length) return res.status(400).json({ error: 'ต้องมีอย่างน้อย 1 ตอน (ลบทั้งเรื่องได้ที่ปุ่มลบเรื่อง)' });
+    const same = eps.filter((e) => e.ep === x.ep).sort((a, b) => a.part - b.part);
+    same.forEach((e, i) => { e.part = i + 1; });
+    if (same.length && x.part === 1) same[0].title = same[0].title || x.title; // ลบคลิปแรก → คลิปถัดไปเป็นหัวตอน (เก็บเรื่องย่อตอนไว้)
+    if (same.length && x.part === 1 && !same[0].summary) { same[0].summary = x.summary; same[0].cliff = x.cliff; }
+    if (!same.length) eps.forEach((e) => { if (e.ep > x.ep) { e.ep -= 1; if (/^ตอนที่ \d+$/.test(e.title || '')) e.title = `ตอนที่ ${e.ep}`; } });
+    const r = (await q('UPDATE films SET episodes=$2, updated_at=now() WHERE id=$1 RETURNING *', [f.id, JSON.stringify(normEps(eps))])).rows[0];
     res.json(view(norm(r)));
   }));
   app.delete('/api/films/:id', auth, wrap(async (req, res) => { await q('DELETE FROM films WHERE id=$1 AND user_id=$2', [Number(req.params.id) || 0, req.uid]); res.json({ ok: true }); }));
@@ -481,7 +512,12 @@ export function registerFilm(app, { q, auth, wrap, log }) {
     await q('UPDATE films SET episodes=$2, updated_at=now() WHERE id=$1', [f.id, JSON.stringify(f.episodes)]);
     res.json(view(f));
   }));
-  return { get: async (uid, id) => { const f = await get(uid, id); return f ? norm(f) : null; }, save: (f) => q('UPDATE films SET episodes=$2, updated_at=now() WHERE id=$1', [f.id, JSON.stringify(f.episodes)]) };
+  return { get: async (uid, id) => { const f = await get(uid, id); return f ? norm(f) : null; }, save: (f) => q('UPDATE films SET episodes=$2, updated_at=now() WHERE id=$1', [f.id, JSON.stringify(f.episodes)]),
+    // บันทึกเลขงานของคลิปที่ถ่ายเสร็จ — อ่านข้อมูลล่าสุดก่อน (ระหว่างถ่ายอาจเพิ่ม/ลบคลิปอื่น)
+    setWork: async (uid, id, n, workId) => { const f0 = await get(uid, id); if (!f0) return; const f = norm(f0); const e = f.episodes.find((x) => x.n === n); if (!e) return; e.workId = workId; await q('UPDATE films SET episodes=$2, updated_at=now() WHERE id=$1', [f.id, JSON.stringify(f.episodes)]); } };
 }
-const norm = (r) => ({ ...r, cast: r.cast_list || [], episodes: r.episodes || [] });
+// ตอน (ep) มีได้หลายคลิป (part) · n = เลขประจำคลิป (ไม่ซ้ำ ไม่เปลี่ยน) · ข้อมูลเก่า: ep = n, part = 1
+export const normEps = (eps) => (eps || []).map((e) => ({ ...e, ep: Number(e.ep) || Number(e.n), part: Number(e.part) || 1 })).sort((a, b) => a.ep - b.ep || a.part - b.part);
+export const epCount = (f) => new Set((f.episodes || []).map((e) => e.ep ?? e.n)).size;
+const norm = (r) => ({ ...r, cast: r.cast_list || [], episodes: normEps(r.episodes) });
 export const filmCost = (quality, len) => FILM_PRICE[qOf(quality)][len] || FILM_PRICE[qOf(quality)][60];

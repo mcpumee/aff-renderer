@@ -688,7 +688,7 @@ export function registerCreate(app, { q, pool, auth, wrap, log, DATA_DIR, me, ra
       if (!f || !ep) { drop(); return res.status(400).json({ error: 'ไม่พบโปรเจกต์หรือตอนนี้' }); }
       if (!ep.script?.shots?.length) { drop(); return res.status(400).json({ error: 'ตอนนี้ยังไม่มีสคริปต์ เขียนสคริปต์ก่อน' }); }
       if (f.ep_len !== n.p.epLen) { drop(); return res.status(400).json({ error: 'ราคาไม่ตรงกับความยาวตอน รีเฟรชหน้าแล้วลองใหม่' }); }
-      n.p.product = `${f.title} ตอนที่ ${ep.n}`;
+      n.p.product = `${f.title} ตอนที่ ${ep.ep}${ep.part > 1 ? ` คลิป ${ep.part}` : ''}`;
     }
     if (n.style.id === 'v_avatar') {
       if (!V.avatarReady()) { refs.forEach((r) => fs.rm(path.join(REF_DIR, r), () => {})); return res.status(503).json({ error: 'ระบบอวตารกำลังตั้งค่า' }); }
@@ -1502,14 +1502,14 @@ ${art === 'real' ? 'Lighting: soft even key light, natural skin texture with por
     const base = `${w.user_id}-${w.id}-f-${rand(6).toLowerCase()}`;
     const final = path.join(WORK_DIR, `${base}.mp4`);
     const music = { horror: 'suspense', mystery: 'suspense', noir: 'suspense', revenge: 'hype', action: 'hype', hidden: 'luxury', ceo: 'luxury', romance: 'chill', family: 'chill', comedy: 'fun', office: 'fun' }[f.genre] || 'suspense';
-    const last = ep.n >= f.episodes.length;
+    const last = ep.ep >= Math.max(...f.episodes.map((e) => e.ep)) && ep.part >= Math.max(...f.episodes.filter((e) => e.ep === ep.ep).map((e) => e.part));
     try {
       stage('ใส่ซับ ดนตรี และการ์ดตอนต่อไป', 85);
       // การ์ดท้าย: ติ๊ก "ตอนจบ" → จบบริบูรณ์ · ยังมีตอนต่อ → ชวนดู EP ถัดไป · ไม่งั้นไม่มีการ์ด
       // ไม่ติ๊ก "ขึ้นข้อความ EP" = คลิปต่อเนื่องในตอนเดิม → ไม่มีหัวเรื่อง EP และไม่มีการ์ดท้าย (ยกเว้นติ๊ก "ตอนจบ")
-      const cta = p.final ? 'จบบริบูรณ์ 🎬' : p.epText && !last ? `ติดตาม EP.${ep.n + 1}\nกดติดตามไว้เลย` : '';
+      const cta = p.final ? 'จบบริบูรณ์ 🎬' : p.epText && !last ? (f.episodes.some((e) => e.ep === ep.ep && e.part > ep.part) ? 'ติดตามตอนต่อไป\nกดติดตามไว้เลย' : `ติดตาม EP.${ep.ep + 1}\nกดติดตามไว้เลย`) : '';
       const out = await V.render({ type: 'self', videoUrl: V.fileUrl(r.file), segments: r.segments, origVolume: 1, captionStyle: 'plain', music, musicVolume: 0.07,
-        hookText: p.epText ? `EP.${ep.n} ${ep.script.hook ? ep.script.hook.split('\n')[0] : ep.title}`.slice(0, 50) : '', cta, noOutro: !cta, metadata: { mcrich: w.id } },
+        hookText: p.epText ? `EP.${ep.ep}${ep.part > 1 ? `.${ep.part}` : ''} ${ep.script.hook ? ep.script.hook.split('\n')[0] : ep.title}`.slice(0, 50) : '', cta, noOutro: !cta, metadata: { mcrich: w.id } },
       (s) => stage(s.status === 'queued' ? 'รอคิวตัดต่อ' : 'กำลังตัดต่อ', 85 + Math.round((s.progress || 0) * 0.1)));
       V.moveFile(out.mp4, final); if (out.jpg) fs.rm(out.jpg, () => {});
     } catch (e) { log('film assemble subs fail (ส่งแบบไม่มีซับ)', w.id, e.message); V.moveFile(r.file, final); }
@@ -1520,10 +1520,10 @@ ${art === 'real' ? 'Lighting: soft even key light, natural skin texture with por
     const vf = [{ name: `${base}.mp4`, thumb, w: 1080, h: 1920, type: 'video' }];
     await q("UPDATE works SET status='done', files=$2, captions=$3, hashtags=$4, params = params || $5::jsonb, done_at=now() WHERE id=$1",
       [w.id, JSON.stringify(vf), captions, tags, JSON.stringify({ seconds: Math.round(r.sec), filmTitle: f.title, costUsd: r.costUsd, costUse: r.used })]);
-    ep.workId = Number(w.id); await films.save(f).catch(() => {});
+    await films.setWork(w.user_id, f.id, ep.n, Number(w.id)).catch((e) => log('film setWork', w.id, e.message));
     PROG.delete(w.id);
     if (hooks.onDone) hooks.onDone({ ...w, files: vf }).catch((e) => log('onDone', w.id, e.message));
-    log('film done', w.id, `EP${ep.n}`, `${Math.round(r.sec)}s`, `${((Date.now() - t0) / 1000).toFixed(0)}s`);
+    log('film done', w.id, `EP${ep.ep}.${ep.part}`, `${Math.round(r.sec)}s`, `${((Date.now() - t0) / 1000).toFixed(0)}s`);
   }
 
   async function processAvatar(w) {

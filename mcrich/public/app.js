@@ -2268,11 +2268,24 @@ async function filmPart(id, E, editN = 0) {
 }
 let FQ = 'std'; // เกรดที่เลือก (หนังโรงถูกปิด → กลับเป็นมาตรฐาน)
 let FFINAL = false, FEPTXT = false;
+// ภาพตัวอย่างก่อนถ่าย (ราคาตรงกับฝั่งระบบ FILM_PREVIEW_STD/PRO)
+const PVSTAR = { std: 5, pro: 12 };
+let PV = null;
+const pvHtml = () => {
+  if (!PV || PV.status === 'none') return '';
+  if (PV.status === 'running') return `<div class="row" style="gap:8px;align-items:center">${LOAD()}<span class="muted">กำลังวาดภาพตัวอย่าง… ${esc(PV.stage || '')}</span></div>`;
+  if (PV.status === 'error') return `<span style="color:#ff8a8a">${esc(PV.error)}</span>`;
+  return `<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px">${PV.frames.map((k) => `<label style="display:flex;flex-direction:column;gap:3px;font-size:12px">
+    <img src="${k.url}?v=${encodeURIComponent(k.file)}" alt="ภาพตัวอย่างช็อต ${k.oi + 1}" loading="lazy" style="width:100%;aspect-ratio:9/16;object-fit:cover;border-radius:8px">
+    <span>ช็อต ${k.oi + 1}${k.speaker ? ` · ${esc(k.speaker)}` : ''}</span>
+    <span style="display:flex;gap:4px;align-items:center"><input type="checkbox" data-pvr="${k.i}"> วาดใหม่</span></label>`).join('')}</div>`;
+};
 async function filmEp(id, n) {
   let f = await api(`api/films/${id}`); const C = FILMCAT; if (FQ === 'cine' && !C.prices?.cine) FQ = 'std';
   let ep = f.episodes.find((e) => e.n === n);
   if (!ep) return go(`film?id=${id}`);
-  FFINAL = false; FEPTXT = false;
+  FFINAL = false; FEPTXT = false; PV = null;
+  api(`api/films/${id}/episodes/${n}/preview`).then((r) => { if (r?.status && r.status !== 'none') { PV = r; const b = $('#pvbox'); if (b) b.innerHTML = pvHtml(); } }).catch(() => {});
   const castOfEp = () => (ep.cast?.length ? ep.cast : f.cast);
   let names = castOfEp().map((c) => c.name);
   const draw = () => {
@@ -2303,6 +2316,9 @@ async function filmEp(id, n) {
         <div class="grid2"><button type="button" class="btn dark" id="rescript">เขียนใหม่ทั้งตอน</button><button type="button" class="btn dark" id="savescript">บันทึกสคริปต์</button></div>
         <section class="hero"><b>ถ่ายทำตอนนี้</b>${fchips([{ id: 'std', label: `มาตรฐาน · ${C.prices.std[(ep.len || f.epLen)]} ดาว` }, { id: 'pro', label: `คุณภาพสูง · ${C.prices.pro[(ep.len || f.epLen)]} ดาว` }, ...(C.prices.cine ? [{ id: 'cine', label: `🎞️ หนังโรง · ${C.prices.cine[(ep.len || f.epLen)]} ดาว` }] : [])], FQ, 'q')}
           <span class="muted">${FQ === 'cine' ? 'หนังโรง: Seedance 2.5 ทุกช็อต ฉากแอ็กชันลื่นระดับภาพยนตร์ มีเสียงประกอบฉากในตัว ภาพคม 720p · ใช้เวลาประมาณ 8–15 นาที' : FQ === 'pro' ? 'คุณภาพสูง: วิดีโอ AI เคลื่อนไหวจริงทุกช็อต ตัวละครพูดปากตรงเสียง มีเสียงบรรยากาศ ภาพคมระดับโปร · ใช้เวลาประมาณ 8–15 นาที' : 'มาตรฐาน: ช็อตบทพูดตัวละครพูดปากตรงเสียง · ช็อตแอ็กชันสำคัญเป็นวิดีโอ AI · มีเสียงบรรยากาศทุกฉาก · ใช้เวลาประมาณ 5–10 นาที'} · ไม่สำเร็จคืนดาวอัตโนมัติ</span>
+          <div class="card" style="gap:8px"><b>👁 ดูภาพตัวอย่างก่อนถ่าย</b><span class="muted" style="font-size:13px">วาดภาพหลักทุกช็อตก่อน (${PVSTAR[FQ === 'pro' ? 'pro' : 'std']} ดาว) ตรวจหน้าตัวละครและชุดให้ตรงก่อนจ่ายค่าถ่ายจริง · ภาพที่ผ่านจะถูกใช้ตอนถ่ายจริง ไม่วาดใหม่</span>
+            <div id="pvbox">${pvHtml()}</div>
+            <button type="button" class="btn dark" id="pvgo">${PV?.frames?.length ? `วาดใหม่เฉพาะภาพที่เลือก (${PVSTAR[FQ === 'pro' ? 'pro' : 'std']} ดาว)` : `วาดภาพตัวอย่าง (${PVSTAR[FQ === 'pro' ? 'pro' : 'std']} ดาว)`}</button></div>
           <label class="f" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="feptxt" ${FEPTXT ? 'checked' : ''}> ขึ้นข้อความ EP (ชื่อตอนตอนเปิด + "ติดตาม EP ถัดไป" ตอนท้าย)</label>
           <p class="muted" style="margin:-4px 0 6px;font-size:13px">ไม่ติ๊ก = คลิปไม่มีข้อความ EP เหมาะกับการทำหลายคลิปต่อกันในตอนเดียว</p>
           <label class="f" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="ffinal" ${FFINAL ? 'checked' : ''}> ตอนนี้เป็นตอนจบ (ขึ้นการ์ด "จบบริบูรณ์")</label>
@@ -2323,6 +2339,23 @@ async function filmEp(id, n) {
     const save = async () => { keep(); f = await api(`api/films/${id}/episodes/${n}/script`, { method: 'PUT', body: { shots: ep.script.shots } }); ep = f.episodes.find((e) => e.n === n); };
     $('#savescript').onclick = async () => { try { await save(); toast('บันทึกแล้ว'); draw(); } catch (e) { toast(e.message); } };
     $('#rescript').onclick = async (e) => { const b = e.currentTarget; if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'แตะอีกครั้ง (บทที่แก้ไว้จะหาย)'; return; } b.disabled = true; b.textContent = 'AI กำลังเขียน…'; try { f = await api(`api/films/${id}/episodes/${n}/script`, { method: 'POST' }); ep = f.episodes.find((x) => x.n === n); draw(); } catch (er) { toast(er.message); b.disabled = false; } };
+    // ภาพตัวอย่าง: ส่งคำขอ → ถามสถานะทุก 3 วิ → แสดงภาพ · ติ๊กภาพที่ไม่ผ่านแล้ววาดใหม่ได้
+    const pvPoll = async () => {
+      try { PV = await api(`api/films/${id}/episodes/${ep.n}/preview`); } catch { return; }
+      const box = $('#pvbox'); if (!box) return;
+      box.innerHTML = pvHtml();
+      if (PV.status === 'running') setTimeout(pvPoll, 3000); else draw();
+    };
+    const pvBtn = $('#pvgo');
+    if (pvBtn) pvBtn.onclick = async () => {
+      keep();
+      const redraw = [...app.querySelectorAll('[data-pvr]:checked')].map((x) => Number(x.dataset.pvr));
+      if (PV?.frames?.length && !redraw.length) return toast('ติ๊ก "วาดใหม่" ที่ภาพที่ไม่ผ่านก่อน');
+      pvBtn.disabled = true;
+      try { await save(); PV = await api(`api/films/${id}/episodes/${ep.n}/preview`, { method: 'POST', body: { quality: FQ, redraw } }); $('#pvbox').innerHTML = pvHtml(); setTimeout(pvPoll, 3000); }
+      catch (er) { toast(er.message); pvBtn.disabled = false; }
+    };
+    if (PV?.status === 'running') setTimeout(pvPoll, 3000);
     $('#shoot').onclick = async (e) => {
       const b = e.currentTarget; b.disabled = true;
       try {

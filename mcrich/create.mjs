@@ -209,8 +209,10 @@ export function aiWhy(e) {
   if (/timeout|aborted/i.test(m)) return 'Gemini ตอบช้าเกินเวลา';
   return 'ไม่ทราบสาเหตุ';
 }
-export async function genImage({ model, prompt, refs, ratio, size }) {
-  const input = [{ type: 'text', text: prompt }, ...refs.map((b) => ({ type: 'image', mime_type: 'image/jpeg', data: b.toString('base64') }))];
+export async function genImage({ model, prompt, refs, ratio, size, labels }) {
+  // labels: ป้ายกำกับรูปอ้างอิงทีละรูป (เช่น "รูปนี้คือ บอย") — ให้ AI รู้ว่ารูปไหนเป็นใคร ไม่สลับหน้า
+  const img = (b) => ({ type: 'image', mime_type: 'image/jpeg', data: b.toString('base64') });
+  const input = [{ type: 'text', text: prompt }, ...refs.flatMap((b, i) => (labels?.[i] ? [{ type: 'text', text: labels[i] }, img(b)] : [img(b)]))];
   const response_format = { type: 'image', mime_type: 'image/jpeg', aspect_ratio: ratio };
   if (!/lite/.test(model)) response_format.image_size = size;
   const j = await gpost(`${API()}/v1beta/interactions`, { model, input, response_format }, 240000);
@@ -1478,13 +1480,7 @@ ${art === 'real' ? 'Lighting: soft even key light, natural skin texture with por
     const ep = f?.episodes.find((e) => e.n === p.ep);
     if (!f || !ep?.script?.shots?.length) return fail('ไม่พบสคริปต์ตอนนี้ · คืนดาวแล้ว');
     const t0 = Date.now();
-    // รูปนักแสดง (ต้นแบบหน้าตา)
-    const castImgs = {};
-    for (const c of FM.castOf(f, ep)) {
-      const a = (await q('SELECT file, spec FROM avatars WHERE id=$1 AND user_id=$2', [c.avatarId, w.user_id])).rows[0];
-      const buf = a && avRefImg && await avRefImg(a).catch(() => null);
-      if (buf) castImgs[c.name] = buf;
-    }
+    const castImgs = await castImgsOf(f, ep, w.user_id);
     let r;
     try { r = await FM.renderEpisode({ f, ep, quality: p.quality, castImgs, WORK_DIR, pubUrl, log, stage, id: w.id }); }
     catch (e) {
@@ -1669,6 +1665,58 @@ ${art === 'real' ? 'Lighting: soft even key light, natural skin texture with por
   }
 
   // ---------- ซีรีส์แนวตั้ง (ไม่มีสินค้า · ต่อเป็นตอนได้ ตัวละคร/เสียง/ลายเส้นเดิม) ----------
+  // ---------- หนังสั้น: ดูภาพตัวอย่างทุกช็อตก่อนถ่าย (ถูก) → ถ่ายจริงใช้ภาพเดิม ----------
+  async function castImgsOf(f, ep, uid) {
+    const castImgs = {};
+    for (const c of FM.castOf(f, ep)) {
+      const a = (await q('SELECT file, spec FROM avatars WHERE id=$1 AND user_id=$2', [c.avatarId, uid])).rows[0];
+      const buf = a && avRefImg && await avRefImg(a).catch(() => null);
+      if (buf) castImgs[c.name] = buf;
+    }
+    return castImgs;
+  }
+  const PREVIEW_STARS = { std: Number(process.env.FILM_PREVIEW_STD || 5), pro: Number(process.env.FILM_PREVIEW_PRO || 12) };
+  const PREV = new Map(); // `${filmId}:${n}` → { status, frames, error, q }
+  app.post('/api/films/:id/episodes/:n/preview', auth, wrap(async (req, res) => {
+    const f = films && await films.get(req.uid, Number(req.params.id)); const ep = f?.episodes.find((e) => e.n === Number(req.params.n));
+    if (!ep?.script?.shots?.length) return res.status(404).json({ error: 'ยังไม่มีสคริปต์' });
+    const key = `${f.id}:${ep.n}`; if (PREV.get(key)?.status === 'running') return res.json(PREV.get(key));
+    const qq = req.body?.quality === 'pro' ? 'pro' : 'std'; const cost = PREVIEW_STARS[qq];
+    const redraw = (Array.isArray(req.body?.redraw) ? req.body.redraw : []).map(Number).filter((x) => x >= 0).slice(0, 40);
+    const ref = `preview:${f.id}:${ep.n}:${Date.now()}`;
+    const c = await pool.connect();
+    try {
+      await c.query('BEGIN'); await c.query('SELECT id FROM users WHERE id=$1 FOR UPDATE', [req.uid]);
+      const bal = (await c.query('SELECT COALESCE(sum(delta),0)::int s FROM star_ledger WHERE user_id=$1', [req.uid])).rows[0].s;
+      if (bal < cost) { await c.query('ROLLBACK'); return res.status(402).json({ error: `ดาวไม่พอ (ต้องใช้ ${cost} ดาว)` }); }
+      await c.query("INSERT INTO star_ledger(user_id,delta,kind,ref,note) VALUES($1,$2,'spend',$3,$4)", [req.uid, -cost, ref, `ภาพตัวอย่างหนัง ${f.title} EP.${ep.ep}${ep.part > 1 ? `.${ep.part}` : ''}`]);
+      await c.query('COMMIT');
+    } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
+    const st = { status: 'running', frames: [], error: '', q: qq, done: 0 }; PREV.set(key, st);
+    (async () => {
+      try {
+        const castImgs = await castImgsOf(f, ep, req.uid);
+        const r = await FM.renderEpisode({ f, ep, quality: qq, castImgs, WORK_DIR, pubUrl, log, stage: (t) => { st.stage = t; }, id: `pv${f.id}-${ep.n}`, keysOnly: true, redraw });
+        st.frames = r.keys.map((k) => ({ ...k, url: `api/films/${f.id}/keys/${k.file}` })); st.status = 'done';
+        log('film preview', key, qq, `${r.used.key} new frames`);
+      } catch (e) {
+        st.status = 'error'; st.error = 'วาดภาพตัวอย่างไม่สำเร็จ ลองใหม่อีกครั้ง · คืนดาวแล้ว'; log('film preview fail', key, e.message.slice(0, 200));
+        await q("INSERT INTO star_ledger(user_id,delta,kind,ref,note) VALUES($1,$2,'refund',$3,'คืนดาว ภาพตัวอย่างไม่สำเร็จ') ON CONFLICT DO NOTHING", [req.uid, cost, ref]).catch(() => {});
+      }
+    })();
+    res.json(st);
+  }));
+  app.get('/api/films/:id/episodes/:n/preview', auth, wrap(async (req, res) => {
+    const f = films && await films.get(req.uid, Number(req.params.id)); if (!f) return res.status(404).json({ error: 'ไม่พบ' });
+    res.json(PREV.get(`${f.id}:${Number(req.params.n)}`) || { status: 'none', frames: [] });
+  }));
+  app.get('/api/films/:id/keys/:file', auth, wrap(async (req, res) => {
+    const f = films && await films.get(req.uid, Number(req.params.id)); if (!f) return res.status(404).end();
+    const file = path.join(process.env.DATA_DIR || '/data/mcrich', 'film-keys', String(Number(f.id)), path.basename(req.params.file));
+    if (!/^[a-f0-9]{20}\.jpg$/.test(path.basename(file)) || !fs.existsSync(file)) return res.status(404).end();
+    res.set('cache-control', 'private, max-age=86400'); res.sendFile(file);
+  }));
+
   const SERIES_DIR = path.join(DATA_DIR, 'series');
   fs.mkdirSync(SERIES_DIR, { recursive: true });
   async function processSeries(w) {

@@ -188,7 +188,7 @@ ${prev || '-'}
 ตัวละคร (ใช้ชื่อตามนี้เท่านั้น):
 ${castText(castOf(f, ep))}${fresh.length ? `\nตัวละครที่เพิ่งเข้ามาในคลิปนี้: ${fresh.join(', ')} — ต้องได้ปรากฏในฉาก (อยู่ใน chars) และมีบทพูดอย่างน้อย 1 ครั้ง ตามบทบาทที่กำหนด` : ''}
 ความต่อเนื่องของฉากและเสื้อผ้า (สำคัญมาก — ทั้งตอนต้องดูเป็นกองถ่ายเดียวกัน):
-${prevLook ? `- ใช้ look เดิมของตอนนี้ (ห้ามเปลี่ยนรายละเอียดฉากเดิมและชุดเดิม เพิ่มได้เฉพาะฉากใหม่/ชุดของตัวละครใหม่): ${JSON.stringify(prevLook)}` : '- กำหนด look ของตอนนี้: sets = สถานที่ที่ใช้ 1-4 แห่ง แต่ละแห่งอธิบายเป็นภาษาอังกฤษละเอียด (ผังห้อง เฟอร์นิเจอร์และของประกอบฉากพร้อมตำแหน่ง สี วัสดุ เวลา แสง) · outfits = ชุดของตัวละครแต่ละคนในตอนนี้ภาษาอังกฤษ (สี ทรง เนื้อผ้า เครื่องประดับ) ใส่ชุดเดิมตลอดตอน เว้นแต่เรื่องบังคับให้เปลี่ยน'}
+${prevLook ? `- ใช้ look เดิมของตอนนี้ (ห้ามเปลี่ยนรายละเอียดฉากเดิมและชุดเดิม เพิ่มได้เฉพาะฉากใหม่/ชุดของตัวละครใหม่): ${JSON.stringify(prevLook)}` : '- กำหนด look ของตอนนี้: sets = สถานที่ที่ใช้ 1-4 แห่ง แต่ละแห่งอธิบายเป็นภาษาอังกฤษละเอียด (ผังห้อง เฟอร์นิเจอร์และของประกอบฉากพร้อมตำแหน่ง สี วัสดุ เวลา แสง) · outfits = ใส่เฉพาะตัวละครที่เรื่องสั่งให้เปลี่ยนชุดในตอนนี้เท่านั้น (ภาษาอังกฤษ สี ทรง เนื้อผ้า) — ไม่ได้สั่งเปลี่ยน = ไม่ต้องใส่ (ตัวละครใส่ชุดตามรูปอวตารเดิมตลอดตอน)'}
 - ทุกช็อตต้องระบุ set (id ของสถานที่ใน sets) · scene เขียนแค่มุม/ส่วนของสถานที่ที่เห็นในช็อต
 กฎสำคัญ:
 - ${P > 1 ? 'ช็อตแรกต่อจากคลิปก่อนหน้าทันที (ไม่ใช่ฉากเปิดเรื่อง)' : 'ช็อตแรกต้องเป็นฮุคแรงหยุดนิ้วทันที'} ช็อตสุดท้ายคือ cliffhanger ชวนดูต่อ
@@ -263,17 +263,17 @@ export function estimateCost(shots, quality, plan = planShots(shots, quality), l
 async function pool(items, n, fn) { let i = 0; await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) { const k = i++; await fn(items[k], k); } })); }
 
 /** เรนเดอร์ 1 ตอน → ไฟล์ mp4 (ยังไม่ใส่ซับ) + ช่วงซับ + ต้นทุนโดยประมาณ */
-export async function renderEpisode({ f, ep, quality, castImgs, WORK_DIR, pubUrl, log, stage, id }) {
+export async function renderEpisode({ f, ep, quality, castImgs, WORK_DIR, pubUrl, log, stage, id, keysOnly = false, redraw = [] }) {
   const A = (FILM_ARTS.find((a) => a.id === f.art) || FILM_ARTS[0]);
   const q = qOf(quality);
   const tier = q !== 'std' ? TIERS.find((t) => t.id === 'pro') : TIERS.find((t) => t.id === 'std') || TIERS[1];
   // ล็อกความยาว: ไม่เกินจำนวนช็อตของความยาวตอนที่จ่าย
   const tmp = []; const T = (ext) => { const p = path.join(WORK_DIR, `fl-${id}-${tmp.length}-${Math.random().toString(36).slice(2, 6)}${ext}`); tmp.push(p); return p; };
   const castBy = Object.fromEntries(castOf(f, ep).map((c) => [c.name, c]));
-  const shots = expandDialog(fitShots(ep.script.shots, lenOf(f, ep))).map((s) => ({ ...s, chars: withSpeaker(s.chars || [], s.speaker) }));
+  const shots = expandDialog(fitShots(ep.script.shots, lenOf(f, ep)).map((s, oi) => ({ ...s, oi }))).map((s) => ({ ...s, chars: withSpeaker(s.chars || [], s.speaker) }));
   const plan = planShots(shots, q, f.lang);
   // เช็กเครดิต OpenRouter ก่อนเริ่ม (ไม่พอ = ล้มทันที คืนดาว ไม่เสียค่าภาพ)
-  if (V.orReady()) {
+  if (V.orReady() && !keysOnly) {
     const rem = await V.orCredits(); const est = estimateCost(shots, q, plan, f.lang);
     if (rem !== null && rem < est * 1.3 + 0.5) throw new Error(`openrouter_no_credit เหลือ $${rem} ต้องใช้ราว $${est}`);
   }
@@ -289,29 +289,39 @@ export async function renderEpisode({ f, ep, quality, castImgs, WORK_DIR, pubUrl
     const firstOf = {}; shots.forEach((s, i) => { const k = keyOf(s, i); if (firstOf[k] === undefined) firstOf[k] = i; });
     const SETDIR = path.join(process.env.DATA_DIR || '/data/mcrich', 'film-sets'); fs.mkdirSync(SETDIR, { recursive: true });
     // ใช้ภาพแรกของฉาก "ในคลิปเดียวกัน" เป็นต้นแบบ (แบบงานที่ออกมาดี) · ไม่ใช้ภาพจากคลิปก่อน (เคยทำให้หน้าตัวละครปนกัน)
+    // ภาพหลักที่วาดแล้วเก็บไว้ตามเนื้อหาช็อต — ดูตัวอย่างก่อนถ่ายแล้ว ตอนถ่ายจริงใช้ภาพเดิม (ไม่วาดใหม่ ไม่เสียเงินซ้ำ)
+    const KEYDIR = path.join(process.env.DATA_DIR || '/data/mcrich', 'film-keys', String(Number(f.id))); fs.mkdirSync(KEYDIR, { recursive: true });
+    const keyHash = (s, i) => crypto.createHash('sha1').update(JSON.stringify([q, f.art, s.set, s.scene, s.action, s.camera, s.mood, s.chars, s.speaker, plan[i], look?.outfits || null, (s.chars || []).map((n) => castBy[n]?.avatarId)])).digest('hex').slice(0, 20);
+    const cacheOf = (i) => path.join(KEYDIR, `${keyHash(shots[i], i)}.jpg`);
+    for (const i of redraw) { if (shots[i]) fs.rmSync(cacheOf(i), { force: true }); }
     const drawKey = async (s, i) => {
-      const refs = s.chars.map((n) => castImgs[n]).filter(Boolean).slice(0, MAX_IN_FRAME);
+      if (fs.existsSync(cacheOf(i))) { keys[i] = cacheOf(i); kd++; return; }
+      // รูปอ้างอิง + ป้ายชื่อทีละรูป (AI รู้ว่ารูปไหนคือใคร)
+      const who0 = s.chars.filter((n) => castImgs[n]).slice(0, MAX_IN_FRAME);
+      const refs = who0.map((n) => castImgs[n]);
+      const labels = who0.map((n) => `Reference photo of the character "${n}" — this is exactly ${n}'s face, hair, age and body${look?.outfits?.[n] ? '' : ', and exactly the clothes ' + n + ' wears in this episode'}:`);
       const anchor = firstOf[keyOf(s, i)];
       const anchorFile = anchor !== i && keys[anchor] ? keys[anchor] : null;
-      if (anchorFile) refs.push(fs.readFileSync(anchorFile));
+      if (anchorFile) { refs.push(fs.readFileSync(anchorFile)); labels.push('Another shot from the same location (match room, props, lighting and everyone\'s clothing; take faces only from the character reference photos above):'); }
       const st = setOf(s);
       const wear = (n) => look?.outfits?.[n] ? `, wearing ${look.outfits[n]}` : '';
       const who = s.chars.map((n) => `${n}: ${castBy[n]?.look || castBy[n]?.desc || ''}${wear(n)}`).join('; ');
       const prompt = `${A.en}. Vertical 9:16 frame from a short drama series "${f.title}".
 ${st ? `Location (identical in every shot of this episode): ${st.desc}. This shot shows: ${s.scene}.` : `Scene: ${s.scene}.`} Action: ${s.action}. Camera: ${s.camera}. Mood: ${s.mood}.
-${s.chars.length ? `Characters in frame: ${who}. The attached portrait photos show exactly how each character looks — keep the same face, hair, age and body (same actor).${look?.outfits ? ' Clothing must be exactly the episode outfit described above (same in every shot).' : ' Keep the same outfit style.'}` : 'No main characters in frame.'}
+${s.chars.length ? `Characters in frame: ${who}. Each labelled reference photo shows exactly how that character looks — same face, hair, age and body (same actor), never swap faces between characters. Clothing stays identical in every shot of this episode: the episode outfit if one is written above, otherwise exactly the clothes in that character's reference photo.` : 'No main characters in frame.'}
 ${anchorFile ? 'The last attached image is another shot from the same location in this episode — keep the room layout, furniture, props, colors, lighting and every character\'s clothing exactly consistent with it.' : ''}
 ${plan[i] === 'talk' ? `Medium close-up of ${s.speaker} speaking: ONLY ${s.speaker}'s face is clearly visible (others out of focus, from behind or out of frame), face toward camera at a slight angle, mouth slightly open, eyes open, sharp and well lit, cinematic depth of field.` : s.speaker ? `${s.speaker} is speaking, face clearly visible and well lit, facing the camera.` : ''}
 Adults only for any romance. No text, no subtitles, no logos, no watermark.`;
       let buf;
-      try { buf = await genImage({ model: tier.model, prompt, refs, ratio: '9:16', size: tier.size }); used.key++; }
+      try { buf = await genImage({ model: tier.model, prompt, refs, labels, ratio: '9:16', size: tier.size }); used.key++; }
       catch (e) { const err = new Error(`keyframe ${i + 1}: ${e.message}`); err.shot = i + 1; err.text = e.text; throw err; }
-      const k = T('.jpg'); await sharp(buf).resize(1080, 1920, { fit: 'cover' }).jpeg({ quality: 92 }).toFile(k); keys[i] = k;
+      const k = cacheOf(i); await sharp(buf).resize(1080, 1920, { fit: 'cover' }).jpeg({ quality: 92 }).toFile(k); keys[i] = k;
       kd++; stage(`วาดฉาก ${kd}/${shots.length}`, 5 + Math.round((kd / shots.length) * 25));
     };
     const firsts = [...new Set(Object.values(firstOf))];
     await pool(firsts, 5, (i) => drawKey(shots[i], i));
     await pool(shots.map((_, i) => i).filter((i) => !keys[i]), 5, (i) => drawKey(shots[i], i));
+    if (keysOnly) return { keys: shots.map((s, i) => ({ i, oi: s.oi, file: path.basename(keys[i]), speaker: s.speaker || '', line: s.line || '', talk: plan[i] === 'talk' })), used };
 
     // 2) ทุกช็อตพร้อมกัน · ความยาวช็อตตามเนื้อหา (5–15 วิ) · ช็อตพูด = ยาวเท่าบท + หายใจนิดเดียว (ไม่ยืนนิ่งหลังพูดจบ)
     //    เสียง: บทพูด (ดังเท่ากันทุกช็อต) + เสียงบรรยากาศของฉาก (จากวิดีโอ AI) ใส่ทุกช็อต ไม่เงียบ

@@ -274,7 +274,8 @@ export async function renderEpisode({ f, ep, quality, castImgs, WORK_DIR, pubUrl
   const shots = expandDialog(fitShots(ep.script.shots, lenOf(f, ep)).map((s, oi) => ({ ...s, oi }))).map((s) => ({ ...s, chars: withSpeaker(s.chars || [], s.speaker) }));
   const plan = planShots(shots, q, f.lang);
   // เช็กเครดิต OpenRouter ก่อนเริ่ม (ไม่พอ = ล้มทันที คืนดาว ไม่เสียค่าภาพ)
-  if (V.orReady() && !keysOnly) {
+  // เช็กเครดิต OpenRouter เฉพาะตอนไม่มี fal สำรอง (มี fal = งานที่ OpenRouter ทำไม่ได้จะไปทำที่ fal แทน ไม่ต้องล้มทั้งงาน)
+  if (V.orReady() && !V.klingReady() && !keysOnly) {
     const rem = await V.orCredits(); const est = estimateCost(shots, q, plan, f.lang);
     if (rem !== null && rem < est * 1.3 + 0.5) throw new Error(`openrouter_no_credit เหลือ $${rem} ต้องใช้ราว $${est}`);
   }

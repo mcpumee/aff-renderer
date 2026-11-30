@@ -94,6 +94,8 @@ const cineVoice = (lang) => (['dub', 'native'].includes(process.env.FILM_CINE_VO
 export const filmReady = () => !!KEY() && V.motionReady();
 
 const langOf = (id) => V.AVATAR_LANGS.find((l) => l.id === id) || V.AVATAR_LANGS[0];
+// นักแสดงของคลิป: คลิปต่อเนื่องเลือกนักแสดงใหม่ได้ (ไม่เลือก = ใช้ของเรื่อง)
+export const castOf = (f, ep) => (ep?.cast?.length ? ep.cast : f.cast);
 const castText = (cast) => cast.map((c) => `- ${c.name} (${c.role || 'ตัวละคร'}, ${c.gender === 'male' ? 'ชาย' : 'หญิง'}): ${c.desc || ''}`).join('\n');
 
 /** เสนอพล็อต 3 แบบ */
@@ -151,7 +153,7 @@ ${prev || '-'}
 ตอนนี้: ${head.title} — ${head.summary} · ค้างคาท้ายตอน: ${head.cliff}${cont}
 เขียนเฉพาะเหตุการณ์ของตอนนี้ตามลำดับ ไม่เพิ่มเหตุการณ์ใหม่ที่ไม่อยู่ในสรุปตอน · เกลาคำพูดให้เป็นธรรมชาติ สั้น ชัด
 ตัวละคร (ใช้ชื่อตามนี้เท่านั้น):
-${castText(f.cast)}
+${castText(castOf(f, ep))}
 กฎสำคัญ:
 - ${P > 1 ? 'ช็อตแรกต่อจากคลิปก่อนหน้าทันที (ไม่ใช่ฉากเปิดเรื่อง)' : 'ช็อตแรกต้องเป็นฮุคแรงหยุดนิ้วทันที'} ช็อตสุดท้ายคือ cliffhanger ชวนดูต่อ
 - sec = ความยาวช็อต ${MIN_SHOT}-${MAX_SHOT} วินาที เลือกตามเหตุการณ์: ช็อตพูด sec ≈ เวลาพูดบทจบ + 1 วิ (พูดได้ราว ${cps} ตัวอักษรต่อวินาที) · ช็อตแอ็กชัน/บรรยากาศ 5-8 วิ · ช็อตสำคัญยาวได้ถึง ${MAX_SHOT}
@@ -162,7 +164,7 @@ ${castText(f.cast)}
 - scene/action/camera เขียนเป็นภาษาอังกฤษสำหรับ AI สร้างภาพ (ระบุสถานที่ แสง อารมณ์ ท่าทาง มุมกล้อง) ห้ามมีตัวหนังสือในภาพ
 - ห้ามเนื้อหาทางเพศโจ่งแจ้ง ความรุนแรงเกินเหตุ หรือเด็กในฉากอันตราย
 ตอบ JSON: {"shots":[{"sec":7,"scene":"EN location + time + lighting","action":"EN continuous action and facial expression","camera":"EN shot type and movement e.g. close-up slow push-in","chars":["ชื่อตัวละครในภาพ"],"speaker":"ชื่อคนพูด หรือ ว่าง","line":"บทพูด หรือ ว่าง","mood":"tense|sad|sweet|funny|scary|epic","sfx":"EN ambient sound"}],"hook":"ข้อความฮุคบนจอช่วงเปิด 2 บรรทัด คั่นด้วย \\n (ภาษาไทย)","facebook":"แคปชั่นโพสต์ภาษาไทย 2-4 บรรทัด ชวนดูต่อ","tiktok":"แคปชั่นสั้น","instagram":"แคปชั่น","hashtags":["5-8 แท็ก"]}`, 0.6, 150000);
-  const names = new Set(f.cast.map((c) => c.name));
+  const names = new Set(castOf(f, ep).map((c) => c.name));
   const out = (o.shots || []).slice(0, shots).map((s, i) => {
     const sp = names.has(String(s.speaker || '').trim()) ? String(s.speaker).trim() : '';
     const sec = secOf(s);
@@ -222,7 +224,7 @@ export async function renderEpisode({ f, ep, quality, castImgs, WORK_DIR, pubUrl
   const tier = q !== 'std' ? TIERS.find((t) => t.id === 'pro') : TIERS.find((t) => t.id === 'std') || TIERS[1];
   // ล็อกความยาว: ไม่เกินจำนวนช็อตของความยาวตอนที่จ่าย
   const tmp = []; const T = (ext) => { const p = path.join(WORK_DIR, `fl-${id}-${tmp.length}-${Math.random().toString(36).slice(2, 6)}${ext}`); tmp.push(p); return p; };
-  const castBy = Object.fromEntries(f.cast.map((c) => [c.name, c]));
+  const castBy = Object.fromEntries(castOf(f, ep).map((c) => [c.name, c]));
   const shots = fitShots(ep.script.shots, f.ep_len || 60).map((s) => ({ ...s, chars: withSpeaker(s.chars || [], s.speaker) }));
   const plan = planShots(shots, q, f.lang);
   // เช็กเครดิต OpenRouter ก่อนเริ่ม (ไม่พอ = ล้มทันที คืนดาว ไม่เสียค่าภาพ)
@@ -414,7 +416,7 @@ export function registerFilm(app, { q, auth, wrap, log }) {
     return out;
   };
   const view = (f) => ({ id: Number(f.id), title: f.title, genre: f.genre, art: f.art, lang: f.lang, logline: f.logline, premise: f.premise, epLen: f.ep_len, cast: f.cast || f.cast_list || [], bible: f.bible,
-    episodes: (f.episodes || []).map((e) => ({ n: e.n, ep: e.ep ?? e.n, part: e.part || 1, title: e.title, summary: e.summary, cliff: e.cliff, hasScript: !!e.script, script: e.script, workId: e.workId || null,
+    episodes: (f.episodes || []).map((e) => ({ n: e.n, ep: e.ep ?? e.n, part: e.part || 1, cast: e.cast || null, title: e.title, summary: e.summary, cliff: e.cliff, hasScript: !!e.script, script: e.script, workId: e.workId || null,
       plan: e.script ? Object.fromEntries(FILM_QUALITIES.map((k) => [k, planShots(e.script.shots, k, f.lang)])) : null, estUsd: e.script ? Object.fromEntries(FILM_QUALITIES.map((k) => [k, estimateCost(e.script.shots, k, planShots(e.script.shots, k, f.lang), f.lang)])) : null, maxShots: maxShotsOf(f.ep_len) })), createdAt: f.created_at });
   const get = async (uid, id) => (await q('SELECT * FROM films WHERE id=$1 AND user_id=$2', [Number(id) || 0, uid])).rows[0];
 
@@ -465,7 +467,10 @@ export function registerFilm(app, { q, auth, wrap, log }) {
       const E = Number(b.addPart.ep); const same = eps.filter((e) => e.ep === E);
       if (!same.length) return res.status(400).json({ error: 'ไม่พบตอนนี้' });
       if (same.length >= 10) return res.status(400).json({ error: 'ตอนนี้มีครบ 10 คลิปแล้ว' });
-      eps.push({ n: maxN + 1, ep: E, part: Math.max(...same.map((e) => e.part)) + 1, title: same[0].title, summary: clean(b.addPart.summary, 500), cliff: '', script: null, workId: null });
+      const last = same.reduce((a, e) => (e.part > a.part ? e : a));
+      const pc = Array.isArray(b.addPart.cast) && b.addPart.cast.length ? await castFrom(req.uid, b.addPart.cast) : (last.cast || []);
+      if (Array.isArray(b.addPart.cast) && b.addPart.cast.length && !pc.length) return res.status(400).json({ error: 'ไม่พบนักแสดงที่เลือก' });
+      eps.push({ n: maxN + 1, ep: E, part: last.part + 1, title: same[0].title, summary: clean(b.addPart.summary, 1500), cliff: '', script: null, workId: null, ...(pc.length ? { cast: pc } : {}) });
     }
     const r = (await q('UPDATE films SET episodes=$2, title=COALESCE($3,title), ep_len=$4, updated_at=now() WHERE id=$1 RETURNING *', [f.id, JSON.stringify(normEps(eps)), b.title ? clean(b.title, 60) : null, len])).rows[0];
     res.json(view(norm(r)));
@@ -498,7 +503,7 @@ export function registerFilm(app, { q, auth, wrap, log }) {
   app.put('/api/films/:id/episodes/:n/script', auth, wrap(async (req, res) => {
     const f0 = await get(req.uid, req.params.id); if (!f0) return res.status(404).json({ error: 'ไม่พบโปรเจกต์' });
     const f = norm(f0); const ep = f.episodes.find((e) => e.n === Number(req.params.n)); if (!ep?.script) return res.status(404).json({ error: 'ยังไม่มีสคริปต์' });
-    const names = new Set(f.cast.map((c) => c.name));
+    const names = new Set(castOf(f, ep).map((c) => c.name));
     const L = langOf(f.lang); const maxChars = Math.round(L.cps * MAX_SHOT * 1.2);
     const shots = fitShots((Array.isArray(req.body?.shots) ? req.body.shots : []).slice(0, maxShotsOf(f.ep_len)).map((s, i) => {
       const sp = names.has(s.speaker) ? s.speaker : '';

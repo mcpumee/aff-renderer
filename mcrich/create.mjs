@@ -1480,7 +1480,7 @@ ${art === 'real' ? 'Lighting: soft even key light, natural skin texture with por
     const t0 = Date.now();
     // รูปนักแสดง (ต้นแบบหน้าตา)
     const castImgs = {};
-    for (const c of f.cast) {
+    for (const c of FM.castOf(f, ep)) {
       const a = (await q('SELECT file, spec FROM avatars WHERE id=$1 AND user_id=$2', [c.avatarId, w.user_id])).rows[0];
       const buf = a && avRefImg && await avRefImg(a).catch(() => null);
       if (buf) castImgs[c.name] = buf;

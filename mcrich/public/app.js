@@ -411,7 +411,7 @@ function drawAvatars(qs) {
   const from = new URLSearchParams(qs || '').get('from');
   const r = AVOPT;
   AVD = AVD || { gender: 'female', age: '30', look: 'thai', hair: 'long', outfit: 'smart', body: 'normal', bg: 'studio', mood: 'smile', extra: '', cands: null, spec: null, tab: AVS.length ? 'list' : 'design' };
-  const back = from === 'create' ? 'create' : from === 'film' ? 'film?new=1' : 'profile';
+  const back = from === 'create' ? 'create' : from === 'film' ? 'film?new=1' : from === 'filmpart' && FPART ? `film?id=${FPART.id}&addp=${FPART.E}` : 'profile';
   const tabs = `<div class="chips"><button type="button" class="chip" data-tab="list" aria-pressed="${AVD.tab === 'list'}">อวตารของฉัน (${AVS.length})</button><button type="button" class="chip" data-tab="design" aria-pressed="${AVD.tab === 'design'}">ออกแบบใหม่</button><button type="button" class="chip" data-tab="upload" aria-pressed="${AVD.tab === 'upload'}">ใช้รูปตัวเอง</button></div>`;
   let body = '';
   if (AVD.tab === 'list') {
@@ -437,7 +437,7 @@ function drawAvatars(qs) {
     const off = (k, v) => minor && ((k === 'outfit' && ADULT.includes(v)) || (k === 'bg' && v === 'bedroom') || k === 'sexy' && v === 'yes' || (k === 'body' && ['fit', 'muscle', 'athletic'].includes(v)));
     const grp = (k, t) => `<section style="display:flex;flex-direction:column;gap:8px"><h2>${t}</h2><div class="chips">${(r.options[k] || []).filter((v) => !off(k, v)).map((v) => `<button type="button" class="chip" data-ak="${k}" data-v="${v}" aria-pressed="${AVD[k] === v}">${esc(AV_LABEL[k]?.[v] || v)}</button>`).join('')}</div>${k === 'age' && minor ? '<span class="muted">อวตารเด็ก/วัยรุ่น: แต่งกายมิดชิดตามวัยเสมอ</span>' : ''}</section>`;
     body = `${r.ready ? '' : '<p class="muted">ระบบวิดีโออวตารกำลังตั้งค่า ออกแบบเก็บไว้ก่อนได้</p>'}
-      <section style="display:flex;flex-direction:column;gap:8px"><h2>สไตล์ภาพ</h2><div class="chips">${[['real', 'เหมือนจริง'], ['anime', 'อนิเมะ'], ['3d', 'การ์ตูน 3D'], ['paint', 'ภาพวาด']].map(([k, l]) => `<button type="button" class="chip" data-ak="art" data-v="${k}" aria-pressed="${(AVD.art || 'real') === k}">${l}</button>`).join('')}</div>${from === 'film' ? '<span class="muted">ตัวละครหนัง: เลือกสไตล์ให้ตรงกับสไตล์ภาพของเรื่อง · ใส่ชุด/ลักษณะเฉพาะในรายละเอียดเพิ่ม เช่น ชุดเจ้าสาว, ชุดนักธุรกิจหรู</span>' : ''}</section>
+      <section style="display:flex;flex-direction:column;gap:8px"><h2>สไตล์ภาพ</h2><div class="chips">${[['real', 'เหมือนจริง'], ['anime', 'อนิเมะ'], ['3d', 'การ์ตูน 3D'], ['paint', 'ภาพวาด']].map(([k, l]) => `<button type="button" class="chip" data-ak="art" data-v="${k}" aria-pressed="${(AVD.art || 'real') === k}">${l}</button>`).join('')}</div>${/^film/.test(from || '') ? '<span class="muted">ตัวละครหนัง: เลือกสไตล์ให้ตรงกับสไตล์ภาพของเรื่อง · ใส่ชุด/ลักษณะเฉพาะในรายละเอียดเพิ่ม เช่น ชุดเจ้าสาว, ชุดนักธุรกิจหรู</span>' : ''}</section>
       ${grp('gender', 'เพศ')}${grp('age', 'ช่วงอายุ')}${grp('look', 'หน้าตา')}${grp('body', 'รูปร่าง')}${grp('hair', 'ทรงผม')}${grp('outfit', 'ชุด')}${minor || AVD.gender !== 'female' ? '' : grp('bust', 'สัดส่วนหน้าอก')}${minor ? '' : grp('sexy', 'ลุค')}${grp('bg', 'ฉากหลัง')}${grp('mood', 'สีหน้า')}
       <label class="f" for="extra">รายละเอียดเพิ่ม (ไม่บังคับ)<input id="extra" type="text" maxlength="200" placeholder="เช่น ใส่แว่นกรอบบาง ต่างหูมุก" value="${esc(AVD.extra)}"></label>
       <section class="hero"><div class="row between"><span class="muted" style="font-weight:600">ออกแบบ 1 ครั้ง ได้ 2 แบบให้เลือก</span><b class="num" style="font-size:22px">${ICON.star}${r.designPrice} ดาว</b></div>
@@ -476,7 +476,7 @@ function drawAvatars(qs) {
   const rd = $('#redo'); if (rd) rd.onclick = () => { AVD.cands = null; drawAvatars(qs); };
   const sv = $('#save'); if (sv) sv.onclick = async () => {
     sv.disabled = true;
-    try { const a = await api('api/avatars', { method: 'POST', body: { cand: AVD.cands[AVD.pick || 0].name, name: $('#avname').value, spec: AVD.spec } }); AVD.cands = null; AVD.tab = 'list'; AVD.name = ''; if (D && D.style === 'v_avatar') D.avatarId = a.id; toast('บันทึกอวตารแล้ว'); if (from === 'create') return go('create'); if (from === 'film') { if (FD && a?.id && FD.cast.length < 6) FD.cast.push({ avatarId: a.id, name: a.name, role: '', desc: '', voice: a.voice }); AVS_LOADED = false; return go('film?new=1'); } avatarsView(qs); }
+    try { const a = await api('api/avatars', { method: 'POST', body: { cand: AVD.cands[AVD.pick || 0].name, name: $('#avname').value, spec: AVD.spec } }); AVD.cands = null; AVD.tab = 'list'; AVD.name = ''; if (D && D.style === 'v_avatar') D.avatarId = a.id; toast('บันทึกอวตารแล้ว'); if (from === 'create') return go('create'); if (from === 'film') { if (FD && a?.id && FD.cast.length < 6) FD.cast.push({ avatarId: a.id, name: a.name, role: '', desc: '', voice: a.voice }); AVS_LOADED = false; return go('film?new=1'); } if (from === 'filmpart' && FPART) { if (a?.id && FPART.cast.length < 6) FPART.cast.push({ avatarId: a.id, name: a.name, role: '', desc: '', voice: a.voice }); AVS_LOADED = false; return go(`film?id=${FPART.id}&addp=${FPART.E}`); } avatarsView(qs); }
     catch (e) { toast(e.message); sv.disabled = false; }
   };
   let UPF = null; const UPS = {};
@@ -488,7 +488,7 @@ function drawAvatars(qs) {
     const fd = new FormData(); fd.append('photo', UPF); fd.append('name', $('#upname').value); fd.append('gender', AVD.ug === 'male' ? 'male' : 'female'); fd.append('consent', 'yes');
     ['upL', 'upR'].forEach((id) => UPS[id] && fd.append('side', UPS[id]));
     ug.disabled = true;
-    try { const a = await api('api/avatars/upload', { method: 'POST', body: fd }); AVD.tab = 'list'; if (D && D.style === 'v_avatar') D.avatarId = a.id; toast('บันทึกอวตารแล้ว'); if (from === 'create') return go('create'); if (from === 'film') { if (FD && a?.id && FD.cast.length < 6) FD.cast.push({ avatarId: a.id, name: a.name, role: '', desc: '', voice: a.voice }); AVS_LOADED = false; return go('film?new=1'); } avatarsView(qs); }
+    try { const a = await api('api/avatars/upload', { method: 'POST', body: fd }); AVD.tab = 'list'; if (D && D.style === 'v_avatar') D.avatarId = a.id; toast('บันทึกอวตารแล้ว'); if (from === 'create') return go('create'); if (from === 'film') { if (FD && a?.id && FD.cast.length < 6) FD.cast.push({ avatarId: a.id, name: a.name, role: '', desc: '', voice: a.voice }); AVS_LOADED = false; return go('film?new=1'); } if (from === 'filmpart' && FPART) { if (a?.id && FPART.cast.length < 6) FPART.cast.push({ avatarId: a.id, name: a.name, role: '', desc: '', voice: a.voice }); AVS_LOADED = false; return go(`film?id=${FPART.id}&addp=${FPART.E}`); } avatarsView(qs); }
     catch (e) { toast(e.message); ug.disabled = false; }
   };
 }
@@ -2108,6 +2108,7 @@ async function filmView(qs) {
   FILMCAT = FILMCAT || await api('api/films');
   if (sp.get('new')) return filmNew();
   if (sp.get('id') && sp.get('ep')) return filmEp(Number(sp.get('id')), Number(sp.get('ep')));
+  if (sp.get('id') && sp.get('addp')) return filmPart(Number(sp.get('id')), Number(sp.get('addp')));
   if (sp.get('id')) return filmProject(Number(sp.get('id')));
   const d = await api('api/films'); FILMCAT = d;
   app.innerHTML = `${topbar('สตูดิโอหนังสั้น', 'home')}<main>
@@ -2197,11 +2198,63 @@ async function filmProject(id) {
   </main>${nav('create')}`;
   bindF({ set len(v) { if (Number(v) === f.epLen) return; api(`api/films/${id}`, { method: 'PATCH', body: { epLen: Number(v) } }).then(() => { toast(`เปลี่ยนเป็น ${v} วิ/ตอนแล้ว`); filmProject(id); }).catch((e) => toast(e.message)); } }, () => {});
   const sure = (b, msg) => { if (b.dataset.sure === '1') return true; b.dataset.sure = '1'; b.textContent = msg; return false; };
-  app.querySelectorAll('[data-addp]').forEach((b) => b.onclick = async () => { b.disabled = true; try { const r = await api(`api/films/${id}`, { method: 'PATCH', body: { addPart: { ep: Number(b.dataset.addp) } } }); const nw = r.episodes.reduce((a, e) => (e.n > a.n ? e : a)); go(`film?id=${id}&ep=${nw.n}`); } catch (e) { toast(e.message); b.disabled = false; } });
+  app.querySelectorAll('[data-addp]').forEach((b) => b.onclick = () => { FPART = null; go(`film?id=${id}&addp=${b.dataset.addp}`); });
   app.querySelectorAll('[data-delp]').forEach((b) => b.onclick = async () => { if (!sure(b, 'แตะอีกครั้งเพื่อลบ')) return; try { await api(`api/films/${id}/episodes/${b.dataset.delp}`, { method: 'DELETE' }); filmProject(id); } catch (e) { toast(e.message); } });
   app.querySelectorAll('[data-dele]').forEach((b) => b.onclick = async () => { if (!sure(b, 'แตะอีกครั้งเพื่อลบทั้งตอน (คลิปที่ถ่ายแล้วยังอยู่ในผลงาน)')) return; try { await api(`api/films/${id}/episodes/${b.dataset.dele}?all=1`, { method: 'DELETE' }); filmProject(id); } catch (e) { toast(e.message); } });
   $('#addep').onclick = async () => { try { await api(`api/films/${id}`, { method: 'PATCH', body: { addEpisode: { title: '' } } }); filmProject(id); } catch (e) { toast(e.message); } };
   $('#delf').onclick = async (e) => { const b = e.currentTarget; if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'แตะอีกครั้งเพื่อลบ (ตอนที่ถ่ายแล้วยังอยู่ในผลงาน)'; return; } await api(`api/films/${id}`, { method: 'DELETE' }); go('film'); };
+}
+// สร้างคลิปต่อในตอนเดิม: เลือกนักแสดง + เล่าว่าคลิปนี้เกิดอะไร ก่อนให้ AI เขียนสคริปต์
+let FPART = null;
+async function filmPart(id, E) {
+  const f = await api(`api/films/${id}`); const C = FILMCAT;
+  if (!AVS_LOADED) await loadAvatars();
+  const parts = f.episodes.filter((e) => e.ep === E).sort((a, b) => a.part - b.part);
+  if (!parts.length) return go(`film?id=${id}`);
+  const lastP = parts[parts.length - 1];
+  if (!FPART || FPART.id !== id || FPART.E !== E) FPART = { id, E, summary: '', cast: JSON.parse(JSON.stringify(lastP.cast || f.cast)).map(({ avatarId, name, role, desc, voice }) => ({ avatarId, name, role, desc, voice })) };
+  const P = FPART;
+  const rows = P.cast.map((c, i) => { const a = AVS.find((x) => x.id === c.avatarId); return `<div class="card" style="gap:8px"><div class="row" style="gap:10px;align-items:center">
+      <img src="${a?.img || ''}" alt="" style="width:56px;height:76px;object-fit:cover;border-radius:10px"><div style="flex:1;display:flex;flex-direction:column;gap:6px">
+      <input type="text" data-pn="${i}" maxlength="30" value="${esc(c.name)}" placeholder="ชื่อตัวละคร" aria-label="ชื่อตัวละคร">
+      <input type="text" data-pr="${i}" maxlength="40" value="${esc(c.role || '')}" placeholder="บทบาทในคลิปนี้" aria-label="บทบาท"></div>
+      <button type="button" class="btn ghost sm" data-px="${i}" aria-label="เอาออก">✕</button></div>
+      <input type="text" data-pd="${i}" maxlength="200" value="${esc(c.desc || '')}" placeholder="นิสัย/สถานะที่เปลี่ยนไป (ไม่บังคับ)" aria-label="นิสัยตัวละคร">
+      <label class="f">เสียงพากย์<select data-pv="${i}">${C.voices.filter((v) => !a || v.gender === a.gender).map((v) => `<option value="${v.id}" ${v.id === (c.voice || a?.voice) ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}</select></label></div>`; }).join('');
+  const picks = AVS.filter((a) => !P.cast.some((c) => c.avatarId === a.id));
+  app.innerHTML = `${topbar(`EP.${E} · คลิป ${lastP.part + 1}`, `film?id=${id}`)}<main>
+    <section class="card"><b>EP.${E} ${esc(parts[0].title)} · คลิปที่ ${lastP.part + 1}</b><span class="muted">คลิปต่อเนื่องในตอนเดิม AI จะเล่าต่อจากคลิปที่ ${lastP.part} ทันที</span></section>
+    <section style="display:flex;flex-direction:column;gap:10px"><h2>1. นักแสดงในคลิปนี้ (${P.cast.length}/6)</h2>
+      <span class="muted">ตั้งต้นจากคลิปก่อนหน้า เพิ่ม/เอาออก/เปลี่ยนบทบาทได้</span>
+      ${rows}
+      ${picks.length && P.cast.length < 6 ? `<div class="avgrid">${picks.map((a) => `<button type="button" class="avcard" data-padd="${a.id}"><img src="${a.img}" alt="" loading="lazy"><b>+ ${esc(a.name)}</b></button>`).join('')}</div>` : ''}
+      <a class="btn dark" href="#avatars?from=filmpart" data-keep="1">+ สร้างตัวละครใหม่ (ออกแบบหน้าตา)</a></section>
+    <section style="display:flex;flex-direction:column;gap:10px"><h2>2. คลิปนี้เกิดอะไรขึ้น</h2>
+      <label class="f" for="psum">เล่าเหตุการณ์ของคลิปนี้ (ไม่บังคับ — เว้นว่าง AI เล่าต่อตามเรื่องย่อตอน)<textarea id="psum" rows="5" maxlength="1500" placeholder="เช่น แอนพาบอยไปกินข้าวกลางวัน เจ๊หลินแอบเห็นแล้วเรียกบอยเข้าห้อง">${esc(P.summary)}</textarea></label></section>
+    <button type="button" class="btn" id="pgo">ไปต่อ: ให้ AI เขียนสคริปต์คลิปนี้ (ฟรี)</button>
+  </main>${nav('create')}`;
+  const keep = () => {
+    P.summary = $('#psum').value;
+    app.querySelectorAll('[data-pn]').forEach((e) => { P.cast[e.dataset.pn].name = e.value; });
+    app.querySelectorAll('[data-pr]').forEach((e) => { P.cast[e.dataset.pr].role = e.value; });
+    app.querySelectorAll('[data-pd]').forEach((e) => { P.cast[e.dataset.pd].desc = e.value; });
+    app.querySelectorAll('[data-pv]').forEach((e) => { P.cast[e.dataset.pv].voice = e.value; });
+  };
+  app.querySelectorAll('[data-keep]').forEach((b) => b.addEventListener('click', keep));
+  app.querySelectorAll('[data-padd]').forEach((b) => b.onclick = () => { keep(); const a = AVS.find((x) => x.id === Number(b.dataset.padd)); P.cast.push({ avatarId: a.id, name: a.name, role: '', desc: '', voice: a.voice }); filmPart(id, E); });
+  app.querySelectorAll('[data-px]').forEach((b) => b.onclick = () => { keep(); P.cast.splice(Number(b.dataset.px), 1); filmPart(id, E); });
+  $('#pgo').onclick = async (e) => {
+    keep();
+    if (!P.cast.length) return toast('เลือกนักแสดงอย่างน้อย 1 คน');
+    const bt = e.currentTarget; bt.disabled = true; bt.textContent = 'กำลังสร้างคลิป + AI เขียนสคริปต์… (20–60 วิ)';
+    try {
+      const r = await api(`api/films/${id}`, { method: 'PATCH', body: { addPart: { ep: E, summary: P.summary, cast: P.cast } } });
+      const nw = r.episodes.reduce((a, x) => (x.n > a.n ? x : a));
+      FPART = null;
+      await api(`api/films/${id}/episodes/${nw.n}/script`, { method: 'POST' }).catch((er) => toast(er.message));
+      go(`film?id=${id}&ep=${nw.n}`);
+    } catch (er) { toast(er.message); bt.disabled = false; bt.textContent = 'ไปต่อ: ให้ AI เขียนสคริปต์คลิปนี้ (ฟรี)'; }
+  };
 }
 let FQ = 'std'; // เกรดที่เลือก (หนังโรงถูกปิด → กลับเป็นมาตรฐาน)
 let FFINAL = false, FEPTXT = false;

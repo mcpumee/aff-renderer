@@ -67,6 +67,27 @@ function fitShots(shots, epLen) {
   return out;
 }
 const maxShotsOf = (epLen) => Math.ceil(epLen / MIN_SHOT);
+// บทสนทนาในช็อตเดียว (ถาม-ตอบ): lines = [{speaker, line}] · แปลงข้อมูลให้สะอาด และคง speaker/line = บรรทัดแรก (ใช้กับของเดิม)
+export function dialogOf(s, names, maxChars) {
+  const ls = (Array.isArray(s.lines) ? s.lines : []).map((x) => ({ speaker: String(x?.speaker || '').trim(), line: clean(x?.line, maxChars) })).filter((x) => names.has(x.speaker) && x.line).slice(0, 6);
+  if (!ls.length && names.has(String(s.speaker || '').trim()) && clean(s.line, maxChars)) ls.push({ speaker: String(s.speaker).trim(), line: clean(s.line, maxChars) });
+  return ls;
+}
+/** ตอนถ่ายทำ: ช็อตที่มีบทสนทนาหลายบรรทัด → แตกเป็นช็อตย่อยสลับกล้องคนพูด (shot / reverse-shot แบบหนังจริง) ฉากเดียวกัน ปากตรงเสียงทุกคน */
+export function expandDialog(shots) {
+  const out = [];
+  shots.forEach((s, gi) => {
+    const ls = Array.isArray(s.lines) && s.lines.length > 1 ? s.lines : null;
+    if (!ls) { out.push(s); return; }
+    ls.forEach((l, k) => {
+      const other = ls.find((x) => x.speaker !== l.speaker)?.speaker;
+      out.push({ ...s, lines: undefined, speaker: l.speaker, line: l.line, chars: withSpeaker(s.chars || [], l.speaker), group: gi,
+        sec: Math.max(MIN_SHOT, Math.min(MAX_SHOT, Math.ceil([...l.line].length / 12) + 1)),
+        camera: k === 0 ? s.camera : `${other ? `over-the-shoulder medium close-up on ${l.speaker}, ${other}'s shoulder softly blurred in the foreground` : `medium close-up on ${l.speaker}`}, same location and lighting as the previous shot` });
+    });
+  });
+  return out;
+}
 // ใส่ผู้พูดในภาพเสมอ (ไม่งั้นช็อตพูดจะไม่ได้ขยับปาก)
 // คนในภาพต่อช็อตสูงสุด 4 คน · ผู้พูดอยู่ในภาพเสมอ
 const MAX_IN_FRAME = 4;
@@ -172,19 +193,22 @@ ${prevLook ? `- ใช้ look เดิมของตอนนี้ (ห้�
 กฎสำคัญ:
 - ${P > 1 ? 'ช็อตแรกต่อจากคลิปก่อนหน้าทันที (ไม่ใช่ฉากเปิดเรื่อง)' : 'ช็อตแรกต้องเป็นฮุคแรงหยุดนิ้วทันที'} ช็อตสุดท้ายคือ cliffhanger ชวนดูต่อ
 - sec = ความยาวช็อต ${MIN_SHOT}-${MAX_SHOT} วินาที เลือกตามเหตุการณ์: ช็อตพูด sec ≈ เวลาพูดบทจบ + 1 วิ (พูดได้ราว ${cps} ตัวอักษรต่อวินาที) · ช็อตแอ็กชัน/บรรยากาศ 5-8 วิ · ช็อตสำคัญยาวได้ถึง ${MAX_SHOT}
-- แต่ละช็อตมีคนพูดได้ไม่เกิน 1 คน (บทยาวไม่เกิน ${cps} × (sec−1) ตัวอักษร) คนพูดต้องอยู่ในภาพ (อยู่ใน chars) บางช็อตไม่มีบทพูดได้ (ใช้ภาพเล่าเรื่อง)
+- ช็อตพูดปกติมีคนพูด 1 คน (speaker + line ยาวไม่เกิน ${cps} × (sec−1) ตัวอักษร) · ถ้าเป็นการถาม-ตอบสั้นๆ โต้กันในฉากเดียว ใช้ lines = [{speaker, line}] 2-4 บรรทัดแทน (sec ≈ เวลาพูดทุกบรรทัดรวม + 1) · คนพูดทุกคนต้องอยู่ใน chars · บางช็อตไม่มีบทพูดได้ (ใช้ภาพเล่าเรื่อง)
 - action ต้องมีการกระทำต่อเนื่องตลอดช็อต (เดิน ทำงาน หยิบของ หันไปมอง) ห้ามยืนนิ่งเฉยๆ
 - sfx = เสียงบรรยากาศของช็อตเป็นภาษาอังกฤษ เช่น "busy Thai market crowd chatter, wok sizzling, motorbikes passing" (ไม่ใส่เสียงพูดเป็นคำ ไม่ใส่ดนตรี)
 - บทพูดเป็นภาษา ${L.name} เป็นธรรมชาติ ดราม่าจัด สั้นและคม
 - scene/action/camera เขียนเป็นภาษาอังกฤษสำหรับ AI สร้างภาพ (ระบุสถานที่ แสง อารมณ์ ท่าทาง มุมกล้อง) ห้ามมีตัวหนังสือในภาพ
 - ห้ามเนื้อหาทางเพศโจ่งแจ้ง ความรุนแรงเกินเหตุ หรือเด็กในฉากอันตราย
-ตอบ JSON: {"look":{"sets":[{"id":"office","desc":"EN detailed set description"}],"outfits":{"ชื่อตัวละคร":"EN outfit"}},"shots":[{"sec":7,"set":"office","scene":"EN location + time + lighting","action":"EN continuous action and facial expression","camera":"EN shot type and movement e.g. close-up slow push-in","chars":["ชื่อตัวละครในภาพ"],"speaker":"ชื่อคนพูด หรือ ว่าง","line":"บทพูด หรือ ว่าง","mood":"tense|sad|sweet|funny|scary|epic","sfx":"EN ambient sound"}],"hook":"ข้อความฮุคบนจอช่วงเปิด 2 บรรทัด คั่นด้วย \\n (ภาษาไทย)","facebook":"แคปชั่นโพสต์ภาษาไทย 2-4 บรรทัด ชวนดูต่อ","tiktok":"แคปชั่นสั้น","instagram":"แคปชั่น","hashtags":["5-8 แท็ก"]}`, 0.6, 150000);
+ตอบ JSON: {"look":{"sets":[{"id":"office","desc":"EN detailed set description"}],"outfits":{"ชื่อตัวละคร":"EN outfit"}},"shots":[{"sec":7,"set":"office","scene":"EN location + time + lighting","action":"EN continuous action and facial expression","camera":"EN shot type and movement e.g. close-up slow push-in","chars":["ชื่อตัวละครในภาพ"],"speaker":"ชื่อคนพูด หรือ ว่าง","line":"บทพูด หรือ ว่าง","lines":"(ถ้าถาม-ตอบ) [{\"speaker\":\"ชื่อ\",\"line\":\"บท\"}] ไม่งั้นละไว้","mood":"tense|sad|sweet|funny|scary|epic","sfx":"EN ambient sound"}],"hook":"ข้อความฮุคบนจอช่วงเปิด 2 บรรทัด คั่นด้วย \\n (ภาษาไทย)","facebook":"แคปชั่นโพสต์ภาษาไทย 2-4 บรรทัด ชวนดูต่อ","tiktok":"แคปชั่นสั้น","instagram":"แคปชั่น","hashtags":["5-8 แท็ก"]}`, 0.6, 150000);
   const names = new Set(castOf(f, ep).map((c) => c.name));
   const out = (o.shots || []).slice(0, shots).map((s, i) => {
-    const sp = names.has(String(s.speaker || '').trim()) ? String(s.speaker).trim() : '';
+    const ls = dialogOf(s, names, Math.round(cps * MAX_SHOT));
+    const sp = ls[0]?.speaker || '';
     const sec = secOf(s);
-    return { n: i + 1, sec, set: clean(s.set, 40), scene: clean(s.scene, 300), action: clean(s.action, 400), camera: clean(s.camera, 120), chars: withSpeaker((Array.isArray(s.chars) ? s.chars : []).map((x) => String(x).trim()).filter((x) => names.has(x)).slice(0, MAX_IN_FRAME), sp),
-      speaker: sp, line: sp ? clean(s.line, Math.round(cps * MAX_SHOT)) : '', mood: clean(s.mood, 20), sfx: clean(s.sfx, 160) };
+    let chars = (Array.isArray(s.chars) ? s.chars : []).map((x) => String(x).trim()).filter((x) => names.has(x));
+    for (const l of ls) if (!chars.includes(l.speaker)) chars.unshift(l.speaker);
+    return { n: i + 1, sec, set: clean(s.set, 40), scene: clean(s.scene, 300), action: clean(s.action, 400), camera: clean(s.camera, 120), chars: chars.slice(0, MAX_IN_FRAME),
+      speaker: sp, line: ls[0]?.line || '', ...(ls.length > 1 ? { lines: ls } : {}), mood: clean(s.mood, 20), sfx: clean(s.sfx, 160) };
   });
   if (!out.length) throw new Error('film_no_shots');
   out.splice(0, out.length, ...fitShots(out, lenOf(f, ep))); out.forEach((s, i) => { s.n = i + 1; });
@@ -246,7 +270,7 @@ export async function renderEpisode({ f, ep, quality, castImgs, WORK_DIR, pubUrl
   // ล็อกความยาว: ไม่เกินจำนวนช็อตของความยาวตอนที่จ่าย
   const tmp = []; const T = (ext) => { const p = path.join(WORK_DIR, `fl-${id}-${tmp.length}-${Math.random().toString(36).slice(2, 6)}${ext}`); tmp.push(p); return p; };
   const castBy = Object.fromEntries(castOf(f, ep).map((c) => [c.name, c]));
-  const shots = fitShots(ep.script.shots, lenOf(f, ep)).map((s) => ({ ...s, chars: withSpeaker(s.chars || [], s.speaker) }));
+  const shots = expandDialog(fitShots(ep.script.shots, lenOf(f, ep))).map((s) => ({ ...s, chars: withSpeaker(s.chars || [], s.speaker) }));
   const plan = planShots(shots, q, f.lang);
   // เช็กเครดิต OpenRouter ก่อนเริ่ม (ไม่พอ = ล้มทันที คืนดาว ไม่เสียค่าภาพ)
   if (V.orReady()) {
@@ -546,13 +570,14 @@ export function registerFilm(app, { q, auth, wrap, log }) {
     const L = langOf(f.lang); const maxChars = Math.round(L.cps * MAX_SHOT * 1.2);
     const L2 = lenOf(f, ep);
     const shots = fitShots((Array.isArray(req.body?.shots) ? req.body.shots : []).slice(0, maxShotsOf(L2)).map((s, i) => {
-      const sp = names.has(s.speaker) ? s.speaker : '';
+      const ls = dialogOf(s, names, maxChars);
+      let chars = (Array.isArray(s.chars) ? s.chars : []).filter((x) => names.has(x));
+      for (const l of ls) if (!chars.includes(l.speaker)) chars.unshift(l.speaker);
       return { n: i + 1, sec: secOf(s), set: clean(s.set, 40), scene: clean(s.scene, 300), action: clean(s.action, 400), camera: clean(s.camera, 120), mood: clean(s.mood, 20), sfx: clean(s.sfx, 160),
-        chars: withSpeaker((Array.isArray(s.chars) ? s.chars : []).filter((x) => names.has(x)).slice(0, MAX_IN_FRAME), sp),
-        speaker: sp, line: sp ? clean(s.line, maxChars) : '' };
+        chars: chars.slice(0, MAX_IN_FRAME), speaker: ls[0]?.speaker || '', line: ls[0]?.line || '', ...(ls.length > 1 ? { lines: ls } : {}) };
     }).filter((s) => s.scene || s.action), L2);
     if (!shots.length) return res.status(400).json({ error: 'ต้องมีอย่างน้อย 1 ช็อต' });
-    const c = checkContent({ script: shots.map((s) => s.line), plot: shots.map((s) => `${s.scene} ${s.action}`) }); if (c.blocked) return res.status(400).json({ error: c.blocked });
+    const c = checkContent({ script: shots.flatMap((s) => (s.lines || [s]).map((l) => l.line)), plot: shots.map((s) => `${s.scene} ${s.action}`) }); if (c.blocked) return res.status(400).json({ error: c.blocked });
     ep.script = { ...ep.script, shots };
     await q('UPDATE films SET episodes=$2, updated_at=now() WHERE id=$1', [f.id, JSON.stringify(f.episodes)]);
     res.json(view(f));

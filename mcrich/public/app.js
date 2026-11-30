@@ -2077,6 +2077,8 @@ function subsEditor(w, qs) {
       <button type="button" class="chip" data-del="${i}" style="min-height:30px;padding:2px 10px;font-size:12px">ลบ</button></div>
       <input type="text" data-i="${i}" value="${esc(g.text)}" maxlength="80" aria-label="ซับท่อนที่ ${i + 1}"></div>`).join('');
     app.querySelectorAll('[data-i]').forEach((el) => el.oninput = () => { segs[Number(el.dataset.i)].text = el.value; });
+    app.querySelectorAll('[data-ladd]').forEach((b) => b.onclick = () => { keep(); const s = ep.script.shots[Number(b.dataset.ladd)]; const ls = s.lines?.length ? s.lines : [{ speaker: s.speaker, line: s.line }]; const other = names.find((nm) => nm !== ls.at(-1)?.speaker) || ''; s.lines = [...ls, { speaker: other, line: '' }]; draw(); });
+    app.querySelectorAll('[data-lrm]').forEach((b) => b.onclick = () => { keep(); const [i, j] = b.dataset.lrm.split(':').map(Number); const s = ep.script.shots[i]; s.lines.splice(j, 1); if (s.lines.length < 2) { s.speaker = s.lines[0]?.speaker || ''; s.line = s.lines[0]?.line || ''; delete s.lines; } draw(); });
     app.querySelectorAll('[data-del]').forEach((b) => b.onclick = () => { segs.splice(Number(b.dataset.del), 1); draw(); });
   };
   draw();
@@ -2289,8 +2291,12 @@ async function filmEp(id, n) {
           <div class="grid2"><label class="f">ความยาวช็อต (วินาที)<select data-sd="${i}">${[5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].map((x) => `<option value="${x}" ${Number(s.sec || 5) === x ? 'selected' : ''}>${x} วิ</option>`).join('')}</select></label>
           <label class="f">เสียงบรรยากาศ<input type="text" data-sx="${i}" maxlength="160" value="${esc(s.sfx || '')}" placeholder="เช่น market chatter, wok sizzling"></label></div>
           <span class="muted">ในภาพ (แตะเพื่อเลือก สูงสุด 4 คน):</span><div class="chips">${names.map((nm) => `<button type="button" class="chip" data-sc="${i}" data-v="${esc(nm)}" aria-pressed="${s.chars.includes(nm)}">${esc(nm)}</button>`).join('')}</div>
-          <label class="f">คนพูด<select data-sp="${i}"><option value="">(ไม่มีบทพูด)</option>${names.map((nm) => `<option ${s.speaker === nm ? 'selected' : ''}>${esc(nm)}</option>`).join('')}</select></label>
-          <label class="f">บทพูด<input type="text" data-sl="${i}" maxlength="200" value="${esc(s.line)}" placeholder="บทพูด (ช็อตพูดยาวตามบทอัตโนมัติ)"></label>
+          ${(s.lines?.length ? s.lines : [{ speaker: s.speaker, line: s.line }]).map((l, j, arr) => `<div class="card" style="gap:6px;padding:10px;${arr.length > 1 ? 'border-left:3px solid var(--lime-text)' : ''}">
+            <div class="row" style="gap:8px;align-items:end"><label class="f" style="flex:1">${arr.length > 1 ? `บทที่ ${j + 1} · ` : ''}คนพูด<select data-lsp="${i}:${j}"><option value="">(ไม่มีบทพูด)</option>${names.map((nm) => `<option ${l.speaker === nm ? 'selected' : ''}>${esc(nm)}</option>`).join('')}</select></label>
+            ${arr.length > 1 ? `<button type="button" class="btn ghost sm" data-lrm="${i}:${j}" aria-label="ลบบทนี้">✕</button>` : ''}</div>
+            <input type="text" data-lln="${i}:${j}" maxlength="200" value="${esc(l.line || '')}" placeholder="บทพูด" aria-label="บทพูด"></div>`).join('')}
+          ${(s.lines?.length || 1) < 6 ? `<button type="button" class="btn ghost sm" data-ladd="${i}">+ เพิ่มบทโต้ตอบในช็อตนี้ (ถาม-ตอบ)</button>` : ''}
+          ${s.lines?.length > 1 ? '<span class="muted" style="font-size:12px">ตอนถ่าย ระบบจะสลับกล้องไปที่คนพูดทีละบท (ฉากเดียวกัน ปากตรงเสียงทุกคน)</span>' : ''}
           <button type="button" class="btn ghost sm" data-del="${i}">ลบช็อตนี้</button></section>`).join('')}
         <p class="muted" style="margin:0">${sc.shots.length}/${ep.maxShots || sc.shots.length} ช็อต · ยาวประมาณ ${sc.shots.reduce((a, s) => a + Number(s.sec || 5), 0)} วิ (ตอนละ ${(ep.len || f.epLen)} วิ · ช็อตพูดยาวตามบทจริง)</p>
         ${sc.shots.length < (ep.maxShots || 99) ? '<button type="button" class="btn ghost" id="addshot">+ เพิ่มช็อต</button>' : ''}
@@ -2302,7 +2308,7 @@ async function filmEp(id, n) {
           <label class="f" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="ffinal" ${FFINAL ? 'checked' : ''}> ตอนนี้เป็นตอนจบ (ขึ้นการ์ด "จบบริบูรณ์")</label>
           <button type="button" class="btn" id="shoot" ${C.ready ? '' : 'disabled'}>🎬 ถ่ายทำ ${lbl} · ${C.prices[FQ][(ep.len || f.epLen)]} ดาว</button>${C.ready ? '' : '<span class="badge b-warn">ระบบถ่ายทำกำลังตั้งค่า</span>'}</section>`}
     </main>${nav('create')}`;
-    const keep = () => { if (!ep.script) return; const ff = $('#ffinal'); if (ff) FFINAL = ff.checked; const fe = $('#feptxt'); if (fe) FEPTXT = fe.checked; ep.script.shots.forEach((s, i) => { s.action = $(`[data-sa="${i}"]`).value; s.scene = $(`[data-ss="${i}"]`).value; s.speaker = $(`[data-sp="${i}"]`).value; s.line = $(`[data-sl="${i}"]`).value; s.sec = Number($(`[data-sd="${i}"]`).value) || 5; s.sfx = $(`[data-sx="${i}"]`).value; if (s.speaker && !s.chars.includes(s.speaker)) s.chars = [s.speaker, ...s.chars].slice(0, 4); }); };
+    const keep = () => { if (!ep.script) return; const ff = $('#ffinal'); if (ff) FFINAL = ff.checked; const fe = $('#feptxt'); if (fe) FEPTXT = fe.checked; ep.script.shots.forEach((s, i) => { s.action = $(`[data-sa="${i}"]`).value; s.scene = $(`[data-ss="${i}"]`).value; const rows = [...app.querySelectorAll(`[data-lsp^="${i}:"]`)].map((el) => { const j = el.dataset.lsp.split(':')[1]; return { speaker: el.value, line: $(`[data-lln="${i}:${j}"]`).value }; }); if (rows.length > 1) s.lines = rows; else delete s.lines; s.speaker = rows[0]?.speaker || ''; s.line = rows[0]?.line || ''; for (const r of rows) if (r.speaker && !s.chars.includes(r.speaker)) s.chars = [r.speaker, ...s.chars].slice(0, 4); s.sec = Number($(`[data-sd="${i}"]`).value) || 5; s.sfx = $(`[data-sx="${i}"]`).value; if (s.speaker && !s.chars.includes(s.speaker)) s.chars = [s.speaker, ...s.chars].slice(0, 4); }); };
     const ws = $('#wscript'); if (ws) ws.onclick = async () => { ws.disabled = true; ws.textContent = 'AI กำลังเขียนสคริปต์… (20–60 วิ)'; try { f = await api(`api/films/${id}/episodes/${n}/script`, { method: 'POST' }); ep = f.episodes.find((e) => e.n === n); draw(); } catch (e) { toast(e.message); ws.disabled = false; ws.textContent = '✨ ให้ AI เขียนสคริปต์ตอนนี้ (ฟรี)'; } };
     if (!ep.script) return;
     bindF({ set q(v) { FQ = v; } }, () => { keep(); draw(); });

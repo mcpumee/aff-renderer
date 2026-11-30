@@ -123,8 +123,9 @@ export const VOICES = [
 const voiceBase = (id) => { const v = VOICES.find((x) => x.id === id); return { name: v?.base || id, fx: v?.fx || '' }; };
 // ปรับเสียงตามวัย (PCM 16-bit mono) → คืน PCM ใหม่
 async function fxPcm(pcm, rate, fx) {
-  const af = fx === 'child' ? `asetrate=${Math.round(rate * 1.25)},aresample=${rate},atempo=0.85,alimiter=limit=0.89:level=false`
-    : fx === 'old' ? `asetrate=${Math.round(rate * 0.92)},aresample=${rate},vibrato=f=5.5:d=0.12,lowpass=f=6500,volume=0.85,alimiter=limit=0.89:level=false` : '';
+  // ปรับเบาๆ ให้ยังเป็นธรรมชาติ (ปรับแรงไปจะเหมือนเสียงหุ่นยนต์/การ์ตูน)
+  const af = fx === 'child' ? `asetrate=${Math.round(rate * 1.12)},aresample=${rate},atempo=0.93,alimiter=limit=0.89:level=false`
+    : fx === 'old' ? `asetrate=${Math.round(rate * 0.95)},aresample=${rate},atempo=0.97,vibrato=f=4.5:d=0.03,lowpass=f=7500,volume=0.9,alimiter=limit=0.89:level=false` : '';
   if (!af) return pcm;
   // กันเสียงแตก: เสียงคนแก่ (สั่น+ต่ำ) ทำให้ยอดเสียงชน 0 dB → ลดยอดลงเล็กน้อย
   const os = await import('node:os');
@@ -1068,7 +1069,8 @@ function order(kind, tier, model, res, canFal) {
   const or = orReady(), fal = canFal && klingReady();
   if (force === 'fal' && fal) return or ? ['fal', 'or'] : ['fal'];
   if (force === 'openrouter' && or) return fal ? ['or', 'fal'] : ['or'];
-  const cheapFal = fal && FAL_SEC[kind][tier === 'pro' ? 'pro' : 'std'] < orSec(kind, model, res);
+  // ภาพขยับ: ใช้ Wan (OpenRouter) ก่อน — คุณภาพและความต่อเนื่องดีกว่าที่ทดสอบ แม้ Kling std ถูกกว่าเล็กน้อย · อวตารพูด: เลือกตามราคา
+  const cheapFal = fal && (kind === 'i2v' ? !or : FAL_SEC[kind][tier === 'pro' ? 'pro' : 'std'] < orSec(kind, model, res));
   return [...(cheapFal ? ['fal'] : []), ...(or ? ['or'] : []), ...(fal && !cheapFal ? ['fal'] : [])];
 }
 /** ภาพนิ่ง → วิดีโอขยับ · imageFile = ไฟล์ภาพในเครื่อง · urlOf = ฟังก์ชันทำลิงก์สาธารณะ (ใช้ตอนถอยไป fal) */

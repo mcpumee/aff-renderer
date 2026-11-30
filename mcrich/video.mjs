@@ -1101,7 +1101,7 @@ export async function talk({ imageFile, audioFile, outFile, prompt, tier = 'std'
     const mp3 = T('.mp3');
     await ff(['-i', audioFile, '-af', 'apad=pad_dur=0.6', '-ac', '1', '-ar', '44100', '-b:a', '128k', mp3]);
     const raw = T('.mp4');
-    let by = '', err = null;
+    let by = '', err = null; const errs = [];
     const model = OR_TALK_MODEL[tier === 'pro' ? 'pro' : 'std']();
     for (const who of order('talk', tier, model, '1080p', !!urlOf)) {
       try {
@@ -1116,9 +1116,9 @@ export async function talk({ imageFile, audioFile, outFile, prompt, tier = 'std'
           await download(o.video.url, raw); by = 'fal';
         }
         break;
-      } catch (e) { err = e; console.log(new Date().toISOString(), `talk ${who} fail`, e.message.slice(0, 200)); }
+      } catch (e) { errs.push(`${who}: ${e.message.slice(0, 160)}`); err = e; console.log(new Date().toISOString(), `talk ${who} fail`, e.message.slice(0, 200)); }
     }
-    if (!by) throw err || new Error('talk_not_ready');
+    if (!by) throw new Error(errs.length ? errs.join(' | ') : 'talk_not_ready'); // แสดงสาเหตุของทุกเจ้า (แอดมินเห็น)
     const sec = Math.max(aSec, 0.5);
     await ff(['-i', raw, '-i', audioFile, '-filter_complex', '[0:v]tpad=stop_mode=clone:stop_duration=3,scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,fps=30,format=yuv420p[v]',
       '-map', '[v]', '-map', '1:a:0', '-t', sec.toFixed(3), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-c:a', 'aac', '-b:a', '160k', '-ar', '48000', outFile], 300000);

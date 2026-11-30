@@ -216,6 +216,11 @@ export async function renderEpisode({ f, ep, quality, castImgs, WORK_DIR, pubUrl
   const castBy = Object.fromEntries(f.cast.map((c) => [c.name, c]));
   const shots = fitShots(ep.script.shots, f.ep_len || 60).map((s) => ({ ...s, chars: withSpeaker(s.chars || [], s.speaker) }));
   const plan = planShots(shots, q, f.lang);
+  // เช็กเครดิต OpenRouter ก่อนเริ่ม (ไม่พอ = ล้มทันที คืนดาว ไม่เสียค่าภาพ)
+  if (V.orReady()) {
+    const rem = await V.orCredits(); const est = estimateCost(shots, q, plan, f.lang);
+    if (rem !== null && rem < est * 1.3 + 0.5) throw new Error(`openrouter_no_credit เหลือ $${rem} ต้องใช้ราว $${est}`);
+  }
   const used = { key: 0, i2v: 0, i2vSec: 0, ambSec: 0, avSec: 0, avFail: 0, motionFail: 0, talkMissing: 0 };
   let falDown = false; // fal เครดิตหมดระหว่างทำ → หนังโรงสลับช็อตพูดไป Seedance (OpenRouter) แทน
   try {

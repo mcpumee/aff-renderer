@@ -948,6 +948,18 @@ const orCache = { get(k) { try { const m = JSON.parse(fs.readFileSync(OR_CACHE()
   set(k, id) { try { let m = {}; try { m = JSON.parse(fs.readFileSync(OR_CACHE(), 'utf8')); } catch {} const now = Date.now(); for (const [kk, v] of Object.entries(m)) if (now - v.at > 24 * 3600e3) delete m[kk]; if (id) m[k] = { id, at: now }; else delete m[k]; fs.writeFileSync(OR_CACHE(), JSON.stringify(m)); } catch {} } };
 const OR_URL = () => (process.env.OPENROUTER_URL || 'https://openrouter.ai/api/v1').replace(/\/+$/, '');
 export const orReady = () => !!process.env.OPENROUTER_API_KEY;
+/** เครดิต OpenRouter คงเหลือ (USD) · อ่านไม่ได้ = null */
+export async function orCredits() {
+  try {
+    const r = await fetch(`${OR_URL()}/credits`, { headers: { authorization: `Bearer ${process.env.OPENROUTER_API_KEY}` }, signal: AbortSignal.timeout(15000) });
+    const d = (await r.json())?.data; if (!r.ok || !d) return null;
+    return +(Number(d.total_credits || 0) - Number(d.total_usage || 0)).toFixed(3);
+  } catch { return null; }
+}
+// จำกัดงานวิดีโอที่ส่งพร้อมกัน — OpenRouter จองเครดิตไว้ต่องานที่ค้างอยู่ ส่งพร้อมกันเยอะ = 402 ทั้งที่เงินพอ
+let orBusy = 0; const orWait = [];
+const orSlot = async () => { const max = Math.max(1, Number(process.env.OR_VIDEO_CONC || 3)); while (orBusy >= max) await new Promise((r) => orWait.push(r)); orBusy++; };
+const orFree = () => { orBusy--; const n = orWait.shift(); if (n) n(); };
 /** สร้างวิดีโอจากภาพแรก → ดาวน์โหลดลง outFile · คืน { file, cost } (cost = เงินจริงที่ OpenRouter คิด) */
 export async function orVideo({ model, prompt, imageUrl, duration = 5, resolution = '720p', aspect = '9:16', audio = false, outFile, timeoutMs = 15 * 60e3, cacheKey = '', refs = null }) {
   const H = { authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`, 'content-type': 'application/json', 'x-title': 'Mc Rich' };
@@ -961,14 +973,25 @@ export async function orVideo({ model, prompt, imageUrl, duration = 5, resolutio
     }
     orCache.set(cacheKey, null);
   }
-  const r = await fetch(`${OR_URL()}/videos`, { method: 'POST', headers: H, signal: AbortSignal.timeout(60000),
-    // refs = input_references (เช่น อวตารพูด: ภาพ + เสียง) · รุ่นนี้กำหนดความยาว/สัดส่วนตามสื่อที่ส่งไปเอง
-    body: JSON.stringify(refs ? { model, prompt, resolution, input_references: refs } : { model, prompt, duration: Number(duration), resolution, aspect_ratio: aspect, generate_audio: !!audio,
-      ...(imageUrl ? { frame_images: [{ type: 'image_url', image_url: { url: imageUrl }, frame_type: 'first_frame' }] } : {}) }) });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok || !j.id) { const e = new Error(`openrouter ${r.status} ${j.error?.message || j.error || ''}`.trim()); e.status = r.status; throw e; }
-  if (cacheKey) orCache.set(cacheKey, j.id);
-  return orFinish(j, H, outFile, timeoutMs, cacheKey);
+  // refs = input_references (เช่น อวตารพูด: ภาพ + เสียง) · รุ่นนี้กำหนดความยาว/สัดส่วนตามสื่อที่ส่งไปเอง
+  const body = JSON.stringify(refs ? { model, prompt, resolution, input_references: refs } : { model, prompt, duration: Number(duration), resolution, aspect_ratio: aspect, generate_audio: !!audio,
+    ...(imageUrl ? { frame_images: [{ type: 'image_url', image_url: { url: imageUrl }, frame_type: 'first_frame' }] } : {}) });
+  await orSlot();
+  try {
+    const t0 = Date.now();
+    for (let n = 0; ; n++) {
+      const r = await fetch(`${OR_URL()}/videos`, { method: 'POST', headers: H, signal: AbortSignal.timeout(60000), body });
+      const j = await r.json().catch(() => ({}));
+      if (r.ok && j.id) { if (cacheKey) orCache.set(cacheKey, j.id); return await orFinish(j, H, outFile, timeoutMs, cacheKey); }
+      const msg = String(j.error?.message || j.error || '');
+      // 402 "in-flight" = เครดิตถูกจองโดยงานอื่นที่ยังทำอยู่ → รอแล้วส่งใหม่ (ไม่เสียเงิน) · 429 = ถี่ไป
+      if (((r.status === 402 && /in-flight/i.test(msg)) || r.status === 429) && Date.now() - t0 < 12 * 60e3) {
+        console.log(new Date().toISOString(), 'openrouter wait', r.status, `try ${n + 1}`);
+        await sleep(15000 + Math.random() * 10000); continue;
+      }
+      const e = new Error(r.status === 402 ? `openrouter_no_credit ${msg}` : `openrouter ${r.status} ${msg}`.trim()); e.status = r.status; throw e;
+    }
+  } finally { orFree(); }
 }
 async function orFinish(j, H, outFile, timeoutMs, cacheKey) {
   const t0 = Date.now();

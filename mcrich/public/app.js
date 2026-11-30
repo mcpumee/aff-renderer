@@ -2193,12 +2193,12 @@ async function filmProject(id) {
   $('#delf').onclick = async (e) => { const b = e.currentTarget; if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'แตะอีกครั้งเพื่อลบ (ตอนที่ถ่ายแล้วยังอยู่ในผลงาน)'; return; } await api(`api/films/${id}`, { method: 'DELETE' }); go('film'); };
 }
 let FQ = 'std'; // เกรดที่เลือก (หนังโรงถูกปิด → กลับเป็นมาตรฐาน)
-let FFINAL = false;
+let FFINAL = false, FEPTXT = false;
 async function filmEp(id, n) {
   let f = await api(`api/films/${id}`); const C = FILMCAT; if (FQ === 'cine' && !C.prices?.cine) FQ = 'std';
   let ep = f.episodes.find((e) => e.n === n);
   if (!ep) return go(`film?id=${id}`);
-  FFINAL = false;
+  FFINAL = false; FEPTXT = false;
   const names = f.cast.map((c) => c.name);
   const draw = () => {
     const sc = ep.script;
@@ -2219,10 +2219,12 @@ async function filmEp(id, n) {
         <div class="grid2"><button type="button" class="btn dark" id="rescript">เขียนใหม่ทั้งตอน</button><button type="button" class="btn dark" id="savescript">บันทึกสคริปต์</button></div>
         <section class="hero"><b>ถ่ายทำตอนนี้</b>${fchips([{ id: 'std', label: `มาตรฐาน · ${C.prices.std[f.epLen]} ดาว` }, { id: 'pro', label: `คุณภาพสูง · ${C.prices.pro[f.epLen]} ดาว` }, ...(C.prices.cine ? [{ id: 'cine', label: `🎞️ หนังโรง · ${C.prices.cine[f.epLen]} ดาว` }] : [])], FQ, 'q')}
           <span class="muted">${FQ === 'cine' ? 'หนังโรง: Seedance 2.5 ทุกช็อต ฉากแอ็กชันลื่นระดับภาพยนตร์ มีเสียงประกอบฉากในตัว ภาพคม 720p · ใช้เวลาประมาณ 8–15 นาที' : FQ === 'pro' ? 'คุณภาพสูง: วิดีโอ AI เคลื่อนไหวจริงทุกช็อต ตัวละครพูดปากตรงเสียง มีเสียงบรรยากาศ ภาพคมระดับโปร · ใช้เวลาประมาณ 8–15 นาที' : 'มาตรฐาน: ช็อตบทพูดตัวละครพูดปากตรงเสียง · ช็อตแอ็กชันสำคัญเป็นวิดีโอ AI · มีเสียงบรรยากาศทุกฉาก · ใช้เวลาประมาณ 5–10 นาที'} · ไม่สำเร็จคืนดาวอัตโนมัติ</span>
+          <label class="f" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="feptxt" ${FEPTXT ? 'checked' : ''}> ขึ้นข้อความ EP (ชื่อตอนตอนเปิด + "ติดตาม EP ถัดไป" ตอนท้าย)</label>
+          <p class="muted" style="margin:-4px 0 6px;font-size:13px">ไม่ติ๊ก = คลิปไม่มีข้อความ EP เหมาะกับการทำหลายคลิปต่อกันในตอนเดียว</p>
           <label class="f" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="ffinal" ${FFINAL ? 'checked' : ''}> ตอนนี้เป็นตอนจบ (ขึ้นการ์ด "จบบริบูรณ์")</label>
           <button type="button" class="btn" id="shoot" ${C.ready ? '' : 'disabled'}>🎬 ถ่ายทำ EP.${ep.n} · ${C.prices[FQ][f.epLen]} ดาว</button>${C.ready ? '' : '<span class="badge b-warn">ระบบถ่ายทำกำลังตั้งค่า</span>'}</section>`}
     </main>${nav('create')}`;
-    const keep = () => { if (!ep.script) return; const ff = $('#ffinal'); if (ff) FFINAL = ff.checked; ep.script.shots.forEach((s, i) => { s.action = $(`[data-sa="${i}"]`).value; s.scene = $(`[data-ss="${i}"]`).value; s.speaker = $(`[data-sp="${i}"]`).value; s.line = $(`[data-sl="${i}"]`).value; s.sec = Number($(`[data-sd="${i}"]`).value) || 5; s.sfx = $(`[data-sx="${i}"]`).value; if (s.speaker && !s.chars.includes(s.speaker)) s.chars = [s.speaker, ...s.chars].slice(0, 3); }); };
+    const keep = () => { if (!ep.script) return; const ff = $('#ffinal'); if (ff) FFINAL = ff.checked; const fe = $('#feptxt'); if (fe) FEPTXT = fe.checked; ep.script.shots.forEach((s, i) => { s.action = $(`[data-sa="${i}"]`).value; s.scene = $(`[data-ss="${i}"]`).value; s.speaker = $(`[data-sp="${i}"]`).value; s.line = $(`[data-sl="${i}"]`).value; s.sec = Number($(`[data-sd="${i}"]`).value) || 5; s.sfx = $(`[data-sx="${i}"]`).value; if (s.speaker && !s.chars.includes(s.speaker)) s.chars = [s.speaker, ...s.chars].slice(0, 3); }); };
     const ws = $('#wscript'); if (ws) ws.onclick = async () => { ws.disabled = true; ws.textContent = 'AI กำลังเขียนสคริปต์… (20–60 วิ)'; try { f = await api(`api/films/${id}/episodes/${n}/script`, { method: 'POST' }); ep = f.episodes.find((e) => e.n === n); draw(); } catch (e) { toast(e.message); ws.disabled = false; ws.textContent = '✨ ให้ AI เขียนสคริปต์ตอนนี้ (ฟรี)'; } };
     if (!ep.script) return;
     bindF({ set q(v) { FQ = v; } }, () => { keep(); draw(); });
@@ -2236,7 +2238,7 @@ async function filmEp(id, n) {
       const b = e.currentTarget; b.disabled = true;
       try {
         await save();
-        const fd = new FormData(); fd.append('data', JSON.stringify({ kind: 'video', goal: 'content', style: 'v_film', filmId: id, ep: n, quality: FQ, epLen: f.epLen, final: FFINAL }));
+        const fd = new FormData(); fd.append('data', JSON.stringify({ kind: 'video', goal: 'content', style: 'v_film', filmId: id, ep: n, quality: FQ, epLen: f.epLen, final: FFINAL, epText: FEPTXT }));
         const r = await api('api/works', { method: 'POST', body: fd });
         if (r.me) ME = r.me; CAT = null;
         toast('เริ่มถ่ายทำแล้ว เสร็จแล้วแจ้งเตือน'); go(`work?id=${r.id}`);

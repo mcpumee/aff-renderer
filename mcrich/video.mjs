@@ -1073,7 +1073,7 @@ export async function i2v({ imageFile, prompt, duration = 5, outFile, tier = 'st
         learn(OR_I2V_MODEL(), res, r.cost, dur);
         return { file: outFile, by: 'openrouter', cost: r.cost, audio };
       }
-      const o = await falRun(FAL_I2V[tier === 'pro' ? 'pro' : 'std'](), { prompt, image_url: urlOf(imageFile), duration: String(duration >= 8 ? 10 : 5), cfg_scale: 0.5,
+      const o = await falRun(FAL_I2V[tier === 'pro' ? 'pro' : 'std'](), { prompt, image_url: urlOf(imageFile), duration: String(duration > 5.5 ? 10 : 5), cfg_scale: 0.5,
         negative_prompt: negative || 'text, subtitles, watermark, extra limbs, distorted face, morphing, blur, low quality' });
       await download(o.video.url, outFile);
       return { file: outFile, by: 'fal', audio: false };

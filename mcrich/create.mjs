@@ -471,7 +471,7 @@ export function registerCreate(app, { q, pool, auth, wrap, log, DATA_DIR, me, ra
       const quality = FM.FILM_QUALITIES.includes(b.quality) ? b.quality : 'std';
       if (quality === 'cine' && !FM.CINE_ON()) return { error: 'เกรดหนังโรงปิดปรับปรุงชั่วคราว · เลือกเกรดคุณภาพสูงแทน' };
       const epLen = FM.FILM_LENS.includes(Number(b.epLen)) ? Number(b.epLen) : 30;
-      Object.assign(p, { filmId: Math.max(0, Number(b.filmId) || 0), ep: Math.max(1, Number(b.ep) || 1), quality, epLen, final: !!b.final, dialogue: false, premium: false });
+      Object.assign(p, { filmId: Math.max(0, Number(b.filmId) || 0), ep: Math.max(1, Number(b.ep) || 1), quality, epLen, final: !!b.final, epText: !!b.epText, dialogue: false, premium: false });
       if (!p.filmId) return { error: 'เลือกโปรเจกต์หนังก่อน' };
       const cost = FM.filmCost(quality, epLen);
       return { video: true, style, tier: { id: 'film', free: false, stars: cost }, versions: 1, p, cost, blocked: '', warnings: [] };
@@ -1506,9 +1506,10 @@ ${art === 'real' ? 'Lighting: soft even key light, natural skin texture with por
     try {
       stage('ใส่ซับ ดนตรี และการ์ดตอนต่อไป', 85);
       // การ์ดท้าย: ติ๊ก "ตอนจบ" → จบบริบูรณ์ · ยังมีตอนต่อ → ชวนดู EP ถัดไป · ไม่งั้นไม่มีการ์ด
-      const cta = p.final ? 'จบบริบูรณ์ 🎬' : !last ? `ติดตาม EP.${ep.n + 1}\nกดติดตามไว้เลย` : '';
+      // ไม่ติ๊ก "ขึ้นข้อความ EP" = คลิปต่อเนื่องในตอนเดิม → ไม่มีหัวเรื่อง EP และไม่มีการ์ดท้าย (ยกเว้นติ๊ก "ตอนจบ")
+      const cta = p.final ? 'จบบริบูรณ์ 🎬' : p.epText && !last ? `ติดตาม EP.${ep.n + 1}\nกดติดตามไว้เลย` : '';
       const out = await V.render({ type: 'self', videoUrl: V.fileUrl(r.file), segments: r.segments, origVolume: 1, captionStyle: 'plain', music, musicVolume: 0.07,
-        hookText: `EP.${ep.n} ${ep.script.hook ? ep.script.hook.split('\n')[0] : ep.title}`.slice(0, 50), cta, noOutro: !cta, metadata: { mcrich: w.id } },
+        hookText: p.epText ? `EP.${ep.n} ${ep.script.hook ? ep.script.hook.split('\n')[0] : ep.title}`.slice(0, 50) : '', cta, noOutro: !cta, metadata: { mcrich: w.id } },
       (s) => stage(s.status === 'queued' ? 'รอคิวตัดต่อ' : 'กำลังตัดต่อ', 85 + Math.round((s.progress || 0) * 0.1)));
       V.moveFile(out.mp4, final); if (out.jpg) fs.rm(out.jpg, () => {});
     } catch (e) { log('film assemble subs fail (ส่งแบบไม่มีซับ)', w.id, e.message); V.moveFile(r.file, final); }

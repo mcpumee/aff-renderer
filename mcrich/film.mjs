@@ -255,11 +255,10 @@ Adults only for any romance. No text, no subtitles, no logos, no watermark.`;
     const ambOf = {}; // ฉาก → ไฟล์เสียงบรรยากาศ
     const sceneKey = (s, i) => s.scene || `#${i}`;
     const sfxPrompt = (s) => `Ambient sound effects only: ${s.sfx || `natural background sounds of ${s.scene}`}. No speech, no voices, no singing, no music.`;
-    await pool(shots.map((_, i) => i), 6, async (i) => {
+    // 2a) พากย์ทุกบทก่อน (ถูก) → รู้ความยาวช็อตพูดจริง → แบ่งเวลาที่เหลือให้ช็อตไม่พูด ให้ทั้งตอนยาวตามที่จ่าย
+    const VO = new Array(shots.length);
+    await pool(shots.map((_, i) => i), 4, async (i) => {
       const s = shots[i];
-      const D = secOf(s);
-      const v1 = T('.mp4');
-      // เสียงพากย์: ตัดเงียบหัวท้าย → ดังเท่ากันทุกช็อต (−16 LUFS) → เว้นหายใจ 0.2 วิ
       let voice = null, vSecVoice = 0;
       if (s.speaker && s.line) {
         const c = castBy[s.speaker];
@@ -275,8 +274,24 @@ Adults only for any romance. No text, no subtitles, no logos, no watermark.`;
         vSecVoice = sp / k + 0.2;
         if (!vSecVoice || vSecVoice < 0.4) throw new Error(`voice_empty shot ${i + 1}`);
       }
-      // ช็อตพูด: ยาวเท่าบท + 0.5 วิ · ช็อตไม่พูด: ตามสคริปต์
-      const want = voice ? Math.min(MAX_SHOT + 1, Math.max(2.5, vSecVoice + 0.5)) : D;
+      VO[i] = { voice, vSecVoice };
+    });
+    // ช็อตพูด = ยาวเท่าบท + 0.5 วิ · เวลาที่เหลือของตอน แบ่งให้ช็อตไม่พูดตามสัดส่วนในสคริปต์ (3–15 วิ)
+    const WANT = shots.map((s, i) => (VO[i].voice ? Math.min(MAX_SHOT + 1, Math.max(2.5, VO[i].vSecVoice + 0.5)) : null));
+    {
+      const target = f.ep_len || 60;
+      const talkSum = WANT.reduce((a, w) => a + (w || 0), 0);
+      const quiet = shots.map((s, i) => (WANT[i] == null ? i : -1)).filter((i) => i >= 0);
+      const base = quiet.reduce((a, i) => a + secOf(shots[i]), 0) || 1;
+      const left = Math.max(quiet.length * 3, target - talkSum);
+      quiet.forEach((i) => { WANT[i] = Math.max(3, Math.min(MAX_SHOT, (secOf(shots[i]) / base) * left)); });
+      log('film plan', id, `target ${target}s · talk ${talkSum.toFixed(1)}s · total ${WANT.reduce((a, w) => a + w, 0).toFixed(1)}s`);
+    }
+    await pool(shots.map((_, i) => i), 6, async (i) => {
+      const s = shots[i];
+      const v1 = T('.mp4');
+      const { voice, vSecVoice } = VO[i];
+      const want = WANT[i];
       // ภาพนิ่งเคลื่อนกล้องช้าๆ — ซูมเข้า/ออก/แพนสลับกันให้ไม่ซ้ำ
       const stillShot = async (len) => {
         const fr = Math.round(len * 30), mv = i % 3, step = (0.12 / fr).toFixed(5);
@@ -321,7 +336,8 @@ Adults only for any romance. No text, no subtitles, no logos, no watermark.`;
       } else await stillShot(want);
       if (plan[i] === 'talk' && !avDone) used.talkMissing++;
       const vSec = (await V.probe(v1)).sec || want;
-      const len = voice ? want : Math.min(Math.max(vSec, 2), want + 0.2);
+      const len = want; // วิดีโอสั้นกว่า → ค้างเฟรมท้ายนิดหน่อย (ไม่ตัดเวลาตอนให้สั้นลง)
+      if (vSec < want - 1.5) log('film shot short', id, i + 1, `${vSec.toFixed(1)}/${want.toFixed(1)}s`);
       clips[i] = { v: v1, voice, sfx, len, line: s.line, lineSec: voice ? vSecVoice : 0, scene: sceneKey(s, i) };
       done++; stage(`ถ่ายทำช็อต ${done}/${shots.length}`, 30 + Math.round((done / shots.length) * 45));
     });

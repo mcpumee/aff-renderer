@@ -295,7 +295,8 @@ export async function renderEpisode({ f, ep, quality, castImgs, WORK_DIR, pubUrl
     const cacheOf = (i) => path.join(KEYDIR, `${keyHash(shots[i], i)}.jpg`);
     for (const i of redraw) { if (shots[i]) fs.rmSync(cacheOf(i), { force: true }); }
     const drawKey = async (s, i) => {
-      if (fs.existsSync(cacheOf(i))) { keys[i] = cacheOf(i); kd++; return; }
+      // ใช้สำเนาในโฟลเดอร์งาน (ลิงก์สาธารณะสำหรับ fal ใช้ได้เฉพาะไฟล์ในโฟลเดอร์งาน)
+      if (fs.existsSync(cacheOf(i))) { const k = T('.jpg'); fs.copyFileSync(cacheOf(i), k); keys[i] = k; kd++; return; }
       // รูปอ้างอิง + ป้ายชื่อทีละรูป (AI รู้ว่ารูปไหนคือใคร)
       const who0 = s.chars.filter((n) => castImgs[n]).slice(0, MAX_IN_FRAME);
       const refs = who0.map((n) => castImgs[n]);
@@ -315,13 +316,14 @@ Adults only for any romance. No text, no subtitles, no logos, no watermark.`;
       let buf;
       try { buf = await genImage({ model: tier.model, prompt, refs, labels, ratio: '9:16', size: tier.size }); used.key++; }
       catch (e) { const err = new Error(`keyframe ${i + 1}: ${e.message}`); err.shot = i + 1; err.text = e.text; throw err; }
-      const k = cacheOf(i); await sharp(buf).resize(1080, 1920, { fit: 'cover' }).jpeg({ quality: 92 }).toFile(k); keys[i] = k;
+      const k = T('.jpg'); await sharp(buf).resize(1080, 1920, { fit: 'cover' }).jpeg({ quality: 92 }).toFile(k); keys[i] = k;
+      try { fs.copyFileSync(k, cacheOf(i)); } catch { /* เก็บไม่ได้ก็ไม่เป็นไร */ }
       kd++; stage(`วาดฉาก ${kd}/${shots.length}`, 5 + Math.round((kd / shots.length) * 25));
     };
     const firsts = [...new Set(Object.values(firstOf))];
     await pool(firsts, 5, (i) => drawKey(shots[i], i));
     await pool(shots.map((_, i) => i).filter((i) => !keys[i]), 5, (i) => drawKey(shots[i], i));
-    if (keysOnly) return { keys: shots.map((s, i) => ({ i, oi: s.oi, file: path.basename(keys[i]), speaker: s.speaker || '', line: s.line || '', talk: plan[i] === 'talk' })), used };
+    if (keysOnly) return { keys: shots.map((s, i) => ({ i, oi: s.oi, file: path.basename(cacheOf(i)), speaker: s.speaker || '', line: s.line || '', talk: plan[i] === 'talk' })), used };
 
     // 2) ทุกช็อตพร้อมกัน · ความยาวช็อตตามเนื้อหา (5–15 วิ) · ช็อตพูด = ยาวเท่าบท + หายใจนิดเดียว (ไม่ยืนนิ่งหลังพูดจบ)
     //    เสียง: บทพูด (ดังเท่ากันทุกช็อต) + เสียงบรรยากาศของฉาก (จากวิดีโอ AI) ใส่ทุกช็อต ไม่เงียบ

@@ -1045,20 +1045,41 @@ async function imgData(file) {
   return `data:image/jpeg;base64,${b.toString('base64')}`;
 }
 const tmpOf = (outFile, ext) => `${outFile}.${Math.random().toString(36).slice(2, 8)}${ext}`;
+// ---- เลือกผู้ให้บริการที่ถูกกว่า (ต่อวินาที) · ราคา OpenRouter เรียนรู้จากบิลจริงทุกครั้ง ----
+const PRICE_FILE = () => path.join(process.env.DATA_DIR || '/data/mcrich', 'or-prices.json');
+const priceGet = (k) => { try { return JSON.parse(fs.readFileSync(PRICE_FILE(), 'utf8'))[k] || null; } catch { return null; } };
+const priceSet = (k, v) => { try { let m = {}; try { m = JSON.parse(fs.readFileSync(PRICE_FILE(), 'utf8')); } catch {} m[k] = +v.toFixed(4); fs.writeFileSync(PRICE_FILE(), JSON.stringify(m)); } catch {} };
+const FAL_SEC = { i2v: { std: 0.042, pro: 0.07 }, talk: { std: 0.0562, pro: 0.115 } };
+// ค่าตั้งต้นก่อนมีบิลจริง: Wan 480p $0.03 (ทดสอบแล้ว) · 720p ประมาณ $0.06 · HeyGen Turbo $0.05 / Avatar 6 $0.10
+const orSec = (kind, model, res) => Number(priceGet(`${model}|${res}`)) || (kind === 'talk' ? (/turbo/.test(model) ? 0.05 : 0.10) : res === '480p' ? 0.03 : 0.06);
+const learn = (model, res, cost, sec) => { if (cost > 0 && sec > 0.5) priceSet(`${model}|${res}`, cost / sec); };
+/** ลำดับผู้ให้บริการ: ถูกกว่าไปก่อน · บังคับได้ด้วย VIDEO_PROVIDER=openrouter|fal */
+function order(kind, tier, model, res, canFal) {
+  const force = process.env.VIDEO_PROVIDER;
+  const or = orReady(), fal = canFal && klingReady();
+  if (force === 'fal' && fal) return or ? ['fal', 'or'] : ['fal'];
+  if (force === 'openrouter' && or) return fal ? ['or', 'fal'] : ['or'];
+  const cheapFal = fal && FAL_SEC[kind][tier === 'pro' ? 'pro' : 'std'] < orSec(kind, model, res);
+  return [...(cheapFal ? ['fal'] : []), ...(or ? ['or'] : []), ...(fal && !cheapFal ? ['fal'] : [])];
+}
 /** ภาพนิ่ง → วิดีโอขยับ · imageFile = ไฟล์ภาพในเครื่อง · urlOf = ฟังก์ชันทำลิงก์สาธารณะ (ใช้ตอนถอยไป fal) */
 export async function i2v({ imageFile, prompt, duration = 5, outFile, tier = 'std', urlOf, negative = '', cacheKey = '', audio = false, resolution = '' }) {
-  let orErr = null;
-  if (orReady()) {
+  const res = resolution || OR_I2V_RES(), dur = Math.max(2, Math.min(30, Math.round(duration)));
+  let err = null;
+  for (const who of order('i2v', tier, OR_I2V_MODEL(), res, !!urlOf)) {
     try {
-      const r = await orVideo({ model: OR_I2V_MODEL(), prompt, imageUrl: await imgData(imageFile), duration: Math.max(2, Math.min(30, Math.round(duration))), resolution: resolution || OR_I2V_RES(), aspect: '9:16', audio, outFile, cacheKey });
-      return { file: outFile, by: 'openrouter', cost: r.cost, audio };
-    } catch (e) { orErr = e; console.log(new Date().toISOString(), 'i2v openrouter fail → fal', e.message.slice(0, 200)); }
+      if (who === 'or') {
+        const r = await orVideo({ model: OR_I2V_MODEL(), prompt, imageUrl: await imgData(imageFile), duration: dur, resolution: res, aspect: '9:16', audio, outFile, cacheKey });
+        learn(OR_I2V_MODEL(), res, r.cost, dur);
+        return { file: outFile, by: 'openrouter', cost: r.cost, audio };
+      }
+      const o = await falRun(FAL_I2V[tier === 'pro' ? 'pro' : 'std'](), { prompt, image_url: urlOf(imageFile), duration: String(duration >= 8 ? 10 : 5), cfg_scale: 0.5,
+        negative_prompt: negative || 'text, subtitles, watermark, extra limbs, distorted face, morphing, blur, low quality' });
+      await download(o.video.url, outFile);
+      return { file: outFile, by: 'fal', audio: false };
+    } catch (e) { err = e; console.log(new Date().toISOString(), `i2v ${who} fail`, e.message.slice(0, 200)); }
   }
-  if (!klingReady() || !urlOf) throw orErr || new Error('i2v_not_ready');
-  const o = await falRun(FAL_I2V[tier === 'pro' ? 'pro' : 'std'](), { prompt, image_url: urlOf(imageFile), duration: String(duration >= 8 ? 10 : 5), cfg_scale: 0.5,
-    negative_prompt: negative || 'text, subtitles, watermark, extra limbs, distorted face, morphing, blur, low quality' });
-  await download(o.video.url, outFile);
-  return { file: outFile, by: 'fal', audio: false };
+  throw err || new Error('i2v_not_ready');
 }
 /** ภาพคน + เสียงพูด → วิดีโอพูดปากตรงเสียง · ใส่เสียงต้นฉบับทับตอนท้าย (คลิปสั้นกว่าเสียง → ค้างเฟรมสุดท้าย ไม่ตัดคำท้าย)
  *  audioFile = ไฟล์เสียง (wav/mp3) · คืน { file, sec, by } */
@@ -1070,20 +1091,24 @@ export async function talk({ imageFile, audioFile, outFile, prompt, tier = 'std'
     const mp3 = T('.mp3');
     await ff(['-i', audioFile, '-af', 'apad=pad_dur=0.6', '-ac', '1', '-ar', '44100', '-b:a', '128k', mp3]);
     const raw = T('.mp4');
-    let by = '', orErr = null;
-    if (orReady()) {
+    let by = '', err = null;
+    const model = OR_TALK_MODEL[tier === 'pro' ? 'pro' : 'std']();
+    for (const who of order('talk', tier, model, '1080p', !!urlOf)) {
       try {
-        await orVideo({ model: OR_TALK_MODEL[tier === 'pro' ? 'pro' : 'std'](), prompt: prompt || 'Speaks warmly and naturally to the camera, small nods, natural blinking. Keep the same face, hair and outfit.',
-          resolution: '1080p', outFile: raw, cacheKey,
-          refs: [{ type: 'image_url', image_url: { url: await imgData(imageFile) } }, { type: 'audio_url', audio_url: { url: `data:audio/mpeg;base64,${fs.readFileSync(mp3).toString('base64')}` } }] });
-        by = 'openrouter';
-      } catch (e) { orErr = e; console.log(new Date().toISOString(), 'talk openrouter fail → fal', e.message.slice(0, 200)); }
+        if (who === 'or') {
+          const r = await orVideo({ model, prompt: prompt || 'Speaks warmly and naturally to the camera, small nods, natural blinking. Keep the same face, hair and outfit.',
+            resolution: '1080p', outFile: raw, cacheKey,
+            refs: [{ type: 'image_url', image_url: { url: await imgData(imageFile) } }, { type: 'audio_url', audio_url: { url: `data:audio/mpeg;base64,${fs.readFileSync(mp3).toString('base64')}` } }] });
+          learn(model, '1080p', r.cost, (await probe(raw)).sec);
+          by = 'openrouter';
+        } else {
+          const o = await falRun(FAL_TALK[tier === 'pro' ? 'pro' : 'std'](), { image_url: urlOf(imageFile), audio_url: urlOf(mp3), prompt: prompt || 'natural presenter talking to the camera' });
+          await download(o.video.url, raw); by = 'fal';
+        }
+        break;
+      } catch (e) { err = e; console.log(new Date().toISOString(), `talk ${who} fail`, e.message.slice(0, 200)); }
     }
-    if (!by) {
-      if (!klingReady() || !urlOf) throw orErr || new Error('talk_not_ready');
-      const o = await falRun(FAL_TALK[tier === 'pro' ? 'pro' : 'std'](), { image_url: urlOf(imageFile), audio_url: urlOf(mp3), prompt: prompt || 'natural presenter talking to the camera' });
-      await download(o.video.url, raw); by = 'fal';
-    }
+    if (!by) throw err || new Error('talk_not_ready');
     const sec = Math.max(aSec, 0.5);
     await ff(['-i', raw, '-i', audioFile, '-filter_complex', '[0:v]tpad=stop_mode=clone:stop_duration=3,scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,fps=30,format=yuv420p[v]',
       '-map', '[v]', '-map', '1:a:0', '-t', sec.toFixed(3), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-c:a', 'aac', '-b:a', '160k', '-ar', '48000', outFile], 300000);

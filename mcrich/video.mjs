@@ -338,6 +338,14 @@ async function ttsTry(text, voice, tone) {
   throw last;
 }
 const TONE_EN = { 'เป็นกันเอง': 'friendly casual', 'ขายตรง ปิดการขาย': 'energetic persuasive salesperson', 'ตลก ขำๆ': 'funny playful', 'หรูหรา พรีเมียม': 'calm premium elegant', 'ให้ความรู้': 'clear informative', 'อบอุ่น ใส่ใจ': 'warm caring' };
+/** ความดังของไฟล์เสียง (dB) — ใช้ตรวจว่าเสียงพากย์ไม่เงียบ */
+export async function volumeOf(file) {
+  try {
+    const { stderr } = await run('ffmpeg', ['-hide_banner', '-nostats', '-i', file, '-af', 'volumedetect', '-f', 'null', '-'], { timeout: 60000, maxBuffer: 1 << 22 });
+    const m = /mean_volume:\s*(-?[\d.]+)/.exec(stderr), x = /max_volume:\s*(-?[\d.]+)/.exec(stderr);
+    return { mean: m ? Number(m[1]) : -91, max: x ? Number(x[1]) : -91 };
+  } catch { return { mean: -91, max: -91 }; }
+}
 export async function voiceGemini(lines, voice, tone, speakers = [], voiceB = '') {
   const tEn = TONE_EN[tone] || 'friendly';
   const out = new Array(lines.length);

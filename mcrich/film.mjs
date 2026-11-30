@@ -328,8 +328,19 @@ Adults only for any romance. No text, no subtitles, no logos, no watermark.`;
       let voice = null, vSecVoice = 0;
       if (s.speaker && s.line) {
         const c = castBy[s.speaker];
-        const vo = await V.voiceGemini([s.line], c?.voice || (c?.gender === 'male' ? 'Puck' : 'Kore'), { tense: 'ตื่นเต้น', sad: 'อบอุ่น ใส่ใจ', sweet: 'อบอุ่น ใส่ใจ', funny: 'ตลก ขำๆ' }[s.mood] || 'เป็นกันเอง');
-        const raw = T('.wav'); fs.writeFileSync(raw, Buffer.from(vo.audio_base64, 'base64'));
+        const tone = { tense: 'ตื่นเต้น', sad: 'อบอุ่น ใส่ใจ', sweet: 'อบอุ่น ใส่ใจ', funny: 'ตลก ขำๆ' }[s.mood] || 'เป็นกันเอง';
+        const vid0 = c?.voice || (c?.gender === 'male' ? 'Puck' : 'Kore');
+        // พากย์ + ตรวจว่าไม่เงียบ: เงียบ/เบาผิดปกติ → พากย์ใหม่ → ยังไม่ได้ → ใช้เสียงมาตรฐานตามเพศแทน (ดีกว่าบทหาย)
+        const raw = T('.wav');
+        const tries = [vid0, vid0, c?.gender === 'male' ? 'Charon' : 'Kore'];
+        for (let t = 0; t < tries.length; t++) {
+          const vo = await V.voiceGemini([s.line], tries[t], tone);
+          fs.writeFileSync(raw, Buffer.from(vo.audio_base64, 'base64'));
+          const vol = await V.volumeOf(raw);
+          log('film voice', id, i + 1, s.speaker, tries[t], `mean ${vol.mean}dB max ${vol.max}dB`);
+          if (vol.max > -25 && vol.mean > -45) break;
+          if (t === tries.length - 1) throw new Error(`voice_silent shot ${i + 1} ${s.speaker} (${vid0})`);
+        }
         const trim = 'silenceremove=start_periods=1:start_threshold=-42dB:start_silence=0.03';
         let sp = (await V.probe(raw)).sec;
         const tight = T('.wav'); await ffL(['-i', raw, '-af', `${trim},areverse,${trim},areverse`, '-ac', '1', '-ar', '48000', tight]);
@@ -339,6 +350,7 @@ Adults only for any romance. No text, no subtitles, no logos, no watermark.`;
         await ffL(['-i', tight, '-af', `${k > 1 ? `atempo=${k.toFixed(3)},` : ''}loudnorm=I=-16:TP=-1.5:LRA=7,adelay=200,afade=t=in:d=0.02,aresample=48000`, '-ac', '1', '-ar', '48000', voice]);
         vSecVoice = sp / k + 0.2;
         if (!vSecVoice || vSecVoice < 0.4) throw new Error(`voice_empty shot ${i + 1}`);
+        { const vv = await V.volumeOf(voice); if (vv.max < -20) log('film voice weak after norm', id, i + 1, s.speaker, `max ${vv.max}dB`); }
       }
       VO[i] = { voice, vSecVoice };
     });
@@ -438,6 +450,7 @@ Adults only for any romance. No text, no subtitles, no logos, no watermark.`;
       await ffL([...ins, '-filter_complex', `[0:v]tpad=stop_mode=clone:stop_duration=16,scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,fps=30,format=yuv420p[v];${af}`,
         '-map', '[v]', '-map', '[a]', '-t', c.len.toFixed(3), '-c:v', 'libx264', '-crf', '19', '-preset', 'veryfast', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', out], 300000);
       c.file = out;
+      if (c.voice) { const vv = await V.volumeOf(out); if (vv.max < -20) log('film mix weak', id, i + 1, `max ${vv.max}dB`); }
     });
     stage('ต่อช็อตและปรับเสียงให้เท่ากัน', 80);
     // 5) ต่อทุกช็อต → ปรับความดังทั้งตอนให้สม่ำเสมอ

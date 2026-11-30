@@ -687,7 +687,7 @@ export function registerCreate(app, { q, pool, auth, wrap, log, DATA_DIR, me, ra
       const ep = f?.episodes.find((e) => e.n === n.p.ep);
       if (!f || !ep) { drop(); return res.status(400).json({ error: 'ไม่พบโปรเจกต์หรือตอนนี้' }); }
       if (!ep.script?.shots?.length) { drop(); return res.status(400).json({ error: 'ตอนนี้ยังไม่มีสคริปต์ เขียนสคริปต์ก่อน' }); }
-      if (f.ep_len !== n.p.epLen) { drop(); return res.status(400).json({ error: 'ราคาไม่ตรงกับความยาวตอน รีเฟรชหน้าแล้วลองใหม่' }); }
+      if (FM.lenOf(f, ep) !== n.p.epLen) { drop(); return res.status(400).json({ error: 'ราคาไม่ตรงกับความยาวตอน รีเฟรชหน้าแล้วลองใหม่' }); }
       n.p.product = `${f.title} ตอนที่ ${ep.ep}${ep.part > 1 ? ` คลิป ${ep.part}` : ''}`;
     }
     if (n.style.id === 'v_avatar') {

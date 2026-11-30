@@ -44,8 +44,10 @@ export const FILM_ARTS = [
   { id: 'stick', label: 'ตัวก้านไม้หัวกลม', en: 'simple flat 2D storybook illustration, minimalist stick-figure characters with big round plain white heads, simple dot eyes and small expressive mouth, thick clean black outlines, thin black stick arms, simple solid-color clothes, richly detailed warm cozy hand-drawn backgrounds, soft warm lamp lighting, gentle muted palette, heartwarming slice-of-life mood' },
   { id: '3d', label: 'แอนิเมชัน 3D', en: 'high-end 3D animated feature film style, soft global illumination, expressive stylized characters' },
 ];
-export const FILM_LENS = [30, 60, 90];
-export const FILM_PRICE = { std: { 30: 89, 60: 169, 90: 249 }, pro: { 30: 249, 60: 479, 90: 699 }, cine: { 30: 899, 60: 1690, 90: 2490 } };
+export const FILM_LENS = [15, 30, 60, 90];
+export const FILM_PRICE = { std: { 15: 49, 30: 89, 60: 169, 90: 249 }, pro: { 15: 139, 30: 249, 60: 479, 90: 699 }, cine: { 15: 479, 30: 899, 60: 1690, 90: 2490 } };
+// ความยาวของคลิป: คลิปต่อเนื่องเลือกเองได้ (ไม่เลือก = ความยาวตอนของเรื่อง)
+export const lenOf = (f, ep) => (FILM_LENS.includes(Number(ep?.len)) ? Number(ep.len) : f.ep_len || 60);
 // ⏸️ เกรดหนังโรง (Seedance) ปิดไว้ก่อน: Seedance บน OpenRouter ไม่รับภาพหน้าคนเหมือนจริง (ดู claude/mcrich-backlog.md)
 //    เปิดกลับด้วย FILM_CINE=1 ใน .env เมื่อแก้ได้แล้ว
 export const CINE_ON = () => process.env.FILM_CINE === '1';
@@ -133,7 +135,7 @@ ${castText(f.cast)}
 /** สคริปต์ 1 ตอน: ช็อตละ 5 วิ + บทพูดตัวละคร (ยาวพอดีเวลา) */
 export async function filmScript(f, ep) {
   const L = langOf(f.lang);
-  const shots = maxShotsOf(f.ep_len);
+  const shots = maxShotsOf(lenOf(f, ep));
   const cps = L.cps;
   const E = ep.ep ?? ep.n, P = ep.part || 1;
   const head = f.episodes.find((e) => (e.ep ?? e.n) === E && (e.part || 1) === 1) || ep;
@@ -145,7 +147,7 @@ export async function filmScript(f, ep) {
 เหตุการณ์ในคลิปก่อนหน้า (ล่าสุดอยู่ท้าย):
 ${before || '-'}
 ${ep.summary ? `คลิปนี้ให้เกิด: ${ep.summary}` : 'เดินเรื่องต่อไปตามสรุปตอน (ส่วนที่ยังไม่ได้เล่า) ไม่ข้ามไปตอนถัดไป'}` : '';
-  const o = await ask(`เขียนสคริปต์ถ่ายทำไมโครดราม่าแนวตั้ง 9:16 ตอนที่ ${E}/${epCount(f)}${P > 1 ? ` คลิปที่ ${P}` : ''} ยาวรวมประมาณ ${f.ep_len} วินาที แบ่งเป็นช็อต ช็อตละ ${MIN_SHOT}-${MAX_SHOT} วินาทีตามเนื้อหา (รวม sec ทุกช็อต ≈ ${f.ep_len} วินาที ไม่เกิน ${shots} ช็อต)
+  const o = await ask(`เขียนสคริปต์ถ่ายทำไมโครดราม่าแนวตั้ง 9:16 ตอนที่ ${E}/${epCount(f)}${P > 1 ? ` คลิปที่ ${P}` : ''} ยาวรวมประมาณ ${lenOf(f, ep)} วินาที แบ่งเป็นช็อต ช็อตละ ${MIN_SHOT}-${MAX_SHOT} วินาทีตามเนื้อหา (รวม sec ทุกช็อต ≈ ${lenOf(f, ep)} วินาที ไม่เกิน ${shots} ช็อต)
 เรื่อง: ${f.title} — ${f.logline}
 โลกและโทน: ${f.bible?.world || ''} · ${f.bible?.tone || ''} · ${f.bible?.rules || ''}
 ตอนก่อนหน้า:
@@ -172,7 +174,7 @@ ${castText(castOf(f, ep))}
       speaker: sp, line: sp ? clean(s.line, Math.round(cps * MAX_SHOT)) : '', mood: clean(s.mood, 20), sfx: clean(s.sfx, 160) };
   });
   if (!out.length) throw new Error('film_no_shots');
-  out.splice(0, out.length, ...fitShots(out, f.ep_len)); out.forEach((s, i) => { s.n = i + 1; });
+  out.splice(0, out.length, ...fitShots(out, lenOf(f, ep))); out.forEach((s, i) => { s.n = i + 1; });
   return { shots: out, hook: clean(o.hook, 80), captions: { facebook: clean(o.facebook, 1200), tiktok: clean(o.tiktok, 300), instagram: clean(o.instagram, 1000), shopee: '' }, hashtags: (o.hashtags || []).map((t) => '#' + String(t).replace(/^#+/, '').replace(/\s+/g, '')).slice(0, 10) };
 }
 
@@ -225,7 +227,7 @@ export async function renderEpisode({ f, ep, quality, castImgs, WORK_DIR, pubUrl
   // ล็อกความยาว: ไม่เกินจำนวนช็อตของความยาวตอนที่จ่าย
   const tmp = []; const T = (ext) => { const p = path.join(WORK_DIR, `fl-${id}-${tmp.length}-${Math.random().toString(36).slice(2, 6)}${ext}`); tmp.push(p); return p; };
   const castBy = Object.fromEntries(castOf(f, ep).map((c) => [c.name, c]));
-  const shots = fitShots(ep.script.shots, f.ep_len || 60).map((s) => ({ ...s, chars: withSpeaker(s.chars || [], s.speaker) }));
+  const shots = fitShots(ep.script.shots, lenOf(f, ep)).map((s) => ({ ...s, chars: withSpeaker(s.chars || [], s.speaker) }));
   const plan = planShots(shots, q, f.lang);
   // เช็กเครดิต OpenRouter ก่อนเริ่ม (ไม่พอ = ล้มทันที คืนดาว ไม่เสียค่าภาพ)
   if (V.orReady()) {
@@ -290,7 +292,7 @@ Adults only for any romance. No text, no subtitles, no logos, no watermark.`;
     // ช็อตพูด = ยาวเท่าบท + 0.5 วิ · เวลาที่เหลือของตอน แบ่งให้ช็อตไม่พูดตามสัดส่วนในสคริปต์ (3–15 วิ)
     const WANT = shots.map((s, i) => (VO[i].voice ? Math.min(MAX_SHOT + 1, Math.max(2.5, VO[i].vSecVoice + 0.5)) : null));
     {
-      const target = f.ep_len || 60;
+      const target = lenOf(f, ep);
       const talkSum = WANT.reduce((a, w) => a + (w || 0), 0);
       const quiet = shots.map((s, i) => (WANT[i] == null ? i : -1)).filter((i) => i >= 0);
       const base = quiet.reduce((a, i) => a + secOf(shots[i]), 0) || 1;
@@ -417,7 +419,7 @@ export function registerFilm(app, { q, auth, wrap, log }) {
   };
   const view = (f) => ({ id: Number(f.id), title: f.title, genre: f.genre, art: f.art, lang: f.lang, logline: f.logline, premise: f.premise, epLen: f.ep_len, cast: f.cast || f.cast_list || [], bible: f.bible,
     episodes: (f.episodes || []).map((e) => ({ n: e.n, ep: e.ep ?? e.n, part: e.part || 1, cast: e.cast || null, title: e.title, summary: e.summary, cliff: e.cliff, hasScript: !!e.script, script: e.script, workId: e.workId || null,
-      plan: e.script ? Object.fromEntries(FILM_QUALITIES.map((k) => [k, planShots(e.script.shots, k, f.lang)])) : null, estUsd: e.script ? Object.fromEntries(FILM_QUALITIES.map((k) => [k, estimateCost(e.script.shots, k, planShots(e.script.shots, k, f.lang), f.lang)])) : null, maxShots: maxShotsOf(f.ep_len) })), createdAt: f.created_at });
+      plan: e.script ? Object.fromEntries(FILM_QUALITIES.map((k) => [k, planShots(e.script.shots, k, f.lang)])) : null, estUsd: e.script ? Object.fromEntries(FILM_QUALITIES.map((k) => [k, estimateCost(e.script.shots, k, planShots(e.script.shots, k, f.lang), f.lang)])) : null, len: lenOf(f, e), maxShots: maxShotsOf(lenOf(f, e)) })), createdAt: f.created_at });
   const get = async (uid, id) => (await q('SELECT * FROM films WHERE id=$1 AND user_id=$2', [Number(id) || 0, uid])).rows[0];
 
   app.get('/api/films', auth, wrap(async (req, res) => {
@@ -458,7 +460,7 @@ export function registerFilm(app, { q, auth, wrap, log }) {
     let len = f.ep_len;
     if (b.epLen != null && FILM_LENS.includes(Number(b.epLen)) && Number(b.epLen) !== f.ep_len) {
       len = Number(b.epLen);
-      for (const e of eps) if (!e.workId) e.script = null; // ตอนที่ยังไม่ถ่าย: สคริปต์เดิมเขียนไว้สำหรับความยาวเก่า ต้องเขียนใหม่
+      for (const e of eps) if (!e.workId && !e.len) e.script = null; // ตอนที่ยังไม่ถ่าย: สคริปต์เดิมเขียนไว้สำหรับความยาวเก่า ต้องเขียนใหม่
     }
     const maxN = eps.reduce((a, e) => Math.max(a, Number(e.n) || 0), 0), maxEp = eps.reduce((a, e) => Math.max(a, e.ep), 0);
     if (b.addEpisode && maxEp < 30 && eps.length < 90) eps.push({ n: maxN + 1, ep: maxEp + 1, part: 1, title: clean(b.addEpisode.title, 60) || `ตอนที่ ${maxEp + 1}`, summary: clean(b.addEpisode.summary, 500), cliff: '', script: null, workId: null });
@@ -470,7 +472,7 @@ export function registerFilm(app, { q, auth, wrap, log }) {
       const last = same.reduce((a, e) => (e.part > a.part ? e : a));
       const pc = Array.isArray(b.addPart.cast) && b.addPart.cast.length ? await castFrom(req.uid, b.addPart.cast) : (last.cast || []);
       if (Array.isArray(b.addPart.cast) && b.addPart.cast.length && !pc.length) return res.status(400).json({ error: 'ไม่พบนักแสดงที่เลือก' });
-      eps.push({ n: maxN + 1, ep: E, part: last.part + 1, title: same[0].title, summary: clean(b.addPart.summary, 1500), cliff: '', script: null, workId: null, ...(pc.length ? { cast: pc } : {}) });
+      eps.push({ n: maxN + 1, ep: E, part: last.part + 1, title: same[0].title, summary: clean(b.addPart.summary, 1500), cliff: '', script: null, workId: null, ...(pc.length ? { cast: pc } : {}), ...(FILM_LENS.includes(Number(b.addPart.len)) ? { len: Number(b.addPart.len) } : {}) });
     }
     const r = (await q('UPDATE films SET episodes=$2, title=COALESCE($3,title), ep_len=$4, updated_at=now() WHERE id=$1 RETURNING *', [f.id, JSON.stringify(normEps(eps)), b.title ? clean(b.title, 60) : null, len])).rows[0];
     res.json(view(norm(r)));
@@ -505,12 +507,13 @@ export function registerFilm(app, { q, auth, wrap, log }) {
     const f = norm(f0); const ep = f.episodes.find((e) => e.n === Number(req.params.n)); if (!ep?.script) return res.status(404).json({ error: 'ยังไม่มีสคริปต์' });
     const names = new Set(castOf(f, ep).map((c) => c.name));
     const L = langOf(f.lang); const maxChars = Math.round(L.cps * MAX_SHOT * 1.2);
-    const shots = fitShots((Array.isArray(req.body?.shots) ? req.body.shots : []).slice(0, maxShotsOf(f.ep_len)).map((s, i) => {
+    const L2 = lenOf(f, ep);
+    const shots = fitShots((Array.isArray(req.body?.shots) ? req.body.shots : []).slice(0, maxShotsOf(L2)).map((s, i) => {
       const sp = names.has(s.speaker) ? s.speaker : '';
       return { n: i + 1, sec: secOf(s), scene: clean(s.scene, 300), action: clean(s.action, 400), camera: clean(s.camera, 120), mood: clean(s.mood, 20), sfx: clean(s.sfx, 160),
         chars: withSpeaker((Array.isArray(s.chars) ? s.chars : []).filter((x) => names.has(x)).slice(0, 3), sp),
         speaker: sp, line: sp ? clean(s.line, maxChars) : '' };
-    }).filter((s) => s.scene || s.action), f.ep_len);
+    }).filter((s) => s.scene || s.action), L2);
     if (!shots.length) return res.status(400).json({ error: 'ต้องมีอย่างน้อย 1 ช็อต' });
     const c = checkContent({ script: shots.map((s) => s.line), plot: shots.map((s) => `${s.scene} ${s.action}`) }); if (c.blocked) return res.status(400).json({ error: c.blocked });
     ep.script = { ...ep.script, shots };

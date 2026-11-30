@@ -2212,7 +2212,7 @@ async function filmPart(id, E) {
   const parts = f.episodes.filter((e) => e.ep === E).sort((a, b) => a.part - b.part);
   if (!parts.length) return go(`film?id=${id}`);
   const lastP = parts[parts.length - 1];
-  if (!FPART || FPART.id !== id || FPART.E !== E) FPART = { id, E, summary: '', cast: JSON.parse(JSON.stringify(lastP.cast || f.cast)).map(({ avatarId, name, role, desc, voice }) => ({ avatarId, name, role, desc, voice })) };
+  if (!FPART || FPART.id !== id || FPART.E !== E) FPART = { id, E, summary: '', len: lastP.len || f.epLen, cast: JSON.parse(JSON.stringify(lastP.cast || f.cast)).map(({ avatarId, name, role, desc, voice }) => ({ avatarId, name, role, desc, voice })) };
   const P = FPART;
   const rows = P.cast.map((c, i) => { const a = AVS.find((x) => x.id === c.avatarId); return `<div class="card" style="gap:8px"><div class="row" style="gap:10px;align-items:center">
       <img src="${a?.img || ''}" alt="" style="width:56px;height:76px;object-fit:cover;border-radius:10px"><div style="flex:1;display:flex;flex-direction:column;gap:6px">
@@ -2229,7 +2229,8 @@ async function filmPart(id, E) {
       ${rows}
       ${picks.length && P.cast.length < 6 ? `<div class="avgrid">${picks.map((a) => `<button type="button" class="avcard" data-padd="${a.id}"><img src="${a.img}" alt="" loading="lazy"><b>+ ${esc(a.name)}</b></button>`).join('')}</div>` : ''}
       <a class="btn dark" href="#avatars?from=filmpart" data-keep="1">+ สร้างตัวละครใหม่ (ออกแบบหน้าตา)</a></section>
-    <section style="display:flex;flex-direction:column;gap:10px"><h2>2. คลิปนี้เกิดอะไรขึ้น</h2>
+    <section style="display:flex;flex-direction:column;gap:10px"><h2>2. ความยาวคลิปนี้</h2>${fchips(C.lens.map((x) => ({ id: x, label: `${x} วิ · เริ่ม ${C.prices.std[x]} ดาว` })), P.len, 'plen')}</section>
+    <section style="display:flex;flex-direction:column;gap:10px"><h2>3. คลิปนี้เกิดอะไรขึ้น</h2>
       <label class="f" for="psum">เล่าเหตุการณ์ของคลิปนี้ (ไม่บังคับ — เว้นว่าง AI เล่าต่อตามเรื่องย่อตอน)<textarea id="psum" rows="5" maxlength="1500" placeholder="เช่น แอนพาบอยไปกินข้าวกลางวัน เจ๊หลินแอบเห็นแล้วเรียกบอยเข้าห้อง">${esc(P.summary)}</textarea></label></section>
     <button type="button" class="btn" id="pgo">ไปต่อ: ให้ AI เขียนสคริปต์คลิปนี้ (ฟรี)</button>
   </main>${nav('create')}`;
@@ -2241,6 +2242,7 @@ async function filmPart(id, E) {
     app.querySelectorAll('[data-pv]').forEach((e) => { P.cast[e.dataset.pv].voice = e.value; });
   };
   app.querySelectorAll('[data-keep]').forEach((b) => b.addEventListener('click', keep));
+  bindF({ set plen(v) { keep(); P.len = Number(v); filmPart(id, E); } }, () => {});
   app.querySelectorAll('[data-padd]').forEach((b) => b.onclick = () => { keep(); const a = AVS.find((x) => x.id === Number(b.dataset.padd)); P.cast.push({ avatarId: a.id, name: a.name, role: '', desc: '', voice: a.voice }); filmPart(id, E); });
   app.querySelectorAll('[data-px]').forEach((b) => b.onclick = () => { keep(); P.cast.splice(Number(b.dataset.px), 1); filmPart(id, E); });
   $('#pgo').onclick = async (e) => {
@@ -2248,7 +2250,7 @@ async function filmPart(id, E) {
     if (!P.cast.length) return toast('เลือกนักแสดงอย่างน้อย 1 คน');
     const bt = e.currentTarget; bt.disabled = true; bt.textContent = 'กำลังสร้างคลิป + AI เขียนสคริปต์… (20–60 วิ)';
     try {
-      const r = await api(`api/films/${id}`, { method: 'PATCH', body: { addPart: { ep: E, summary: P.summary, cast: P.cast } } });
+      const r = await api(`api/films/${id}`, { method: 'PATCH', body: { addPart: { ep: E, summary: P.summary, cast: P.cast, len: P.len } } });
       const nw = r.episodes.reduce((a, x) => (x.n > a.n ? x : a));
       FPART = null;
       await api(`api/films/${id}/episodes/${nw.n}/script`, { method: 'POST' }).catch((er) => toast(er.message));
@@ -2279,15 +2281,15 @@ async function filmEp(id, n) {
           <label class="f">คนพูด<select data-sp="${i}"><option value="">(ไม่มีบทพูด)</option>${names.map((nm) => `<option ${s.speaker === nm ? 'selected' : ''}>${esc(nm)}</option>`).join('')}</select></label>
           <label class="f">บทพูด<input type="text" data-sl="${i}" maxlength="200" value="${esc(s.line)}" placeholder="บทพูด (ช็อตพูดยาวตามบทอัตโนมัติ)"></label>
           <button type="button" class="btn ghost sm" data-del="${i}">ลบช็อตนี้</button></section>`).join('')}
-        <p class="muted" style="margin:0">${sc.shots.length}/${ep.maxShots || sc.shots.length} ช็อต · ยาวประมาณ ${sc.shots.reduce((a, s) => a + Number(s.sec || 5), 0)} วิ (ตอนละ ${f.epLen} วิ · ช็อตพูดยาวตามบทจริง)</p>
+        <p class="muted" style="margin:0">${sc.shots.length}/${ep.maxShots || sc.shots.length} ช็อต · ยาวประมาณ ${sc.shots.reduce((a, s) => a + Number(s.sec || 5), 0)} วิ (ตอนละ ${(ep.len || f.epLen)} วิ · ช็อตพูดยาวตามบทจริง)</p>
         ${sc.shots.length < (ep.maxShots || 99) ? '<button type="button" class="btn ghost" id="addshot">+ เพิ่มช็อต</button>' : ''}
         <div class="grid2"><button type="button" class="btn dark" id="rescript">เขียนใหม่ทั้งตอน</button><button type="button" class="btn dark" id="savescript">บันทึกสคริปต์</button></div>
-        <section class="hero"><b>ถ่ายทำตอนนี้</b>${fchips([{ id: 'std', label: `มาตรฐาน · ${C.prices.std[f.epLen]} ดาว` }, { id: 'pro', label: `คุณภาพสูง · ${C.prices.pro[f.epLen]} ดาว` }, ...(C.prices.cine ? [{ id: 'cine', label: `🎞️ หนังโรง · ${C.prices.cine[f.epLen]} ดาว` }] : [])], FQ, 'q')}
+        <section class="hero"><b>ถ่ายทำตอนนี้</b>${fchips([{ id: 'std', label: `มาตรฐาน · ${C.prices.std[(ep.len || f.epLen)]} ดาว` }, { id: 'pro', label: `คุณภาพสูง · ${C.prices.pro[(ep.len || f.epLen)]} ดาว` }, ...(C.prices.cine ? [{ id: 'cine', label: `🎞️ หนังโรง · ${C.prices.cine[(ep.len || f.epLen)]} ดาว` }] : [])], FQ, 'q')}
           <span class="muted">${FQ === 'cine' ? 'หนังโรง: Seedance 2.5 ทุกช็อต ฉากแอ็กชันลื่นระดับภาพยนตร์ มีเสียงประกอบฉากในตัว ภาพคม 720p · ใช้เวลาประมาณ 8–15 นาที' : FQ === 'pro' ? 'คุณภาพสูง: วิดีโอ AI เคลื่อนไหวจริงทุกช็อต ตัวละครพูดปากตรงเสียง มีเสียงบรรยากาศ ภาพคมระดับโปร · ใช้เวลาประมาณ 8–15 นาที' : 'มาตรฐาน: ช็อตบทพูดตัวละครพูดปากตรงเสียง · ช็อตแอ็กชันสำคัญเป็นวิดีโอ AI · มีเสียงบรรยากาศทุกฉาก · ใช้เวลาประมาณ 5–10 นาที'} · ไม่สำเร็จคืนดาวอัตโนมัติ</span>
           <label class="f" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="feptxt" ${FEPTXT ? 'checked' : ''}> ขึ้นข้อความ EP (ชื่อตอนตอนเปิด + "ติดตาม EP ถัดไป" ตอนท้าย)</label>
           <p class="muted" style="margin:-4px 0 6px;font-size:13px">ไม่ติ๊ก = คลิปไม่มีข้อความ EP เหมาะกับการทำหลายคลิปต่อกันในตอนเดียว</p>
           <label class="f" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="ffinal" ${FFINAL ? 'checked' : ''}> ตอนนี้เป็นตอนจบ (ขึ้นการ์ด "จบบริบูรณ์")</label>
-          <button type="button" class="btn" id="shoot" ${C.ready ? '' : 'disabled'}>🎬 ถ่ายทำ ${lbl} · ${C.prices[FQ][f.epLen]} ดาว</button>${C.ready ? '' : '<span class="badge b-warn">ระบบถ่ายทำกำลังตั้งค่า</span>'}</section>`}
+          <button type="button" class="btn" id="shoot" ${C.ready ? '' : 'disabled'}>🎬 ถ่ายทำ ${lbl} · ${C.prices[FQ][(ep.len || f.epLen)]} ดาว</button>${C.ready ? '' : '<span class="badge b-warn">ระบบถ่ายทำกำลังตั้งค่า</span>'}</section>`}
     </main>${nav('create')}`;
     const keep = () => { if (!ep.script) return; const ff = $('#ffinal'); if (ff) FFINAL = ff.checked; const fe = $('#feptxt'); if (fe) FEPTXT = fe.checked; ep.script.shots.forEach((s, i) => { s.action = $(`[data-sa="${i}"]`).value; s.scene = $(`[data-ss="${i}"]`).value; s.speaker = $(`[data-sp="${i}"]`).value; s.line = $(`[data-sl="${i}"]`).value; s.sec = Number($(`[data-sd="${i}"]`).value) || 5; s.sfx = $(`[data-sx="${i}"]`).value; if (s.speaker && !s.chars.includes(s.speaker)) s.chars = [s.speaker, ...s.chars].slice(0, 3); }); };
     const ws = $('#wscript'); if (ws) ws.onclick = async () => { ws.disabled = true; ws.textContent = 'AI กำลังเขียนสคริปต์… (20–60 วิ)'; try { f = await api(`api/films/${id}/episodes/${n}/script`, { method: 'POST' }); ep = f.episodes.find((e) => e.n === n); draw(); } catch (e) { toast(e.message); ws.disabled = false; ws.textContent = '✨ ให้ AI เขียนสคริปต์ตอนนี้ (ฟรี)'; } };
@@ -2303,7 +2305,7 @@ async function filmEp(id, n) {
       const b = e.currentTarget; b.disabled = true;
       try {
         await save();
-        const fd = new FormData(); fd.append('data', JSON.stringify({ kind: 'video', goal: 'content', style: 'v_film', filmId: id, ep: n, quality: FQ, epLen: f.epLen, final: FFINAL, epText: FEPTXT }));
+        const fd = new FormData(); fd.append('data', JSON.stringify({ kind: 'video', goal: 'content', style: 'v_film', filmId: id, ep: n, quality: FQ, epLen: (ep.len || f.epLen), final: FFINAL, epText: FEPTXT }));
         const r = await api('api/works', { method: 'POST', body: fd });
         if (r.me) ME = r.me; CAT = null;
         toast('เริ่มถ่ายทำแล้ว เสร็จแล้วแจ้งเตือน'); go(`work?id=${r.id}`);

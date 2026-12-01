@@ -348,3 +348,46 @@ button[disabled]:has(.busy-ico) { opacity: 1; cursor: progress; }
 nav.tab { transition: transform .25s ease; will-change: transform; }
 nav.tab.hide { transform: translateY(calc(100% + 30px)); }
 @media (prefers-reduced-motion: reduce) { nav.tab { transition: none; } .busy-ico { animation: none; } }
+
+/* ---------- จอใหญ่: แท็บเล็ต / คอม ---------- */
+/* แท็บเล็ต: กว้างขึ้น ผลงานเรียง 3 คอลัมน์ */
+@media (min-width: 720px) and (max-width: 1023px) {
+  #app { max-width: 720px; } nav.tab .in { max-width: 720px; }
+  #wl.grid2 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .gallery figure { flex-basis: 60%; }
+}
+/* คอม: เมนูย้ายไปแถบซ้าย · เนื้อหากว้าง 960px อยู่กลางพื้นที่ที่เหลือ · ผลงาน 4 คอลัมน์ · หน้าต่างย่อยเป็นกล่องกลางจอ */
+@media (min-width: 1024px) {
+  :root { --side: 236px; --nav-h: 0px; }
+  body:has(nav.tab) { padding-left: var(--side); }
+  #app { max-width: 960px; }
+  main { padding: 24px 32px 48px; }
+  .top { padding-left: 32px; padding-right: 32px; }
+  nav.tab { top: 0; bottom: 0; left: 0; right: auto; width: var(--side); border-top: 0; border-right: 1px solid var(--line2); transform: none !important; overflow-y: auto; }
+  nav.tab .in { max-width: none; display: flex; flex-direction: column; gap: 4px; padding: 22px 14px; }
+  nav.tab .in::before { order: -2; content: 'Mc Rich'; font-size: 22px; font-weight: 800; letter-spacing: -.02em; color: var(--lime-text); padding: 2px 12px 18px; }
+  nav.tab a { flex-direction: row; justify-content: flex-start; gap: 12px; font-size: 15px; padding: 8px 12px; border-radius: 12px; min-height: 46px; }
+  nav.tab a:hover { background: var(--s1); color: var(--fg); }
+  nav.tab a[aria-current="page"] { background: var(--s1); }
+  nav.tab a[aria-current="page"]::after { top: 12px; bottom: 12px; left: 0; width: 3px; height: auto; }
+  nav.tab a:has(.plus) { order: -1; margin-bottom: 10px; background: var(--s1); border: 1px solid var(--lime-line); }
+  nav.tab .plus { margin-top: 0; width: 34px; height: 34px; border-radius: 11px; box-shadow: none; }
+  nav.tab svg, nav.tab .navbot { width: 22px; height: 22px; }
+  #wl.grid2 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .avgrid { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
+  .quick, .sugg { grid-template-columns: repeat(4, 1fr); }
+  .gallery figure { flex-basis: 46%; }
+  .gallery figure:only-child { flex-basis: 60%; }
+  main.chat2 { padding-bottom: calc(var(--composer-h, 150px) + 24px); }
+  body:has(nav.tab) .composer, body:has(nav.tab) .chatbar { left: var(--side); }
+  .composer .in { max-width: 760px; }
+  .stepnav { bottom: 6px; }
+  #toast { bottom: 32px; }
+  body:has(nav.tab) #toast { left: calc(50% + var(--side) / 2); }
+  .sheet-bg { align-items: center; }
+  body:has(nav.tab) .sheet-bg { padding-left: var(--side); }
+  .sheet { border-radius: 20px; max-width: 620px; max-height: 84vh; }
+  .sheet .grab { display: none; }
+  main video { max-height: 80vh; width: auto; max-width: 100%; margin: 0 auto; display: block; }
+}
+@media (min-width: 1440px) { #app { max-width: 1080px; } #wl.grid2 { grid-template-columns: repeat(5, minmax(0, 1fr)); } }

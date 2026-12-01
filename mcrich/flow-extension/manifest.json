@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "Mc Rich Flow (แอดมิน)",
+  "version": "1.0.0",
+  "description": "รับช็อตวิดีโอจาก Mc Rich ไปสร้างบน Google Flow ด้วยบัญชีของแอดมิน แล้วส่งคลิปกลับ",
+  "permissions": ["storage", "alarms", "tabs", "scripting", "downloads"],
+  "host_permissions": ["https://flow.google.com/*", "https://flow-content.google/*", "<all_urls>"],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "action": { "default_popup": "popup.html", "default_title": "Mc Rich Flow" }
+}

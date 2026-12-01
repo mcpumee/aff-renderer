@@ -13,6 +13,7 @@ import * as FM from './film.mjs';
 import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { makeZip } from './zip.mjs';
+import { flowI2v } from './flow.mjs';
 const rand = (n) => crypto.randomBytes(n).toString('hex').toUpperCase();
 
 const KEY = () => process.env.GEMINI_API_KEY || '';
@@ -475,7 +476,7 @@ export function registerCreate(app, { q, pool, auth, wrap, log, DATA_DIR, me, ra
       const quality = FM.FILM_QUALITIES.includes(b.quality) ? b.quality : 'std';
       if (quality === 'cine' && !FM.CINE_ON()) return { error: 'เกรดหนังโรงปิดปรับปรุงชั่วคราว · เลือกเกรดคุณภาพสูงแทน' };
       const epLen = FM.FILM_LENS.includes(Number(b.epLen)) ? Number(b.epLen) : 30;
-      Object.assign(p, { filmId: Math.max(0, Number(b.filmId) || 0), ep: Math.max(1, Number(b.ep) || 1), quality, epLen, final: !!b.final, epText: !!b.epText, dialogue: false, premium: false });
+      Object.assign(p, { filmId: Math.max(0, Number(b.filmId) || 0), ep: Math.max(1, Number(b.ep) || 1), quality, epLen, final: !!b.final, epText: !!b.epText, dialogue: false, premium: false, flow: b.flow === true || b.flow === '1' });
       if (!p.filmId) return { error: 'เลือกโปรเจกต์หนังก่อน' };
       const cost = FM.filmCost(quality, epLen);
       return { video: true, style, tier: { id: 'film', free: false, stars: cost }, versions: 1, p, cost, blocked: '', warnings: [] };
@@ -693,6 +694,11 @@ export function registerCreate(app, { q, pool, auth, wrap, log, DATA_DIR, me, ra
       if (!ep.script?.shots?.length) { drop(); return res.status(400).json({ error: 'ตอนนี้ยังไม่มีสคริปต์ เขียนสคริปต์ก่อน' }); }
       if (FM.lenOf(f, ep) !== n.p.epLen) { drop(); return res.status(400).json({ error: 'ราคาไม่ตรงกับความยาวตอน รีเฟรชหน้าแล้วลองใหม่' }); }
       n.p.product = `${f.title} ตอนที่ ${ep.ep}${ep.part > 1 ? ` คลิป ${ep.part}` : ''}`;
+      // โหมด Google Flow: เฉพาะแอดมิน · ไม่หักดาว (ใช้บัญชี Flow ของแอดมินเอง)
+      if (n.p.flow) {
+        if (!(await q('SELECT is_admin FROM users WHERE id=$1', [req.uid])).rows[0]?.is_admin) n.p.flow = false;
+        else { n.cost = 0; n.tier = { ...n.tier, id: 'flow', stars: 0 }; }
+      }
     }
     if (n.style.id === 'v_avatar') {
       if (!V.avatarReady()) { refs.forEach((r) => fs.rm(path.join(REF_DIR, r), () => {})); return res.status(503).json({ error: 'ระบบอวตารกำลังตั้งค่า' }); }
@@ -841,7 +847,7 @@ export function registerCreate(app, { q, pool, auth, wrap, log, DATA_DIR, me, ra
   }));
 
   // ---------- คิวสร้างงาน ----------
-  let running = 0, videoRunning = 0;
+  let running = 0, videoRunning = 0, flowRunning = 0;
   async function refund(w, reason) {
     const c = await pool.connect();
     try {
@@ -1564,7 +1570,8 @@ Consistency: keep exactly the same face, hairstyle, age, body and outfit as the 
     const t0 = Date.now();
     const castImgs = await castImgsOf(f, ep, w.user_id);
     let r;
-    try { r = await FM.renderEpisode({ f, ep, quality: p.quality, castImgs, WORK_DIR, pubUrl, log, stage, id: w.id }); }
+    const flow = p.flow ? (o) => flowI2v({ ...o, workId: w.id }) : null;
+    try { r = await FM.renderEpisode({ f, ep, quality: p.quality, castImgs, WORK_DIR, pubUrl, log, stage, id: w.id, flow }); }
     catch (e) {
       log('film fail', w.id, e.message.slice(0, 400));
       await q("UPDATE works SET params = params || $2::jsonb WHERE id=$1", [w.id, JSON.stringify({ failDetail: e.message.slice(0, 500) })]).catch(() => {});
@@ -2074,11 +2081,14 @@ Consistency: keep exactly the same face, hairstyle, age, body and outfit as the 
   }
   async function kick() {
     while (running < WORKERS) {
-      const w = (await q(`UPDATE works SET status='working' WHERE id = (SELECT id FROM works WHERE status='queued' ${videoRunning ? "AND kind <> 'video'" : ''} ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *`)).rows[0];
+      // งาน Google Flow ของแอดมินรอนาน (หลายนาที–หลายชั่วโมง) → ไม่กินช่องวิดีโอของลูกค้า · ทำทีละ 1 งาน
+      const FL = "(kind = 'video' AND (params->>'flow') = 'true')";
+      const w = (await q(`UPDATE works SET status='working' WHERE id = (SELECT id FROM works WHERE status='queued' ${videoRunning ? `AND (kind <> 'video' OR ${FL})` : ''} ${flowRunning ? `AND NOT ${FL}` : ''} ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *`)).rows[0];
       if (!w) return;
-      running++; if (w.kind === 'video') videoRunning++;
+      const isFlow = w.kind === 'video' && w.params?.flow === true;
+      running++; if (isFlow) flowRunning++; else if (w.kind === 'video') videoRunning++;
       withCost({ workId: w.id, userId: w.user_id, src: `work ${w.kind}:${w.style}` }, () => process1(w)).catch(async (e) => { log('work error', w.id, e.stack || e.message); PROG.delete(w.id); await refund(w, 'ระบบขัดข้อง · คืนดาวแล้ว').catch(() => {}); })
-        .finally(() => { running--; if (w.kind === 'video') videoRunning--; kick().catch(() => {}); });
+        .finally(() => { running--; if (isFlow) flowRunning--; else if (w.kind === 'video') videoRunning--; kick().catch(() => {}); });
     }
   }
 

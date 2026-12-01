@@ -470,9 +470,26 @@ function drawAvatars(qs) {
     const box = document.createElement('div'); box.className = 'expbox'; box.style.cssText = 'display:flex;flex-direction:column;gap:6px;margin-top:6px';
     box.innerHTML = `<label class="f" style="font-size:13px">บุคลิก / นิสัย (ใส่ในสคริปต์ตัวละคร)<textarea rows="3" maxlength="500" placeholder="เช่น ร่าเริง ขี้อาย พูดเร็ว จริงใจ">${esc(a.spec?.persona || '')}</textarea></label>
       <span class="muted" style="font-size:12px">ได้ไฟล์ ZIP: ภาพหน้าตรง + มุมข้าง + ตัวอย่างเสียง + สคริปต์ตัวละคร (ลักษณะ อายุ บุคลิก เสียง และพรอมต์ภาษาอังกฤษสำหรับ Google Flow)</span>
-      <button type="button" class="btn sm">⬇️ ดาวน์โหลดตัวละคร</button>`;
+      <button type="button" class="btn sm" data-dl>⬇️ ดาวน์โหลดตัวละคร</button>
+      <button type="button" class="btn ghost sm" data-cp>📋 คัดลอกสคริปต์ตัวละคร</button>`;
     card.appendChild(box);
-    box.querySelector('button').onclick = async (e) => {
+    // โหลดสคริปต์ไว้ก่อน → กดคัดลอกได้ทันที (iPhone ต้องคัดลอกตอนแตะ ไม่งั้นถูกบล็อก)
+    let cached = null; const ta = box.querySelector('textarea');
+    api(`api/avatars/${a.id}/export?text=1`).then((r) => { cached = { text: r.text, persona: ta.value }; }).catch(() => {});
+    box.querySelector('[data-cp]').onclick = async (e) => {
+      if (cached && cached.persona === ta.value && navigator.clipboard) {
+        navigator.clipboard.writeText(cached.text).then(() => toast('คัดลอกสคริปต์ตัวละครแล้ว')).catch(() => prompt('คัดลอกสคริปต์ตัวละคร', cached.text));
+        return;
+      }
+      const bt = e.currentTarget; bt.disabled = true;
+      try {
+        await api(`api/avatars/${a.id}`, { method: 'PATCH', body: { name: a.name, persona: box.querySelector('textarea').value } });
+        const { text } = await api(`api/avatars/${a.id}/export?text=1`); cached = { text, persona: ta.value };
+        try { await navigator.clipboard.writeText(text); toast('คัดลอกสคริปต์ตัวละครแล้ว'); } catch { toast('บันทึกบุคลิกแล้ว แตะ "คัดลอก" อีกครั้ง'); }
+      } catch (er) { toast(er.message); }
+      bt.disabled = false;
+    };
+    box.querySelector('[data-dl]').onclick = async (e) => {
       const bt = e.currentTarget; bt.disabled = true; bt.textContent = 'กำลังเตรียมไฟล์… (ครั้งแรกสร้างตัวอย่างเสียง ~10 วิ)';
       try {
         await api(`api/avatars/${a.id}`, { method: 'PATCH', body: { name: a.name, persona: box.querySelector('textarea').value } });

@@ -1478,14 +1478,15 @@ ${art === 'real' ? 'Lighting: soft even key light, natural skin texture with por
     const main = path.join(AV_DIR, path.basename(a.file || ''));
     if (!fs.existsSync(main)) return res.status(404).json({ error: 'ไม่พบภาพอวตาร' });
     const nm = String(a.name || 'character').replace(/[\\/:*?"<>|]+/g, '').trim().slice(0, 40) || 'character';
-    const files = [{ name: `${nm}/${nm}-หน้าตรง.jpg`, data: await sharp(main).rotate().jpeg({ quality: 92 }).toBuffer() }];
-    const angles = (a.spec?.angles || []).map((x) => path.join(AV_DIR, path.basename(x))).filter((x) => fs.existsSync(x));
+    const textOnly = req.query.text === '1'; // ปุ่ม "คัดลอกสคริปต์ตัวละคร" — เอาเฉพาะข้อความ ไม่ทำไฟล์ภาพ/เสียง
+    const files = textOnly ? [] : [{ name: `${nm}/${nm}-หน้าตรง.jpg`, data: await sharp(main).rotate().jpeg({ quality: 92 }).toBuffer() }];
+    const angles = textOnly ? [] : (a.spec?.angles || []).map((x) => path.join(AV_DIR, path.basename(x))).filter((x) => fs.existsSync(x));
     for (const [i, x] of angles.entries()) files.push({ name: `${nm}/${nm}-มุมข้าง-${i + 1}.jpg`, data: await sharp(x).rotate().jpeg({ quality: 92 }).toBuffer() });
     if (angles.length) { const sh = await avRefImg(a, 1080, 1920).catch(() => null); if (sh) files.push({ name: `${nm}/${nm}-ภาพรวมทุกมุม.jpg`, data: sh }); }
     // ตัวอย่างเสียง (เก็บไว้ ไม่พากย์ซ้ำ) — ใช้เป็นเสียงอ้างอิงได้ (เช่น Flow โหมด Ingredients ที่รับเสียงอ้างอิง)
     const vl = voiceLabel(a.voice);
     const vfile = path.join(AV_DIR, `voice-${Number(a.id)}-${String(a.voice || '').replace(/\W+/g, '')}.mp3`);
-    if (!fs.existsSync(vfile) && V.VOICES.some((v) => v.id === a.voice)) {
+    if (!textOnly && !fs.existsSync(vfile) && V.VOICES.some((v) => v.id === a.voice)) {
       try {
         const o = await V.voiceOne(`สวัสดีค่ะ ฉันชื่อ${a.name} ยินดีที่ได้รู้จักนะคะ วันนี้มีเรื่องสนุกๆ มาเล่าให้ฟัง`.replace(/ค่ะ|คะ/g, a.gender === 'male' ? 'ครับ' : '$&').replace(/ฉัน/g, a.gender === 'male' ? 'ผม' : 'ฉัน'), a.voice);
         const wav = `${vfile}.wav`; fs.writeFileSync(wav, Buffer.from(o.audio_base64, 'base64'));
@@ -1493,7 +1494,7 @@ ${art === 'real' ? 'Lighting: soft even key light, natural skin texture with por
         fs.rm(wav, { force: true }, () => {});
       } catch (e) { log('avatar export voice fail', a.id, e.message.slice(0, 120)); }
     }
-    if (fs.existsSync(vfile)) files.push({ name: `${nm}/${nm}-ตัวอย่างเสียง.mp3`, data: fs.readFileSync(vfile) });
+    if (!textOnly && fs.existsSync(vfile)) files.push({ name: `${nm}/${nm}-ตัวอย่างเสียง.mp3`, data: fs.readFileSync(vfile) });
     const t = specText(a); const he = a.gender === 'male';
     const sexEn = he ? 'man' : 'woman';
     const styleEn = { real: 'photorealistic', anime: 'anime style', '3d': '3D animated style', cartoon: 'cartoon style' }[t.style] || 'photorealistic';
@@ -1535,6 +1536,7 @@ Consistency: keep exactly the same face, hairstyle, age, body and outfit as the 
 2) ในพรอมต์พิมพ์ @${a.name} แล้ววาง ENGLISH PROMPT ด้านบนต่อท้าย
 3) ถ้าโมเดลรับเสียงอ้างอิง ให้แนบไฟล์ตัวอย่างเสียงด้วย
 `;
+    if (textOnly) return res.json({ text: txt });
     files.push({ name: `${nm}/${nm}-สคริปต์ตัวละคร.txt`, data: Buffer.from('\ufeff' + txt, 'utf8') });
     const zip = makeZip(files);
     res.setHeader('content-type', 'application/zip');

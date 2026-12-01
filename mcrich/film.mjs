@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
 import * as V from './video.mjs';
+import { FLOW_MAX_SEC } from './flow.mjs';
 const FAITH = V.FAITHFUL;
 import { TIERS, genImage, gpost, findText, checkContent } from './create.mjs';
 
@@ -264,7 +265,8 @@ export function estimateCost(shots, quality, plan = planShots(shots, quality), l
 async function pool(items, n, fn) { let i = 0; await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) { const k = i++; await fn(items[k], k); } })); }
 
 /** เรนเดอร์ 1 ตอน → ไฟล์ mp4 (ยังไม่ใส่ซับ) + ช่วงซับ + ต้นทุนโดยประมาณ */
-export async function renderEpisode({ f, ep, quality, castImgs, WORK_DIR, pubUrl, log, stage, id, keysOnly = false, redraw = [] }) {
+// flow = ฟังก์ชันส่งช็อตไปสร้างบน Google Flow (โหมดแอดมิน) · null = ใช้ API ตามปกติ
+export async function renderEpisode({ f, ep, quality, castImgs, WORK_DIR, pubUrl, log, stage, id, keysOnly = false, redraw = [], flow = null }) {
   const A = (FILM_ARTS.find((a) => a.id === f.art) || FILM_ARTS[0]);
   const q = qOf(quality);
   const tier = q !== 'std' ? TIERS.find((t) => t.id === 'pro') : TIERS.find((t) => t.id === 'std') || TIERS[1];
@@ -272,14 +274,15 @@ export async function renderEpisode({ f, ep, quality, castImgs, WORK_DIR, pubUrl
   const tmp = []; const T = (ext) => { const p = path.join(WORK_DIR, `fl-${id}-${tmp.length}-${Math.random().toString(36).slice(2, 6)}${ext}`); tmp.push(p); return p; };
   const castBy = Object.fromEntries(castOf(f, ep).map((c) => [c.name, c]));
   const shots = expandDialog(fitShots(ep.script.shots, lenOf(f, ep)).map((s, oi) => ({ ...s, oi }))).map((s) => ({ ...s, chars: withSpeaker(s.chars || [], s.speaker) }));
-  const plan = planShots(shots, q, f.lang);
+  // โหมด Flow: ช็อตไม่พูดเป็นวิดีโอทุกช็อต (Flow ไม่คิดเงินต่อช็อต) · ช็อตพูดยังใช้อวตารพูด (ปากตรงเสียงไทย)
+  const plan = flow ? shots.map((s) => (isTalk(s) ? 'talk' : 'motion')) : planShots(shots, q, f.lang);
   // เช็กเครดิต OpenRouter ก่อนเริ่ม (ไม่พอ = ล้มทันที คืนดาว ไม่เสียค่าภาพ)
   // เช็กเครดิต OpenRouter เฉพาะตอนไม่มี fal สำรอง (มี fal = งานที่ OpenRouter ทำไม่ได้จะไปทำที่ fal แทน ไม่ต้องล้มทั้งงาน)
-  if (V.orReady() && !V.klingReady() && !keysOnly) {
+  if (V.orReady() && !V.klingReady() && !keysOnly && !flow) {
     const rem = await V.orCredits(); const est = estimateCost(shots, q, plan, f.lang);
     if (rem !== null && rem < est * 1.3 + 0.5) throw new Error(`openrouter_no_credit เหลือ $${rem} ต้องใช้ราว $${est}`);
   }
-  const used = { key: 0, i2v: 0, i2vSec: 0, ambSec: 0, avSec: 0, avFail: 0, motionFail: 0, talkMissing: 0 };
+  const used = { key: 0, i2v: 0, i2vSec: 0, flowShots: 0, ambSec: 0, avSec: 0, avFail: 0, motionFail: 0, talkMissing: 0 };
   let falDown = false; // fal เครดิตหมดระหว่างทำ → หนังโรงสลับช็อตพูดไป Seedance (OpenRouter) แทน
   try {
     // 1) ภาพหลัก: รอบแรกวาดช็อตแรกของแต่ละฉากพร้อมกัน → รอบสองวาดช็อตที่เหลือพร้อมกัน โดยอ้างอิงภาพแรกของฉากนั้น (ต่อเนื่องแต่เร็ว)
@@ -374,7 +377,8 @@ Adults only for any romance. No text, no subtitles, no logos, no watermark.`;
       const quiet = shots.map((s, i) => (WANT[i] == null ? i : -1)).filter((i) => i >= 0);
       const base = quiet.reduce((a, i) => a + secOf(shots[i]), 0) || 1;
       const left = Math.max(quiet.length * 3, target - talkSum);
-      quiet.forEach((i) => { WANT[i] = Math.max(3, Math.min(MAX_SHOT, (secOf(shots[i]) / base) * left)); });
+      // Flow ได้คลิปละ 8 วิ → ช็อตไม่พูดยาวสุด 8 วิ (ไม่ค้างภาพนิ่งท้ายช็อต)
+      quiet.forEach((i) => { WANT[i] = Math.max(3, Math.min(flow ? FLOW_MAX_SEC : MAX_SHOT, (secOf(shots[i]) / base) * left)); });
       log('film plan', id, `target ${target}s · talk ${talkSum.toFixed(1)}s · total ${WANT.reduce((a, w) => a + w, 0).toFixed(1)}s`);
     }
     await pool(shots.map((_, i) => i), 6, async (i) => {
@@ -393,9 +397,16 @@ Adults only for any romance. No text, no subtitles, no logos, no watermark.`;
       let sfx = null;
       const motionShot = async (len, tier) => {
         const v0 = T('.mp4');
-        const o = await V.i2v({ imageFile: keys[i], outFile: v0, tier, urlOf: falDown ? null : pubUrl, duration: Math.ceil(len), audio: true,
-          prompt: `${s.action}. Camera: ${s.camera}. The characters keep doing the action continuously through the whole shot (no freezing, no idle standing), natural body language. ${s.speaker && !voice ? '' : ''}Cinematic, consistent faces, smooth natural motion, ${s.mood} mood. ${sfxPrompt(s)} No text, no subtitles.` });
-        used.i2v++; used.i2vSec += Math.ceil(len);
+        const prompt = `${s.action}. Camera: ${s.camera}. The characters keep doing the action continuously through the whole shot (no freezing, no idle standing), natural body language. ${s.speaker && !voice ? '' : ''}Cinematic, consistent faces, smooth natural motion, ${s.mood} mood. ${sfxPrompt(s)} No text, no subtitles.`;
+        let o;
+        if (flow) {
+          o = await flow({ shot: i + 1, imageFile: keys[i], outFile: v0, duration: Math.ceil(len), kind: 'motion',
+            prompt: `${prompt} No dialogue, nobody speaks.`, onWait: (t) => stage(`${t} · ช็อต ${i + 1}`, 30 + Math.round((done / shots.length) * 45)) });
+          used.flowShots++;
+        } else {
+          o = await V.i2v({ imageFile: keys[i], outFile: v0, tier, urlOf: falDown ? null : pubUrl, duration: Math.ceil(len), audio: true, prompt });
+          used.i2v++; used.i2vSec += Math.ceil(len);
+        }
         await ffL(['-i', v0, '-an', '-vf', 'scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,fps=30', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '18', '-preset', 'veryfast', v1]);
         if (o.audio && (await V.probe(v0)).hasAudio) {
           const a = T('.wav');
@@ -441,9 +452,10 @@ Adults only for any romance. No text, no subtitles, no logos, no watermark.`;
       const i = clips.findIndex((c) => c.scene === sk);
       try {
         const v0 = T('.mp4');
-        const o = await V.i2v({ imageFile: keys[i], outFile: v0, duration: 5, audio: true, resolution: '480p',
-          prompt: `Subtle ambient motion of the scene: ${shots[i].scene}. ${sfxPrompt(shots[i])}` });
-        if (o.audio && (await V.probe(v0)).hasAudio) { const a = T('.wav'); await ffL(['-i', v0, '-vn', '-ac', '1', '-ar', '48000', a]); ambOf[sk] = a; used.ambSec += 5; }
+        const ap = `Subtle ambient motion of the scene: ${shots[i].scene}. ${sfxPrompt(shots[i])}`;
+        const o = flow ? await flow({ shot: i + 1, imageFile: keys[i], outFile: v0, duration: 8, kind: 'ambience', prompt: `${ap} Nobody speaks.` })
+          : await V.i2v({ imageFile: keys[i], outFile: v0, duration: 5, audio: true, resolution: '480p', prompt: ap });
+        if (o.audio && (await V.probe(v0)).hasAudio) { const a = T('.wav'); await ffL(['-i', v0, '-vn', '-ac', '1', '-ar', '48000', a]); ambOf[sk] = a; if (!flow) used.ambSec += 5; }
       } catch (e) { log('film ambience fail', id, sk.slice(0, 40), e.message.slice(0, 160)); }
     });
     const anyAmb = Object.values(ambOf)[0] || null;

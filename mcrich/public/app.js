@@ -2305,7 +2305,7 @@ async function filmPart(id, E, editN = 0) {
   };
 }
 let FQ = 'std'; // เกรดที่เลือก (หนังโรงถูกปิด → กลับเป็นมาตรฐาน)
-let FFINAL = false, FEPTXT = false;
+let FFINAL = false, FEPTXT = false, FFLOW = false;
 // ภาพตัวอย่างก่อนถ่าย (ฟรี รวมในราคาถ่ายทำแล้ว)
 let PV = null, PVSIG = '';
 let FILMEP = null; // { ep } ของหน้าสคริปต์ที่เปิดอยู่ (ใช้ตรวจว่าภาพตัวอย่างยังตรงกับสคริปต์/เกรดปัจจุบัน)
@@ -2362,12 +2362,21 @@ async function filmEp(id, n) {
           <label class="f" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="feptxt" ${FEPTXT ? 'checked' : ''}> ขึ้นข้อความ EP (ชื่อตอนตอนเปิด + "ติดตาม EP ถัดไป" ตอนท้าย)</label>
           <p class="muted" style="margin:-4px 0 6px;font-size:13px">ไม่ติ๊ก = คลิปไม่มีข้อความ EP เหมาะกับการทำหลายคลิปต่อกันในตอนเดียว</p>
           <label class="f" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="ffinal" ${FFINAL ? 'checked' : ''}> ตอนนี้เป็นตอนจบ (ขึ้นการ์ด "จบบริบูรณ์")</label>
-          <button type="button" class="btn" id="shoot" ${C.ready && PV?.status !== 'running' ? '' : 'disabled'}>${pvReady() ? `✅ ภาพผ่านแล้ว ถ่ายทำ ${lbl} · ${C.prices[FQ][(ep.len || f.epLen)]} ดาว` : PV?.status === 'running' ? 'กำลังวาดภาพตัวอย่าง…' : `🎬 สร้าง ${lbl} (ดูภาพตัวอย่างก่อน · ${C.prices[FQ][(ep.len || f.epLen)]} ดาว)`}</button>${C.ready ? '' : '<span class="badge b-warn">ระบบถ่ายทำกำลังตั้งค่า</span>'}</section>`}
+          ${ME?.admin ? `<div class="card" style="gap:6px;border:1px dashed var(--lime-text)"><label class="f" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="fflow" ${FFLOW ? 'checked' : ''}> <b>🎥 ถ่ายด้วย Google Flow ของพี่ (แอดมิน · ไม่หักดาว)</b></label>
+            <span class="muted" style="font-size:12px">ช็อตไม่พูดทุกช็อตส่งไปสร้างบน Flow ผ่านส่วนขยาย Chrome บนโน้ตบุ๊ก (คลิปละไม่เกิน 8 วิ) · ช็อตพูดยังใช้อวตารพูดเหมือนเดิม · ถ้า Flow ติด captcha/เครดิตหมด ระบบหยุดรอแล้วแจ้ง LINE</span>
+            <span id="flowst" class="muted" style="font-size:12px">กำลังเช็กสถานะโน้ตบุ๊ก…</span></div>` : ''}
+          <button type="button" class="btn" id="shoot" ${C.ready && PV?.status !== 'running' ? '' : 'disabled'}>${pvReady() && FFLOW && ME?.admin ? `✅ ภาพผ่านแล้ว ถ่ายทำ ${lbl} ด้วย Google Flow · 0 ดาว` : pvReady() ? `✅ ภาพผ่านแล้ว ถ่ายทำ ${lbl} · ${C.prices[FQ][(ep.len || f.epLen)]} ดาว` : PV?.status === 'running' ? 'กำลังวาดภาพตัวอย่าง…' : `🎬 สร้าง ${lbl} (ดูภาพตัวอย่างก่อน · ${C.prices[FQ][(ep.len || f.epLen)]} ดาว)`}</button>${C.ready ? '' : '<span class="badge b-warn">ระบบถ่ายทำกำลังตั้งค่า</span>'}</section>`}
     </main>${nav('create')}`;
-    const keep = () => { if (!ep.script) return; const ff = $('#ffinal'); if (ff) FFINAL = ff.checked; const fe = $('#feptxt'); if (fe) FEPTXT = fe.checked; ep.script.shots.forEach((s, i) => { s.action = $(`[data-sa="${i}"]`).value; s.scene = $(`[data-ss="${i}"]`).value; const rows = [...app.querySelectorAll(`[data-lsp^="${i}:"]`)].map((el) => { const j = el.dataset.lsp.split(':')[1]; return { speaker: el.value, line: $(`[data-lln="${i}:${j}"]`).value }; }); if (rows.length > 1) s.lines = rows; else delete s.lines; s.speaker = rows[0]?.speaker || ''; s.line = rows[0]?.line || ''; for (const r of rows) if (r.speaker && !s.chars.includes(r.speaker)) s.chars = [r.speaker, ...s.chars].slice(0, 4); s.sec = Number($(`[data-sd="${i}"]`).value) || 5; s.sfx = $(`[data-sx="${i}"]`).value; if (s.speaker && !s.chars.includes(s.speaker)) s.chars = [s.speaker, ...s.chars].slice(0, 4); }); };
+    const keep = () => { if (!ep.script) return; const fl = $('#fflow'); if (fl) FFLOW = fl.checked; const ff = $('#ffinal'); if (ff) FFINAL = ff.checked; const fe = $('#feptxt'); if (fe) FEPTXT = fe.checked; ep.script.shots.forEach((s, i) => { s.action = $(`[data-sa="${i}"]`).value; s.scene = $(`[data-ss="${i}"]`).value; const rows = [...app.querySelectorAll(`[data-lsp^="${i}:"]`)].map((el) => { const j = el.dataset.lsp.split(':')[1]; return { speaker: el.value, line: $(`[data-lln="${i}:${j}"]`).value }; }); if (rows.length > 1) s.lines = rows; else delete s.lines; s.speaker = rows[0]?.speaker || ''; s.line = rows[0]?.line || ''; for (const r of rows) if (r.speaker && !s.chars.includes(r.speaker)) s.chars = [r.speaker, ...s.chars].slice(0, 4); s.sec = Number($(`[data-sd="${i}"]`).value) || 5; s.sfx = $(`[data-sx="${i}"]`).value; if (s.speaker && !s.chars.includes(s.speaker)) s.chars = [s.speaker, ...s.chars].slice(0, 4); }); };
     const ws = $('#wscript'); if (ws) ws.onclick = async () => { ws.disabled = true; ws.textContent = 'AI กำลังเขียนสคริปต์… (20–60 วิ)'; try { f = await api(`api/films/${id}/episodes/${n}/script`, { method: 'POST' }); ep = f.episodes.find((e) => e.n === n); draw(); } catch (e) { toast(e.message); ws.disabled = false; ws.textContent = '✨ ให้ AI เขียนสคริปต์ตอนนี้ (ฟรี)'; } };
     if (!ep.script) return;
     bindF({ set q(v) { FQ = v; } }, () => { keep(); draw(); });
+    if ($('#fflow')) {
+      $('#fflow').onchange = () => { keep(); draw(); };
+      api('api/flow/status').then((s) => { const el = $('#flowst'); if (!el) return; const qn = (s.counts?.queued || 0) + (s.counts?.working || 0);
+        el.innerHTML = `${s.online ? '🟢 โน้ตบุ๊กออนไลน์' : '🔴 โน้ตบุ๊กไม่ได้ต่อ (เปิด Chrome + ส่วนขยาย)'}${s.paused ? ` · ⏸️ หยุดรอ: ${esc(s.reason)}` : ''}${qn ? ` · ค้างในคิว ${qn} ช็อต` : ''} <button type="button" class="btn ghost sm" id="flowtok">คัดลอกรหัสส่วนขยาย</button>`;
+        $('#flowtok').onclick = () => navigator.clipboard.writeText(`${location.origin}${location.pathname.replace(/[^/]*$/, '')}|${s.token}`).then(() => toast('คัดลอกแล้ว วางในส่วนขยาย Mc Rich Flow')).catch(() => toast(s.token)); }).catch(() => {});
+    }
     app.querySelectorAll('[data-sc]').forEach((b) => b.onclick = () => {
       keep(); const s = ep.script.shots[Number(b.dataset.sc)]; const nm = b.dataset.v;
       if (s.chars.includes(nm)) { if (nm === s.speaker) return toast('คนพูดต้องอยู่ในภาพ เปลี่ยนคนพูดก่อนถึงจะเอาออกได้'); s.chars = s.chars.filter((x) => x !== nm); }
@@ -2406,7 +2415,7 @@ async function filmEp(id, n) {
       b.disabled = true;
       try {
         await save();
-        const fd = new FormData(); fd.append('data', JSON.stringify({ kind: 'video', goal: 'content', style: 'v_film', filmId: id, ep: n, quality: FQ, epLen: (ep.len || f.epLen), final: FFINAL, epText: FEPTXT }));
+        const fd = new FormData(); fd.append('data', JSON.stringify({ kind: 'video', goal: 'content', style: 'v_film', filmId: id, ep: n, quality: FQ, epLen: (ep.len || f.epLen), final: FFINAL, epText: FEPTXT, flow: !!(FFLOW && ME?.admin) }));
         const r = await api('api/works', { method: 'POST', body: fd });
         if (r.me) ME = r.me; CAT = null;
         toast('เริ่มถ่ายทำแล้ว เสร็จแล้วแจ้งเตือน'); go(`work?id=${r.id}`);

@@ -364,3 +364,21 @@ CREATE TABLE IF NOT EXISTS cost_payments (
   note       TEXT NOT NULL DEFAULT '',
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- คิว Google Flow (เฉพาะแอดมิน): ช็อตวิดีโอรอส่วนขยาย Chrome บนเครื่องแอดมินไปสร้างบน Flow
+CREATE TABLE IF NOT EXISTS flow_jobs (
+  id         BIGSERIAL PRIMARY KEY,
+  work_id    TEXT NOT NULL DEFAULT '',
+  shot       INT NOT NULL DEFAULT 0,
+  kind       TEXT NOT NULL DEFAULT 'motion',      -- motion | ambience
+  prompt     TEXT NOT NULL DEFAULT '',
+  image      TEXT NOT NULL DEFAULT '',
+  duration   INT NOT NULL DEFAULT 8,
+  status     TEXT NOT NULL DEFAULT 'queued',      -- queued | working | done | failed | cancelled
+  attempts   INT NOT NULL DEFAULT 0,
+  out_file   TEXT NOT NULL DEFAULT '',
+  error      TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  claimed_at TIMESTAMPTZ,
+  done_at    TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS flow_jobs_q ON flow_jobs(status, id);

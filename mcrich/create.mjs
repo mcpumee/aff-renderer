@@ -11,6 +11,8 @@ import * as RX from './remix.mjs';
 import * as LR from './linkread.mjs';
 import * as FM from './film.mjs';
 import crypto from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { makeZip } from './zip.mjs';
 const rand = (n) => crypto.randomBytes(n).toString('hex').toUpperCase();
 
 const KEY = () => process.env.GEMINI_API_KEY || '';
@@ -1458,8 +1460,86 @@ ${art === 'real' ? 'Lighting: soft even key light, natural skin texture with por
     const a = (await q('SELECT * FROM avatars WHERE id=$1 AND user_id=$2', [Number(req.params.id) || 0, req.uid])).rows[0];
     if (!a) return res.status(404).json({ error: 'ไม่พบอวตาร' });
     const voice = V.VOICES.some((v) => v.id === b.voice) ? b.voice : a.voice;
-    const r = (await q('UPDATE avatars SET name=$2, voice=$3, gender=$4 WHERE id=$1 RETURNING *', [a.id, clean(b.name, 40) || a.name, voice, ['male', 'female'].includes(b.gender) ? b.gender : a.gender])).rows[0];
+    // บุคลิก/นิสัยประจำตัวละคร (ใช้ในไฟล์ส่งออก)
+    const spec = b.persona != null ? { ...(a.spec || {}), persona: clean(b.persona, 500) } : a.spec;
+    const r = (await q('UPDATE avatars SET name=$2, voice=$3, gender=$4, spec=$5 WHERE id=$1 RETURNING *', [a.id, clean(b.name, 40) || a.name, voice, ['male', 'female'].includes(b.gender) ? b.gender : a.gender, spec])).rows[0];
     res.json(avView(r));
+  }));
+  // ---------- ส่งออกตัวละคร: ภาพทุกมุม + ภาพรวม + ตัวอย่างเสียง + สคริปต์ตัวละคร (ZIP) → ลูกค้าเอาไปใช้ใน Flow/แอปอื่น ให้คงความเป็นตัวละครเดิม ----------
+  const voiceLabel = (id) => V.VOICES.find((v) => v.id === id) || V.EL_VOICES?.find((v) => v.id === id) || null;
+  const specText = (a) => {
+    const s = a.spec || {}; const pick = (k) => (s[k] && AV_OPT[k]?.[s[k]]) || '';
+    const age = pick('age').replace('her/his', a.gender === 'male' ? 'his' : 'her');
+    return { age, look: pick('look'), body: pick('body'), hair: pick('hair'), outfit: pick('outfit'), mood: pick('mood'), bust: pick('bust'), extra: clean(s.extra, 200), style: s.style || 'real', persona: clean(s.persona, 500) };
+  };
+  app.get('/api/avatars/:id/export', auth, wrap(async (req, res) => {
+    const a = (await q('SELECT * FROM avatars WHERE id=$1 AND user_id=$2', [Number(req.params.id) || 0, req.uid])).rows[0];
+    if (!a) return res.status(404).json({ error: 'ไม่พบอวตาร' });
+    const main = path.join(AV_DIR, path.basename(a.file || ''));
+    if (!fs.existsSync(main)) return res.status(404).json({ error: 'ไม่พบภาพอวตาร' });
+    const nm = String(a.name || 'character').replace(/[\\/:*?"<>|]+/g, '').trim().slice(0, 40) || 'character';
+    const files = [{ name: `${nm}/${nm}-หน้าตรง.jpg`, data: await sharp(main).rotate().jpeg({ quality: 92 }).toBuffer() }];
+    const angles = (a.spec?.angles || []).map((x) => path.join(AV_DIR, path.basename(x))).filter((x) => fs.existsSync(x));
+    for (const [i, x] of angles.entries()) files.push({ name: `${nm}/${nm}-มุมข้าง-${i + 1}.jpg`, data: await sharp(x).rotate().jpeg({ quality: 92 }).toBuffer() });
+    if (angles.length) { const sh = await avRefImg(a, 1080, 1920).catch(() => null); if (sh) files.push({ name: `${nm}/${nm}-ภาพรวมทุกมุม.jpg`, data: sh }); }
+    // ตัวอย่างเสียง (เก็บไว้ ไม่พากย์ซ้ำ) — ใช้เป็นเสียงอ้างอิงได้ (เช่น Flow โหมด Ingredients ที่รับเสียงอ้างอิง)
+    const vl = voiceLabel(a.voice);
+    const vfile = path.join(AV_DIR, `voice-${Number(a.id)}-${String(a.voice || '').replace(/\W+/g, '')}.mp3`);
+    if (!fs.existsSync(vfile) && V.VOICES.some((v) => v.id === a.voice)) {
+      try {
+        const o = await V.voiceOne(`สวัสดีค่ะ ฉันชื่อ${a.name} ยินดีที่ได้รู้จักนะคะ วันนี้มีเรื่องสนุกๆ มาเล่าให้ฟัง`.replace(/ค่ะ|คะ/g, a.gender === 'male' ? 'ครับ' : '$&').replace(/ฉัน/g, a.gender === 'male' ? 'ผม' : 'ฉัน'), a.voice);
+        const wav = `${vfile}.wav`; fs.writeFileSync(wav, Buffer.from(o.audio_base64, 'base64'));
+        await new Promise((ok, no) => execFile('ffmpeg', ['-y', '-v', 'error', '-i', wav, '-c:a', 'libmp3lame', '-b:a', '128k', vfile], (e) => (e ? no(e) : ok())));
+        fs.rm(wav, { force: true }, () => {});
+      } catch (e) { log('avatar export voice fail', a.id, e.message.slice(0, 120)); }
+    }
+    if (fs.existsSync(vfile)) files.push({ name: `${nm}/${nm}-ตัวอย่างเสียง.mp3`, data: fs.readFileSync(vfile) });
+    const t = specText(a); const he = a.gender === 'male';
+    const sexEn = he ? 'man' : 'woman';
+    const styleEn = { real: 'photorealistic', anime: 'anime style', '3d': '3D animated style', cartoon: 'cartoon style' }[t.style] || 'photorealistic';
+    const enPrompt = [`Character "${a.name}": a ${styleEn} ${[t.look, sexEn].filter(Boolean).join(' ')}${t.age ? ` ${t.age}` : ''}`,
+      t.body && `with ${t.body}`, t.bust && `and ${t.bust}`, t.hair && `${t.hair}`, t.outfit && `wearing ${t.outfit}`, t.mood && `usually with a ${t.mood}`, t.extra].filter(Boolean).join(', ') + '.';
+    const txt = `สคริปต์ตัวละคร: ${a.name}
+สร้างจาก Mc Rich · ${new Date().toISOString().slice(0, 10)}
+==================================================
+
+ข้อมูลตัวละคร
+- ชื่อ: ${a.name}
+- เพศ: ${he ? 'ชาย' : 'หญิง'}
+- อายุ: ${t.age || '-'}
+- หน้าตา/เชื้อสาย: ${t.look || '-'}
+- รูปร่าง: ${t.body || '-'}
+- ทรงผม: ${t.hair || '-'}
+- ชุดประจำตัว: ${t.outfit || 'ตามภาพ'}
+- สีหน้าหลัก: ${t.mood || '-'}
+- รายละเอียดเพิ่ม: ${t.extra || '-'}
+- สไตล์ภาพ: ${styleEn}
+${a.source === 'upload' ? '- ที่มา: ภาพถ่ายจริงของเจ้าของบัญชี\n' : ''}
+บุคลิก / นิสัย
+${t.persona || '(ยังไม่ได้กำหนด — เพิ่มได้ที่ปุ่มส่งออกในแอป)'}
+
+เสียง
+- เสียงพากย์: ${vl?.label || a.voice || '-'}${vl?.base ? ` (เสียงฐาน ${vl.base} ปรับตามวัย)` : vl ? ` (Gemini TTS: ${a.voice})` : ''}
+- ไฟล์ตัวอย่างเสียง: ${fs.existsSync(vfile) ? `${nm}-ตัวอย่างเสียง.mp3` : '-'}
+
+==================================================
+ENGLISH PROMPT (คัดลอกไปวางใน Google Flow / AI อื่น)
+${enPrompt}
+Personality: ${t.persona || 'as described by the story'}.
+Voice: ${he ? 'male' : 'female'}, ${vl?.label ? `like the attached voice sample (${a.voice})` : 'natural'}.
+Consistency: keep exactly the same face, hairstyle, age, body and outfit as the reference photos in every shot; change clothes only when the story says so.
+
+==================================================
+วิธีใช้ใน Google Flow (https://labs.google/fx/tools/flow)
+1) Video → Ingredients → อัปโหลด ${nm}-หน้าตรง.jpg (และมุมข้าง) ตั้งชื่อว่า ${a.name}
+2) ในพรอมต์พิมพ์ @${a.name} แล้ววาง ENGLISH PROMPT ด้านบนต่อท้าย
+3) ถ้าโมเดลรับเสียงอ้างอิง ให้แนบไฟล์ตัวอย่างเสียงด้วย
+`;
+    files.push({ name: `${nm}/${nm}-สคริปต์ตัวละคร.txt`, data: Buffer.from('\ufeff' + txt, 'utf8') });
+    const zip = makeZip(files);
+    res.setHeader('content-type', 'application/zip');
+    res.setHeader('content-disposition', `attachment; filename="character-${Number(a.id)}.zip"; filename*=UTF-8''${encodeURIComponent(nm)}.zip`);
+    res.end(zip);
   }));
   app.delete('/api/avatars/:id', auth, wrap(async (req, res) => {
     const a = (await q('DELETE FROM avatars WHERE id=$1 AND user_id=$2 RETURNING file, motion_file, spec', [Number(req.params.id) || 0, req.uid])).rows[0];

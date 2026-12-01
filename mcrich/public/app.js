@@ -417,7 +417,7 @@ function drawAvatars(qs) {
   if (AVD.tab === 'list') {
     body = AVS.length ? `<div class="avgrid">${AVS.map((a) => `<div class="avcard"><img src="${a.img}" alt="" loading="lazy"><b>${esc(a.name)}</b>
         <span class="muted">${a.source === 'upload' ? 'รูปของฉัน' : 'ออกแบบ'} · ${esc(CAT0voice(a.voice))}</span>
-        <div class="row" style="gap:6px"><button type="button" class="btn ghost sm" data-ren="${a.id}">แก้ชื่อ</button><button type="button" class="btn ghost sm" data-del="${a.id}">ลบ</button></div></div>`).join('')}</div>
+        <div class="row" style="gap:6px"><button type="button" class="btn ghost sm" data-ren="${a.id}">แก้ชื่อ</button><button type="button" class="btn ghost sm" data-exp="${a.id}">ส่งออก</button><button type="button" class="btn ghost sm" data-del="${a.id}">ลบ</button></div></div>`).join('')}</div>
         ${from === 'create' ? '<a class="btn" href="#create">กลับไปสร้างวิดีโอ</a>' : '<a class="btn" href="#create?style=v_avatar">สร้างวิดีโออวตาร</a>'}`
       : '<section class="card"><b>ยังไม่มีอวตาร</b><span class="muted">กด "ออกแบบใหม่" หรือ "ใช้รูปตัวเอง"</span></section>';
   } else if (AVD.tab === 'design' && AVD.cands) {
@@ -462,6 +462,27 @@ function drawAvatars(qs) {
   app.querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => {
     if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'แตะอีกครั้งเพื่อลบ'; return; }
     await api(`api/avatars/${b.dataset.del}`, { method: 'DELETE' }).catch((e) => toast(e.message)); avatarsView(qs);
+  });
+  // ส่งออกตัวละคร: ใส่บุคลิก/นิสัย แล้วดาวน์โหลด ZIP (ภาพทุกมุม + ตัวอย่างเสียง + สคริปต์ตัวละคร)
+  app.querySelectorAll('[data-exp]').forEach((b) => b.onclick = () => {
+    const a = AVS.find((x) => x.id === Number(b.dataset.exp)); const card = b.closest('.avcard');
+    if (card.querySelector('.expbox')) return;
+    const box = document.createElement('div'); box.className = 'expbox'; box.style.cssText = 'display:flex;flex-direction:column;gap:6px;margin-top:6px';
+    box.innerHTML = `<label class="f" style="font-size:13px">บุคลิก / นิสัย (ใส่ในสคริปต์ตัวละคร)<textarea rows="3" maxlength="500" placeholder="เช่น ร่าเริง ขี้อาย พูดเร็ว จริงใจ">${esc(a.spec?.persona || '')}</textarea></label>
+      <span class="muted" style="font-size:12px">ได้ไฟล์ ZIP: ภาพหน้าตรง + มุมข้าง + ตัวอย่างเสียง + สคริปต์ตัวละคร (ลักษณะ อายุ บุคลิก เสียง และพรอมต์ภาษาอังกฤษสำหรับ Google Flow)</span>
+      <button type="button" class="btn sm">⬇️ ดาวน์โหลดตัวละคร</button>`;
+    card.appendChild(box);
+    box.querySelector('button').onclick = async (e) => {
+      const bt = e.currentTarget; bt.disabled = true; bt.textContent = 'กำลังเตรียมไฟล์… (ครั้งแรกสร้างตัวอย่างเสียง ~10 วิ)';
+      try {
+        await api(`api/avatars/${a.id}`, { method: 'PATCH', body: { name: a.name, persona: box.querySelector('textarea').value } });
+        const r = await fetch(`api/avatars/${a.id}/export`, { credentials: 'same-origin' }); if (!r.ok) throw new Error('ส่งออกไม่สำเร็จ ลองใหม่');
+        const blob = await r.blob(); const url = URL.createObjectURL(blob);
+        const ln = document.createElement('a'); ln.href = url; ln.download = `${a.name || 'character'}.zip`; document.body.appendChild(ln); ln.click(); ln.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 60000); toast('ดาวน์โหลดตัวละครแล้ว');
+      } catch (er) { toast(er.message); }
+      bt.disabled = false; bt.textContent = '⬇️ ดาวน์โหลดตัวละคร';
+    };
   });
   app.querySelectorAll('[data-ren]').forEach((b) => b.onclick = () => {
     const a = AVS.find((x) => x.id === Number(b.dataset.ren)); const card = b.closest('.avcard');

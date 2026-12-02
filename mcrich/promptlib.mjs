@@ -1,0 +1,70 @@
+// คลังพรอมต์ (Prompt Studio): โฟลเดอร์ต่อเรื่อง → รายการตามหมวด (ฉาก/ตัวละคร/…) · เปิดกลับมาใช้ซ้ำได้
+export const PLIB_KINDS = ['scene', 'char', 'vehicle', 'tool', 'weapon', 'household'];
+const clean = (v, n) => String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
+
+export function registerPromptLib(app, { q, auth, wrap }) {
+  const own = async (uid, id) => (await q('SELECT id, name FROM prompt_folders WHERE id=$1 AND user_id=$2', [id, uid])).rows[0];
+
+  app.get('/api/plib', auth, wrap(async (req, res) => {
+    const { rows } = await q(`SELECT f.id, f.name, f.updated_at,
+        COALESCE(jsonb_object_agg(c.kind, c.n) FILTER (WHERE c.kind IS NOT NULL), '{}'::jsonb) AS counts
+      FROM prompt_folders f LEFT JOIN (SELECT folder_id, kind, count(*)::int AS n FROM prompt_items WHERE user_id=$1 GROUP BY 1, 2) c ON c.folder_id=f.id
+      WHERE f.user_id=$1 GROUP BY f.id ORDER BY f.updated_at DESC LIMIT 200`, [req.uid]);
+    res.json({ folders: rows });
+  }));
+  app.post('/api/plib/folders', auth, wrap(async (req, res) => {
+    const name = clean(req.body?.name, 60);
+    if (!name) return res.status(400).json({ error: 'ตั้งชื่อโฟลเดอร์ก่อน' });
+    const n = (await q('SELECT count(*)::int n FROM prompt_folders WHERE user_id=$1', [req.uid])).rows[0].n;
+    if (n >= 100) return res.status(400).json({ error: 'โฟลเดอร์เต็ม 100 แล้ว ลบอันที่ไม่ใช้ก่อน' });
+    const { rows } = await q('INSERT INTO prompt_folders(user_id, name) VALUES($1,$2) RETURNING id, name', [req.uid, name]);
+    res.json(rows[0]);
+  }));
+  app.patch('/api/plib/folders/:id', auth, wrap(async (req, res) => {
+    const name = clean(req.body?.name, 60);
+    if (!name) return res.status(400).json({ error: 'ตั้งชื่อโฟลเดอร์ก่อน' });
+    const { rowCount } = await q('UPDATE prompt_folders SET name=$3, updated_at=now() WHERE id=$1 AND user_id=$2', [req.params.id, req.uid, name]);
+    if (!rowCount) return res.status(404).json({ error: 'ไม่พบโฟลเดอร์' });
+    res.json({ ok: true });
+  }));
+  app.delete('/api/plib/folders/:id', auth, wrap(async (req, res) => {
+    await q('DELETE FROM prompt_folders WHERE id=$1 AND user_id=$2', [req.params.id, req.uid]);
+    res.json({ ok: true });
+  }));
+  app.get('/api/plib/folders/:id/items', auth, wrap(async (req, res) => {
+    const f = await own(req.uid, req.params.id);
+    if (!f) return res.status(404).json({ error: 'ไม่พบโฟลเดอร์' });
+    const kind = PLIB_KINDS.includes(req.query.kind) ? req.query.kind : 'scene';
+    const { rows } = await q('SELECT id, kind, title, created_at FROM prompt_items WHERE folder_id=$1 AND user_id=$2 AND kind=$3 ORDER BY id DESC LIMIT 300', [f.id, req.uid, kind]);
+    res.json({ folder: f, items: rows });
+  }));
+  app.post('/api/plib/items', auth, wrap(async (req, res) => {
+    const b = req.body || {};
+    const kind = PLIB_KINDS.includes(b.kind) ? b.kind : '';
+    if (!kind) return res.status(400).json({ error: 'หมวดไม่ถูกต้อง' });
+    let fid = Number(b.folderId) || 0;
+    if (!fid) {
+      const name = clean(b.folderName, 60);
+      if (!name) return res.status(400).json({ error: 'เลือกโฟลเดอร์ หรือพิมพ์ชื่อโฟลเดอร์ใหม่' });
+      const ex = (await q('SELECT id FROM prompt_folders WHERE user_id=$1 AND name=$2 LIMIT 1', [req.uid, name])).rows[0];
+      fid = ex ? ex.id : (await q('INSERT INTO prompt_folders(user_id, name) VALUES($1,$2) RETURNING id', [req.uid, name])).rows[0].id;
+    } else if (!(await own(req.uid, fid))) return res.status(404).json({ error: 'ไม่พบโฟลเดอร์' });
+    const data = b.data && typeof b.data === 'object' ? b.data : {};
+    if (JSON.stringify(data).length > 200000) return res.status(400).json({ error: 'ข้อมูลใหญ่เกินไป' });
+    const n = (await q('SELECT count(*)::int n FROM prompt_items WHERE user_id=$1', [req.uid])).rows[0].n;
+    if (n >= 2000) return res.status(400).json({ error: 'คลังเต็มแล้ว ลบรายการที่ไม่ใช้ก่อน' });
+    const { rows } = await q('INSERT INTO prompt_items(user_id, folder_id, kind, title, data) VALUES($1,$2,$3,$4,$5) RETURNING id',
+      [req.uid, fid, kind, clean(b.title, 120) || 'ไม่มีชื่อ', data]);
+    await q('UPDATE prompt_folders SET updated_at=now() WHERE id=$1', [fid]);
+    res.json({ id: rows[0].id, folderId: fid });
+  }));
+  app.get('/api/plib/items/:id', auth, wrap(async (req, res) => {
+    const { rows } = await q('SELECT id, folder_id, kind, title, data, created_at FROM prompt_items WHERE id=$1 AND user_id=$2', [req.params.id, req.uid]);
+    if (!rows[0]) return res.status(404).json({ error: 'ไม่พบรายการ' });
+    res.json(rows[0]);
+  }));
+  app.delete('/api/plib/items/:id', auth, wrap(async (req, res) => {
+    await q('DELETE FROM prompt_items WHERE id=$1 AND user_id=$2', [req.params.id, req.uid]);
+    res.json({ ok: true });
+  }));
+}

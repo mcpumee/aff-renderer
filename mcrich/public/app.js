@@ -443,7 +443,71 @@ function psItems(r) {
   }
   return [['JSON', JSON.stringify(r, null, 2)]];
 }
-const PS_TABS = (cur) => `<div class="chips">${cur === 'scene' ? '<button type="button" class="chip" aria-pressed="true">🎬 สร้างฉาก</button>' : '<a class="chip" href="#prompts" style="text-decoration:none;color:inherit">🎬 สร้างฉาก</a>'}${cur === 'char' ? '<button type="button" class="chip" aria-pressed="true">🧑 พรอมต์ตัวละคร</button>' : '<a class="chip" href="#prompts?tab=char" style="text-decoration:none;color:inherit">🧑 พรอมต์ตัวละคร</a>'}</div>`;
+const PS_TABS = (cur) => `<div class="chips">${[['scene', '🎬 สร้างฉาก', '#prompts'], ['char', '🧑 พรอมต์ตัวละคร', '#prompts?tab=char'], ['lib', '📁 โฟลเดอร์', '#prompts?tab=lib']].map(([k, l, h]) => (cur === k ? `<button type="button" class="chip" aria-pressed="true">${l}</button>` : `<a class="chip" href="${h}" style="text-decoration:none;color:inherit">${l}</a>`)).join('')}</div>`;
+// ---------- คลังพรอมต์: โฟลเดอร์ (เช่น ชื่อละคร) → หมวด ฉาก / ตัวละคร / (อนาคต) ----------
+const PLIB_K = [['scene', '🎬 ฉาก', 1], ['char', '🧑 ตัวละคร', 1], ['vehicle', '🚗 ยานพาหนะ', 0], ['tool', '🔧 เครื่องมือ', 0], ['weapon', '🗡️ อาวุธ', 0], ['household', '🛋️ ของใช้ในบ้าน', 0]];
+let PLIB_LAST = 0;
+async function plibSave(kind, title, data) {
+  let folders = [];
+  try { folders = (await api('api/plib')).folders; } catch (e) { return toast(e.message); }
+  const bg = document.createElement('div'); bg.className = 'sheet-bg';
+  const def = folders.find((f) => String(f.id) === String(PLIB_LAST)) ? PLIB_LAST : folders[0]?.id || '';
+  bg.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="บันทึกลงโฟลเดอร์"><span class="grab" aria-hidden="true"></span>
+    <b style="font-size:18px">📁 บันทึกลงโฟลเดอร์</b>
+    <label class="f" for="plt">ชื่อรายการ<input id="plt" type="text" maxlength="120" value="${esc(title)}"></label>
+    <label class="f" for="plf">โฟลเดอร์<select id="plf">${folders.map((f) => `<option value="${f.id}"${String(f.id) === String(def) ? ' selected' : ''}>${esc(f.name)}</option>`).join('')}<option value=""${folders.length ? '' : ' selected'}>+ สร้างโฟลเดอร์ใหม่</option></select></label>
+    <label class="f" for="pln" id="plnw" ${folders.length ? 'hidden' : ''}>ชื่อโฟลเดอร์ใหม่<input id="pln" type="text" maxlength="60" placeholder="เช่น ละคร รักๆ"></label>
+    <button type="button" class="btn" id="plok">บันทึก</button><button type="button" class="btn ghost" id="plcl">ยกเลิก</button></div>`;
+  document.body.appendChild(bg);
+  const close = () => { bg.remove(); window.removeEventListener('hashchange', close); };
+  window.addEventListener('hashchange', close);
+  bg.onclick = (e) => { if (e.target === bg) close(); };
+  bg.querySelector('#plcl').onclick = close;
+  bg.querySelector('#plf').onchange = (e) => { bg.querySelector('#plnw').hidden = !!e.target.value; if (!e.target.value) bg.querySelector('#pln').focus(); };
+  bg.querySelector('#plok').onclick = async (e) => {
+    const b = e.currentTarget; const fid = bg.querySelector('#plf').value; const name = bg.querySelector('#pln').value.trim();
+    if (!fid && !name) return toast('พิมพ์ชื่อโฟลเดอร์ใหม่');
+    b.disabled = true;
+    try { const x = await api('api/plib/items', { method: 'POST', body: { kind, title: bg.querySelector('#plt').value, data, folderId: fid ? Number(fid) : 0, folderName: name } }); PLIB_LAST = x.folderId; close(); toast('บันทึกลงโฟลเดอร์แล้ว'); }
+    catch (x) { b.disabled = false; toast(x.message); }
+  };
+}
+function plibOpen(it) {
+  if (it.kind === 'scene') { PS.res = it.data; PS.rtab = 'prompts'; PS.mode = it.data?.scene_metadata?.mode === 'write' ? 'write' : PS.mode; go('prompts'); setTimeout(() => $('#pscall')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 150); return; }
+  if (it.kind === 'char') {
+    const d = it.data || {};
+    AVCP = { ...AVCP, ...(d.fields || {}), other: d.other || {}, result: d.base || '', picks: Array.isArray(d.picks) ? d.picks : [] };
+    PS_TOCHAR = true; go('avatars?from=prompts'); setTimeout(() => $('#cpout')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 400);
+  }
+}
+async function plibView(q) {
+  const fid = q.get('f'); const kind = PLIB_K.some(([k, , on]) => k === q.get('k') && on) ? q.get('k') : 'scene';
+  if (!fid) {
+    const { folders } = await api('api/plib');
+    app.innerHTML = `${topbar('Prompt Studio', 'home')}<main>${PS_TABS('lib')}
+      <section class="card"><b>โฟลเดอร์ของฉัน</b><span class="muted">เก็บฉากและตัวละครแยกตามเรื่อง เปิดกลับมาใช้ซ้ำได้ทุกเมื่อ · บันทึกได้จากปุ่ม 📁 หลังสร้างพรอมต์</span></section>
+      <div class="grid2"><input id="nfn" type="text" maxlength="60" placeholder="ชื่อโฟลเดอร์ เช่น ละคร รักๆ"><button type="button" class="btn" id="nfb">+ สร้างโฟลเดอร์</button></div>
+      ${folders.length ? `<div class="list">${folders.map((f) => { const c = f.counts || {}; return `<a href="#prompts?tab=lib&f=${f.id}"><span><b>📁 ${esc(f.name)}</b><br><span class="muted">ฉาก ${c.scene || 0} · ตัวละคร ${c.char || 0}</span></span><span aria-hidden="true">›</span></a>`; }).join('')}</div>`
+        : '<section class="card"><b>ยังไม่มีโฟลเดอร์</b><span class="muted">สร้างโฟลเดอร์แรกด้านบน หรือกดบันทึกหลังสร้างพรอมต์</span></section>'}
+    </main>${nav('profile')}`;
+    $('#nfb').onclick = async () => { const n = $('#nfn').value.trim(); if (!n) return toast('พิมพ์ชื่อโฟลเดอร์'); try { const f = await api('api/plib/folders', { method: 'POST', body: { name: n } }); go(`prompts?tab=lib&f=${f.id}`); } catch (e) { toast(e.message); } };
+    return;
+  }
+  const { folder, items } = await api(`api/plib/folders/${encodeURIComponent(fid)}/items?kind=${kind}`);
+  const kl = PLIB_K.find(([k]) => k === kind)[1];
+  app.innerHTML = `${topbar(`📁 ${folder.name}`, 'prompts?tab=lib')}<main>${PS_TABS('lib')}
+    <div class="grid3" role="group" aria-label="หมวด">${PLIB_K.map(([k, l, on]) => (on ? `<a class="btn ${k === kind ? '' : 'dark'} sm" href="#prompts?tab=lib&f=${folder.id}&k=${k}" style="text-decoration:none">${l}</a>` : `<button type="button" class="btn ghost sm" data-soon="1" style="flex-direction:column;gap:0;white-space:normal;line-height:1.25;height:auto;padding:6px 4px;opacity:.75"><span>${l}</span><span class="muted" style="font-size:11px">เร็วๆ นี้</span></button>`)).join('')}</div>
+    <div class="row between"><h2>${kl} (${items.length})</h2><a class="btn ghost sm" href="${kind === 'char' ? '#prompts?tab=char' : '#prompts'}">+ สร้างใหม่</a></div>
+    ${items.length ? `<div class="list">${items.map((it) => `<div style="display:flex;align-items:center;gap:8px"><button type="button" class="card" data-open="${it.id}" style="flex:1;text-align:left;padding:12px;gap:2px;cursor:pointer"><b style="font-size:15px">${esc(it.title)}</b><span class="muted" style="font-size:12px">${new Date(it.created_at).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' })} · แตะเพื่อเปิดใช้</span></button><button type="button" class="btn ghost sm" data-del="${it.id}" aria-label="ลบ">ลบ</button></div>`).join('')}</div>`
+      : `<section class="card"><b>ยังไม่มี${kl.replace(/^\S+\s/, '')}ในโฟลเดอร์นี้</b><span class="muted">สร้างแล้วกด 📁 บันทึกลงโฟลเดอร์ เลือกโฟลเดอร์ "${esc(folder.name)}"</span></section>`}
+    <div class="grid2"><button type="button" class="btn dark" id="frn">เปลี่ยนชื่อโฟลเดอร์</button><button type="button" class="btn ghost" id="fdl">ลบโฟลเดอร์</button></div>
+  </main>${nav('profile')}`;
+  app.querySelectorAll('[data-soon]').forEach((b) => b.onclick = () => toast('หมวดนี้กำลังพัฒนา เร็วๆ นี้'));
+  app.querySelectorAll('[data-open]').forEach((b) => b.onclick = async () => { try { plibOpen(await api(`api/plib/items/${b.dataset.open}`)); } catch (e) { toast(e.message); } });
+  app.querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => { if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'ยืนยันลบ'; return; } try { await api(`api/plib/items/${b.dataset.del}`, { method: 'DELETE' }); plibView(q); } catch (e) { toast(e.message); } });
+  $('#frn').onclick = async () => { const n = prompt('ชื่อโฟลเดอร์ใหม่', folder.name); if (!n || !n.trim()) return; try { await api(`api/plib/folders/${folder.id}`, { method: 'PATCH', body: { name: n } }); plibView(q); } catch (e) { toast(e.message); } };
+  $('#fdl').onclick = async (e) => { const b = e.currentTarget; if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = `แตะอีกครั้ง: ลบโฟลเดอร์และทุกรายการข้างใน`; return; } try { await api(`api/plib/folders/${folder.id}`, { method: 'DELETE' }); toast('ลบโฟลเดอร์แล้ว'); go('prompts?tab=lib'); } catch (x) { toast(x.message); } };
+}
 function psWriteForm() {
   const W = PS.W;
   const sel = (k) => { const [t, opts] = PSW[k]; const oth = PS.WO[k] || (W[k] && !opts.some(([v]) => v === W[k]));
@@ -462,7 +526,8 @@ function psWriteForm() {
     <section style="display:flex;flex-direction:column;gap:8px"><h2>สัดส่วนภาพ</h2>${ch('ratio', [['9:16', '9:16 แนวตั้ง'], ['16:9', '16:9 แนวนอน'], ['1:1', '1:1 จัตุรัส']])}</section>`;
 }
 function promptsView(qs) {
-  const q = new URLSearchParams(qs || ''); if (q.get('tab')) PS.tab = q.get('tab');
+  const q = new URLSearchParams(qs || ''); PS.tab = q.get('tab') || 'scene';
+  if (PS.tab === 'lib') return plibView(q).catch((e) => toast(e.message));
   if (PS.tab === 'char') { PS_TOCHAR = true; PS.tab = 'scene'; return go('avatars?from=prompts'); }
   const r = PS.res;
   const chips = (k, opts) => `<div class="chips">${opts.map(([v, l]) => `<button type="button" class="chip" data-ps="${k}" data-v="${v}" aria-pressed="${PS[k] === v}">${l}</button>`).join('')}</div>`;
@@ -482,6 +547,7 @@ function promptsView(qs) {
       <div class="row between" style="flex-wrap:wrap;gap:6px"><b>${esc(r.scene_analysis.summary || 'ผลวิเคราะห์').slice(0, 90)}</b><span class="muted" style="font-size:12px">${esc(SCTYPE[r.scene_analysis.scene_type] || '')} · ${esc(r.technical.aspect_ratio)} · ${esc(r.scene_metadata.mode === 'write' ? 'เขียนเอง' : (PS_PUR.find(([v]) => v === r.scene_metadata.purpose) || [])[1] || '')}</span></div>
       <div class="chips">${[['analysis', 'Analysis'], ['prompts', 'Prompts'], ['production', 'Production'], ['json', 'JSON']].map(([v, l]) => `<button type="button" class="chip" data-rt="${v}" aria-pressed="${PS.rtab === v}">${l}</button>`).join('')}</div>
       <div class="grid2"><button type="button" class="btn dark" id="pscall">📋 คัดลอกทั้งหมด</button><button type="button" class="btn dark" id="psjson">⬇️ ดาวน์โหลด JSON</button></div>
+      <button type="button" class="btn" id="pssave">📁 บันทึกลงโฟลเดอร์</button>
       ${items.map(([l, v], i) => `<div class="card" style="padding:12px;gap:6px;background:var(--s2)"><div class="row between"><b style="font-size:14px">${esc(l)}</b>${PS.rtab === 'analysis' ? '' : `<button type="button" class="btn ghost sm" data-pc="${i}">คัดลอก</button>`}</div><div style="white-space:pre-wrap;font-size:13px;line-height:1.5;${PS.rtab === 'analysis' ? '' : 'font-family:ui-monospace,monospace;'}${PS.rtab === 'json' ? 'max-height:420px;overflow:auto;' : ''}">${esc(v)}</div></div>`).join('')}
     </section>` : ''}
   </main>${nav('profile')}`;
@@ -494,6 +560,7 @@ function promptsView(qs) {
   app.querySelectorAll('[data-rt]').forEach((b) => b.onclick = () => { PS.note = $('#psn').value; PS.rtab = b.dataset.rt; promptsView(); });
   app.querySelectorAll('[data-pc]').forEach((b) => b.onclick = () => copyTxt(items[Number(b.dataset.pc)][1]));
   const ca = $('#pscall'); if (ca) ca.onclick = () => copyTxt(items.map(([l, v]) => `## ${l}\n${v}`).join('\n\n'));
+  const svb = $('#pssave'); if (svb) svb.onclick = () => plibSave('scene', (r.scene_analysis.summary || 'ฉาก').slice(0, 80), r);
   const dj = $('#psjson'); if (dj) dj.onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(r, null, 2)], { type: 'application/json' })); a.download = `scene-prompt-${Date.now()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); };
   $('#psgo').onclick = async () => {
     const wr = PS.mode === 'write';
@@ -577,6 +644,7 @@ function drawAvatars(qs) {
         <span class="muted" style="font-size:12px">เลือกแล้ว ${C.picks.length} ภาพ · 1 มุม = 1 พรอมต์ (พรอมต์หลัก + มุมกล้อง) ใช้สร้างภาพทีละภาพ</span></section>
       <section class="card" style="gap:8px"><b>Prompt ตัวละคร${C.picks.length > 1 ? ` (${C.picks.length} ภาพ)` : ''}</b><textarea id="cpout" rows="12" readonly style="font-family:ui-monospace,monospace;font-size:13px">${esc(cpOut(C))}</textarea>
         <div class="grid2"><button type="button" class="btn dark" id="cpcopy">📋 คัดลอก Prompt</button><button type="button" class="btn" id="cpsave">💾 บันทึกเป็นตัวละคร (${r.designPrice} ดาว)</button></div>
+        <button type="button" class="btn dark" id="cpfold">📁 บันทึกพรอมต์ลงโฟลเดอร์ (ฟรี)</button>
         <span class="muted" style="font-size:12px">บันทึกเป็นตัวละคร = AI วาดภาพตัวละครจากพรอมต์นี้ 2 แบบให้เลือก แล้วเก็บไว้ใช้ซ้ำทุกฉาก/ทุกงาน</span></section>` : ''}`;
   } else if (AVD.tab === 'design' && AVD.cands) {
     body = `<h2>เลือก 1 แบบที่ชอบ</h2><div class="avgrid">${AVD.cands.map((c, i) => `<button type="button" class="avcard" data-pick="${i}" aria-pressed="${AVD.pick === i}"><img src="${c.url}" alt="ตัวเลือก ${i + 1}"></button>`).join('')}</div>
@@ -631,6 +699,9 @@ function drawAvatars(qs) {
     try { const x = await api('api/avatars/charprompt', { method: 'POST', body: { fields: cpFields() } }); AVCP.result = x.base || x.prompt; drawAvatars(qs); setTimeout(() => $('#cpout')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50); }
     catch (e) { toast(e.message); cpg.disabled = false; cpg.textContent = 'สร้าง Prompt'; }
   };
+  const cpf = $('#cpfold'); if (cpf) cpf.onclick = () => { cpKeep(); const { result, other, ...fields } = AVCP;
+    const gl = { man: 'ชาย', woman: 'หญิง', lgbtq: 'LGBTQ' }[fields.gender] || '';
+    plibSave('char', `ตัวละคร ${gl} ${fields.age} ปี`, { fields, other, base: result, picks: AVCP.picks }); };
   const cpc = $('#cpcopy'); if (cpc) cpc.onclick = () => {
     const t = cpOut(AVCP);
     if (navigator.clipboard) navigator.clipboard.writeText(t).then(() => toast('คัดลอก Prompt แล้ว')).catch(() => { const o = $('#cpout'); o.select(); document.execCommand('copy'); toast('คัดลอก Prompt แล้ว'); });

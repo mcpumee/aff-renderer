@@ -1359,13 +1359,23 @@ ${text ? `ข้อความที่ผู้ใช้วางมา (ถ�
     height: { short: 'short', medium: 'medium height', tall: 'tall' },
     skin: { fair: 'fair', lighttan: 'light tan', tan: 'tan', dark: 'dark' },
     vibe: { calm: 'calm', tough: 'tough', mysterious: 'mysterious', cheerful: 'cheerful' },
+    // สัดส่วนหน้าอก: เฉพาะผู้หญิง 18+ · แต่งกายมิดชิด ไม่โป๊
+    bust: { auto: '', small: 'small bust', medium: 'medium bust', large: 'full, large bust', xl: 'very large, voluptuous bust (believable proportions)' },
+    // รูปแบบภาพ
+    shot: { sheet: 'sheet', full: 'full', half: 'half', face: 'face' },
   };
+  // มุมในแผ่นอ้างอิง (เลือกได้หลายมุม)
+  const CP_VIEWS = { front: 'front view', threequarter: 'three-quarter view', left: 'left side profile', right: 'right side profile', back: 'back view', closeup: 'close-up face', expressions: 'expression sheet with 4 facial expressions (happy, sad, angry, surprised)', hands: 'detail of hands and accessories' };
   const CP_FREE = ['hairStyle', 'hairColor', 'face', 'eyes', 'brows', 'mark', 'outfit', 'colors', 'shoes', 'accessories', 'expression'];
   async function charBuild(raw) {
     const f = raw && typeof raw === 'object' ? raw : {};
     const v = (k, d) => (CP[k][f[k]] ? CP[k][f[k]] : CP[k][d]);
     const age = Math.max(1, Math.min(90, Math.round(Number(f.age) || 30)));
     const en = { style: v('style', 'real'), gender: v('gender', 'woman'), eth: v('eth', 'thai'), body: v('body', 'fit'), height: v('height', 'medium'), skin: v('skin', 'lighttan'), vibe: v('vibe', 'calm'), age };
+    en.bust = en.gender === 'woman' && age >= 18 ? v('bust', 'auto') : '';
+    en.shot = v('shot', 'sheet');
+    en.views = (Array.isArray(f.views) ? f.views : []).filter((x) => CP_VIEWS[x]).slice(0, 8);
+    if (!en.views.length) en.views = ['front', 'left', 'right', 'back', 'closeup'];
     const free = Object.fromEntries(CP_FREE.map((k) => [k, clean(f[k], 120)]));
     const all = Object.values(free).join(' ');
     const gm = guardModel({ extra: all }); if (gm && !/ผู้ใหญ่เท่านั้น/.test(gm)) return { error: gm };
@@ -1383,10 +1393,17 @@ ${text ? `ข้อความที่ผู้ใช้วางมา (ถ�
     if (age < 18 && /sexy|bikini|lingerie|nude|seductive|revealing/i.test(Object.values(en).join(' '))) return { error: 'ตัวละครอายุต่ำกว่า 18 ใส่รายละเอียดแบบนี้ไม่ได้' };
     const list = (...xs) => xs.filter(Boolean).join(', ');
     const line = (label, ...xs) => (list(...xs) ? `${label}: ${list(...xs)}.` : '');
-    const who = `A ${en.age}-year-old ${en.eth} ${age < 13 ? (en.gender === 'man' ? 'boy' : 'girl') : age < 18 ? `teenage ${en.gender === 'man' ? 'boy' : 'girl'}` : en.gender}, ${en.body}, ${en.height}, ${en.skin} skin.`;
+    const who = `A ${en.age}-year-old ${en.eth} ${age < 13 ? (en.gender === 'man' ? 'boy' : 'girl') : age < 18 ? `teenage ${en.gender === 'man' ? 'boy' : 'girl'}` : en.gender}, ${en.body}${en.bust ? ` with a ${en.bust}` : ''}, ${en.height}, ${en.skin} skin.${en.bust ? ' Fully clothed, tasteful.' : ''}`;
     const look = [line('Hair', en.hairStyle, en.hairColor), line('Face', en.face, en.eyes, en.brows, en.mark), line('Wearing', en.outfit, en.colors, en.shoes, en.accessories)].filter(Boolean).join('\n');
     const vibe = `Personality vibe: ${en.vibe}${en.expression ? `, expression: ${en.expression}` : ''}.`;
-    const sheet = `Character reference sheet, ${en.style} style.\n${who}\n${look}\n${vibe}\nFull body front view, side view, back view, plus close-up face.\nNeutral background, soft studio lighting, consistent character design, high detail.`;
+    const FRAME = {
+      sheet: `Character reference sheet, ${en.style} style.`,
+      full: `Full-body character portrait, ${en.style} style, head to toe visible.`,
+      half: `Half-body character portrait, ${en.style} style, from head to waist.`,
+      face: `Close-up face portrait, ${en.style} style, head and shoulders, detailed facial features.`,
+    }[en.shot];
+    const viewsLine = en.shot === 'sheet' ? `Views on one sheet: ${en.views.map((x) => CP_VIEWS[x]).join(', ')}; same character in every view, full body where applicable.` : 'Facing the camera, eye level.';
+    const sheet = `${FRAME}\n${who}\n${look}\n${vibe}\n${viewsLine}\nNeutral background, soft studio lighting, consistent character design, high detail.`;
     const portrait = `${en.style} style character portrait, vertical 9:16.\n${who}\n${look}\n${vibe}${age < 18 ? ' Wholesome, family-friendly, age-appropriate clothing.' : ''}\nHead to mid-thigh, facing the camera, face large and clear, mouth gently closed.\nNeutral soft-grey studio background, soft even studio lighting, high detail. Fictional person, not a celebrity. No text, no logo, no watermark.`;
     return { en, sheet: sheet.replace(/\n{2,}/g, '\n'), portrait: portrait.replace(/\n{2,}/g, '\n'), age };
   }

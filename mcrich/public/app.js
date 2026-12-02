@@ -408,7 +408,7 @@ const AV_LABEL = {
 let AVD = null;
 async function avatarsView(qs) { await loadAvatars(); drawAvatars(qs); }
 // ฟอร์ม Prompt ตัวละคร (EN) — ค่าเก็บเป็นรหัส ระบบแปลงเป็นอังกฤษ
-let AVCP = { style: 'real', gender: 'woman', age: 30, eth: 'thai', body: 'fit', height: 'medium', skin: 'lighttan', vibe: 'calm', result: '' };
+let AVCP = { style: 'real', gender: 'woman', age: 30, eth: 'thai', body: 'fit', bust: 'auto', height: 'medium', skin: 'lighttan', vibe: 'calm', shot: 'sheet', views: ['front', 'left', 'right', 'back', 'closeup'], result: '' };
 function drawAvatars(qs) {
   const from = new URLSearchParams(qs || '').get('from');
   const r = AVOPT;
@@ -432,6 +432,7 @@ function drawAvatars(qs) {
       <label class="f" for="cp-age">อายุ (ปี)<input id="cp-age" type="number" inputmode="numeric" min="1" max="90" value="${esc(String(C.age))}"></label>
       ${grp('eth', 'เชื้อชาติ', [['thai', 'ไทย'], ['chinese', 'จีน'], ['caucasian', 'ฝรั่ง']])}
       ${grp('body', 'รูปร่าง', [['slim', 'ผอม'], ['fit', 'สมส่วน'], ['muscular', 'ล่ำ'], ['chubby', 'ท้วม']])}
+      ${C.gender === 'woman' && Number(C.age) >= 18 ? grp('bust', 'สัดส่วนหน้าอก', [['auto', 'ไม่ระบุ'], ['small', 'เล็ก'], ['medium', 'กลาง'], ['large', 'ใหญ่'], ['xl', 'ใหญ่มาก']]) : ''}
       ${grp('height', 'ส่วนสูง', [['short', 'เตี้ย'], ['medium', 'กลาง'], ['tall', 'สูง']])}
       ${grp('skin', 'สีผิว', [['fair', 'ขาว'], ['lighttan', 'สองสี'], ['tan', 'แทน'], ['dark', 'คล้ำ']])}
       <div class="grid2">${inp('hairStyle', 'ทรงผม', 'เช่น ผมสั้นรองทรง')}${inp('hairColor', 'สีผม', 'เช่น ดำขลับ')}</div>
@@ -441,6 +442,8 @@ function drawAvatars(qs) {
       <div class="grid2">${inp('shoes', 'รองเท้า', 'เช่น รองเท้าหนังสีดำ')}${inp('accessories', 'ของติดตัว', 'เช่น นาฬิกา แว่นกรอบบาง')}</div>
       ${grp('vibe', 'บุคลิก', [['calm', 'นิ่ง'], ['tough', 'ดุ'], ['mysterious', 'ลึกลับ'], ['cheerful', 'ร่าเริง']])}
       ${inp('expression', 'สีหน้า', 'เช่น ยิ้มมุมปาก')}
+      ${grp('shot', 'รูปแบบภาพ', [['sheet', 'แผ่นอ้างอิงหลายมุม'], ['full', 'เต็มตัว'], ['half', 'ครึ่งตัว'], ['face', 'หน้าใกล้']])}
+      ${C.shot === 'sheet' ? `<section style="display:flex;flex-direction:column;gap:8px"><h2>มุมในแผ่นอ้างอิง <span class="muted" style="font-size:13px;font-weight:400">(เลือกได้หลายมุม)</span></h2><div class="chips">${[['front', 'หน้าตรง'], ['threequarter', 'เฉียง 3/4'], ['left', 'ข้างซ้าย'], ['right', 'ข้างขวา'], ['back', 'ด้านหลัง'], ['closeup', 'ใกล้หน้า'], ['expressions', 'สีหน้า 4 แบบ'], ['hands', 'มือ/ของติดตัว']].map(([v, l]) => `<button type="button" class="chip" data-cv="${v}" aria-pressed="${C.views.includes(v)}">${l}</button>`).join('')}</div></section>` : ''}
       <button type="button" class="btn" id="cpgo">สร้าง Prompt</button>
       ${C.result ? `<section class="card" style="gap:8px"><b>Prompt ตัวละคร</b><textarea id="cpout" rows="9" readonly style="font-family:ui-monospace,monospace;font-size:13px">${esc(C.result)}</textarea>
         <div class="grid2"><button type="button" class="btn dark" id="cpcopy">📋 คัดลอก Prompt</button><button type="button" class="btn" id="cpsave">💾 บันทึกเป็นตัวละคร (${r.designPrice} ดาว)</button></div>
@@ -484,6 +487,8 @@ function drawAvatars(qs) {
   // ฟอร์ม Prompt ตัวละคร
   const cpKeep = () => { app.querySelectorAll('[data-cf]').forEach((e) => { AVCP[e.dataset.cf] = e.value; }); const ag = $('#cp-age'); if (ag) AVCP.age = ag.value; };
   app.querySelectorAll('[data-ck]').forEach((b) => b.onclick = () => { cpKeep(); AVCP[b.dataset.ck] = b.dataset.v; AVCP.result = ''; drawAvatars(qs); });
+  app.querySelectorAll('[data-cv]').forEach((b) => b.onclick = () => { cpKeep(); const v = b.dataset.cv; AVCP.views = AVCP.views.includes(v) ? AVCP.views.filter((x) => x !== v) : [...AVCP.views, v]; if (!AVCP.views.length) AVCP.views = ['front']; AVCP.result = ''; drawAvatars(qs); });
+  const ag0 = $('#cp-age'); if (ag0) ag0.onchange = () => { cpKeep(); drawAvatars(qs); };
   const cpFields = () => { const { result, ...f } = AVCP; return f; };
   const cpg = $('#cpgo'); if (cpg) cpg.onclick = async () => {
     cpKeep(); cpg.disabled = true; cpg.textContent = 'กำลังสร้าง Prompt… (แปลไทยเป็นอังกฤษ)';

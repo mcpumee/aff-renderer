@@ -1350,9 +1350,65 @@ ${text ? `ข้อความที่ผู้ใช้วางมา (ถ�
     res.sendFile(path.join(AV_DIR, n), (e) => e && res.status(404).end());
   });
   // ออกแบบ: AI วาดภาพคนเหมือนจริง 2 แบบให้เลือก (ตัดดาว · ไม่สำเร็จคืนดาว)
+  // ---------- Prompt ตัวละคร (EN): ฟอร์มไทย → ค่าอังกฤษ → พรอมต์แผ่นอ้างอิงตัวละคร (ใช้ใน Flow/AI อื่น) + บันทึกเป็นอวตารได้ ----------
+  const CP = {
+    style: { real: 'cinematic realistic', cartoon3d: '3D cartoon', anime: 'anime', blocky: 'blocky toy' },
+    gender: { man: 'man', woman: 'woman' },
+    eth: { thai: 'Thai', chinese: 'Chinese', caucasian: 'Caucasian' },
+    body: { slim: 'slim', fit: 'fit', muscular: 'muscular', chubby: 'chubby' },
+    height: { short: 'short', medium: 'medium height', tall: 'tall' },
+    skin: { fair: 'fair', lighttan: 'light tan', tan: 'tan', dark: 'dark' },
+    vibe: { calm: 'calm', tough: 'tough', mysterious: 'mysterious', cheerful: 'cheerful' },
+  };
+  const CP_FREE = ['hairStyle', 'hairColor', 'face', 'eyes', 'brows', 'mark', 'outfit', 'colors', 'shoes', 'accessories', 'expression'];
+  async function charBuild(raw) {
+    const f = raw && typeof raw === 'object' ? raw : {};
+    const v = (k, d) => (CP[k][f[k]] ? CP[k][f[k]] : CP[k][d]);
+    const age = Math.max(1, Math.min(90, Math.round(Number(f.age) || 30)));
+    const en = { style: v('style', 'real'), gender: v('gender', 'woman'), eth: v('eth', 'thai'), body: v('body', 'fit'), height: v('height', 'medium'), skin: v('skin', 'lighttan'), vibe: v('vibe', 'calm'), age };
+    const free = Object.fromEntries(CP_FREE.map((k) => [k, clean(f[k], 120)]));
+    const all = Object.values(free).join(' ');
+    const gm = guardModel({ extra: all }); if (gm && !/ผู้ใหญ่เท่านั้น/.test(gm)) return { error: gm };
+    const cX = checkContent({ extra: all }); if (cX.error) return { error: cX.error };
+    if (age < 18 && /เซ็กซี่|sexy|โป๊|บิกินี่|bikini|ชุดชั้นใน|lingerie|เปลือย|nude|ยั่ว|รัดรูป|seductive/i.test(all)) return { error: 'ตัวละครอายุต่ำกว่า 18 ใส่รายละเอียดแบบนี้ไม่ได้' };
+    // ช่องที่พิมพ์ไทย → ให้ AI แปลเป็นอังกฤษก่อนประกอบพรอมต์ (ภาษาไทยปนทำให้ AI วาดไม่แม่น)
+    const thai = CP_FREE.filter((k) => /[\u0E00-\u0E7F]/.test(free[k]));
+    if (thai.length) {
+      try {
+        const tr = await genCaptions(`แปลข้อความแต่ละช่องเป็นภาษาอังกฤษสั้นๆ สำหรับใช้บรรยายลักษณะตัวละครในพรอมต์สร้างภาพ (คงความหมายเดิม ไม่เพิ่มรายละเอียด) ตอบ JSON คีย์เดิม:\n${JSON.stringify(Object.fromEntries(thai.map((k) => [k, free[k]])))}`);
+        for (const k of thai) if (typeof tr?.[k] === 'string' && tr[k].trim()) en[k] = clean(tr[k], 160);
+      } catch (e) { log('charprompt translate fail', e.message.slice(0, 120)); return { error: 'แปลรายละเอียดเป็นอังกฤษไม่สำเร็จ ลองใหม่อีกครั้ง' }; }
+    }
+    for (const k of CP_FREE) if (!en[k]) en[k] = free[k];
+    if (age < 18 && /sexy|bikini|lingerie|nude|seductive|revealing/i.test(Object.values(en).join(' '))) return { error: 'ตัวละครอายุต่ำกว่า 18 ใส่รายละเอียดแบบนี้ไม่ได้' };
+    const list = (...xs) => xs.filter(Boolean).join(', ');
+    const line = (label, ...xs) => (list(...xs) ? `${label}: ${list(...xs)}.` : '');
+    const who = `A ${en.age}-year-old ${en.eth} ${age < 13 ? (en.gender === 'man' ? 'boy' : 'girl') : age < 18 ? `teenage ${en.gender === 'man' ? 'boy' : 'girl'}` : en.gender}, ${en.body}, ${en.height}, ${en.skin} skin.`;
+    const look = [line('Hair', en.hairStyle, en.hairColor), line('Face', en.face, en.eyes, en.brows, en.mark), line('Wearing', en.outfit, en.colors, en.shoes, en.accessories)].filter(Boolean).join('\n');
+    const vibe = `Personality vibe: ${en.vibe}${en.expression ? `, expression: ${en.expression}` : ''}.`;
+    const sheet = `Character reference sheet, ${en.style} style.\n${who}\n${look}\n${vibe}\nFull body front view, side view, back view, plus close-up face.\nNeutral background, soft studio lighting, consistent character design, high detail.`;
+    const portrait = `${en.style} style character portrait, vertical 9:16.\n${who}\n${look}\n${vibe}${age < 18 ? ' Wholesome, family-friendly, age-appropriate clothing.' : ''}\nHead to mid-thigh, facing the camera, face large and clear, mouth gently closed.\nNeutral soft-grey studio background, soft even studio lighting, high detail. Fictional person, not a celebrity. No text, no logo, no watermark.`;
+    return { en, sheet: sheet.replace(/\n{2,}/g, '\n'), portrait: portrait.replace(/\n{2,}/g, '\n'), age };
+  }
+  app.post('/api/avatars/charprompt', auth, wrap(async (req, res) => {
+    const cb = await charBuild(req.body?.fields);
+    if (cb.error) return res.status(400).json({ error: cb.error });
+    res.json({ prompt: cb.sheet, en: cb.en });
+  }));
   app.post('/api/avatars/design', auth, wrap(async (req, res) => {
     if (!KEY()) return res.status(503).json({ error: 'ระบบสร้างภาพกำลังตั้งค่า' });
     const b = req.body || {};
+    // จากฟอร์ม Prompt ตัวละคร (EN): ใช้พรอมต์ที่ประกอบจากฟอร์ม (สร้างใหม่ฝั่งระบบ ไม่รับพรอมต์ดิบจากเครื่องลูกค้า)
+    let charB = null;
+    if (b.charFields) {
+      charB = await charBuild(b.charFields);
+      if (charB.error) return res.status(400).json({ error: charB.error });
+      const A = charB.age;
+      b.gender = charB.en.gender === 'man' ? 'male' : 'female';
+      b.age = A < 2 ? '0' : A < 6 ? '3' : A < 13 ? '7' : A < 18 ? '15' : A < 20 ? '18' : A < 30 ? '20' : A < 40 ? '30' : A < 50 ? '40' : A < 60 ? '50' : '60';
+      b.art = { 'cinematic realistic': 'real', anime: 'anime' }[charB.en.style] || '3d';
+      b.extra = ''; b.sexy = 'no'; b.outfit = 'casual'; b.bg = 'studio'; b.body = 'normal';
+    }
     const pick = (k, d) => (AV_OPT[k][b[k]] ? b[k] : d);
     const ART = { real: '', anime: 'Japanese anime character portrait illustration, clean line art, cel shading. ', '3d': 'High-end 3D animated film character render, stylized but detailed. ', paint: 'Cinematic digital painting portrait. ' };
     const art = ART[b.art] !== undefined ? b.art : 'real';
@@ -1391,10 +1447,12 @@ ${text ? `ข้อความที่ผู้ใช้วางมา (ถ�
     const wear = !minor && sp.gender === 'male' && MALE_WEAR[sp.outfit] ? MALE_WEAR[sp.outfit] : minor ? (sp.outfit === 'business' || sp.outfit === 'doctor' || sp.outfit === 'chef' ? `a child-size ${AV_OPT.outfit[sp.outfit].replace(/^an? /, '')}` : 'modest, age-appropriate everyday clothes') : AV_OPT.outfit[sp.outfit];
     const bodyTxt = (sp.body !== 'normal' ? `, ${AV_OPT.body[sp.body]}` : '') + (sp.bust !== 'auto' ? `, ${AV_OPT.bust[sp.bust]} (${sp.bust === 'xl' ? 'believable, not cartoonish' : 'natural proportions'}, fully covered by the outfit)` : '');
     const showBody = !minor && (sp.body !== 'normal' || ADULT_ONLY.includes(sp.outfit) || sp.sexy === 'yes');
-    const prompt = `${ART[art]}${art === 'real' ? 'Ultra-realistic professional portrait photograph' : 'Character portrait'} of ${who}${bodyTxt}, ${AV_OPT.hair[sp.hair]}, wearing ${wear}, ${AV_OPT.mood[sp.mood]}, looking straight into the camera${sp.mood === 'hyper' ? '' : ' with mouth gently closed'}.${minor ? ' Wholesome, family-friendly portrait.' : sp.sexy === 'yes' ? ` ${AV_OPT.sexy.yes}` : ''}
+    const prompt0 = `${ART[art]}${art === 'real' ? 'Ultra-realistic professional portrait photograph' : 'Character portrait'} of ${who}${bodyTxt}, ${AV_OPT.hair[sp.hair]}, wearing ${wear}, ${AV_OPT.mood[sp.mood]}, looking straight into the camera${sp.mood === 'hyper' ? '' : ' with mouth gently closed'}.${minor ? ' Wholesome, family-friendly portrait.' : sp.sexy === 'yes' ? ` ${AV_OPT.sexy.yes}` : ''}
 Framing: vertical 9:16, ${showBody ? 'three-quarter body from head to mid-thigh so the body type and outfit are visible, face still clear and sharp' : 'head and upper body centered, shoulders visible, face large and clear'}, eye level, camera about ${showBody ? '2' : '1'} meter${showBody ? 's' : ''} away.
 Background: ${AV_OPT.bg[sp.bg]}.${sp.extra ? `\nExtra details: ${sp.extra}` : ''}
 ${art === 'real' ? 'Lighting: soft even key light, natural skin texture with pores, sharp focus on the eyes, shot on a full-frame camera, 50mm lens.' : 'Lighting: soft even studio light, clear readable face, consistent character design.'} Fictional person, not a celebrity. No text, no logo, no watermark, no hands covering the face, no sunglasses.`;
+    const prompt = charB ? charB.portrait : prompt0;
+    if (charB) Object.assign(sp, { charPrompt: charB.sheet, charEn: charB.en, persona: charB.en.vibe, ageYears: charB.age });
     const model = MODEL_OVERRIDE || TIERS[1].model;
     const out = await Promise.all([0, 1].map(async (i) => {
       try {
@@ -1475,6 +1533,8 @@ ${art === 'real' ? 'Lighting: soft even key light, natural skin texture with por
   const voiceLabel = (id) => V.VOICES.find((v) => v.id === id) || V.EL_VOICES?.find((v) => v.id === id) || null;
   const specText = (a) => {
     const s = a.spec || {}; const pick = (k) => (s[k] && AV_OPT[k]?.[s[k]]) || '';
+    if (s.charEn) { const e = s.charEn; const j = (...x) => x.filter(Boolean).join(', ');
+      return { age: `${e.age} years old`, look: e.eth, body: j(e.body, e.height, `${e.skin} skin`), hair: j(e.hairStyle, e.hairColor), outfit: j(e.outfit, e.colors, e.shoes, e.accessories), mood: e.expression || '', bust: '', extra: j(e.face, e.eyes, e.brows, e.mark), style: { 'cinematic realistic': 'real', anime: 'anime', '3D cartoon': '3d', 'blocky toy': 'blocky' }[e.style] || 'real', persona: clean(s.persona, 500) }; }
     const age = pick('age').replace('her/his', a.gender === 'male' ? 'his' : 'her');
     return { age, look: pick('look'), body: pick('body'), hair: pick('hair'), outfit: pick('outfit'), mood: pick('mood'), bust: pick('bust'), extra: clean(s.extra, 200), style: s.style || 'real', persona: clean(s.persona, 500) };
   };
@@ -1503,8 +1563,8 @@ ${art === 'real' ? 'Lighting: soft even key light, natural skin texture with por
     if (!textOnly && fs.existsSync(vfile)) files.push({ name: `${nm}/${nm}-ตัวอย่างเสียง.mp3`, data: fs.readFileSync(vfile) });
     const t = specText(a); const he = a.gender === 'male';
     const sexEn = he ? 'man' : 'woman';
-    const styleEn = { real: 'photorealistic', anime: 'anime style', '3d': '3D animated style', cartoon: 'cartoon style' }[t.style] || 'photorealistic';
-    const enPrompt = [`Character "${a.name}": a ${styleEn} ${[t.look, sexEn].filter(Boolean).join(' ')}${t.age ? ` ${t.age}` : ''}`,
+    const styleEn = { real: 'photorealistic', anime: 'anime style', '3d': '3D animated style', cartoon: 'cartoon style', blocky: 'blocky toy style' }[t.style] || 'photorealistic';
+    const enPrompt = a.spec?.charPrompt ? `Character "${a.name}":\n${a.spec.charPrompt}` : [`Character "${a.name}": a ${styleEn} ${[t.look, sexEn].filter(Boolean).join(' ')}${t.age ? ` ${t.age}` : ''}`,
       t.body && `with ${t.body}`, t.bust && `and ${t.bust}`, t.hair && `${t.hair}`, t.outfit && `wearing ${t.outfit}`, t.mood && `usually with a ${t.mood}`, t.extra].filter(Boolean).join(', ') + '.';
     const txt = `สคริปต์ตัวละคร: ${a.name}
 สร้างจาก Mc Rich · ${new Date().toISOString().slice(0, 10)}
@@ -1513,7 +1573,7 @@ ${art === 'real' ? 'Lighting: soft even key light, natural skin texture with por
 ข้อมูลตัวละคร
 - ชื่อ: ${a.name}
 - เพศ: ${he ? 'ชาย' : 'หญิง'}
-- อายุ: ${t.age || '-'}
+- อายุ: ${a.spec?.ageYears ? `${a.spec.ageYears} ปี` : t.age || '-'}
 - หน้าตา/เชื้อสาย: ${t.look || '-'}
 - รูปร่าง: ${t.body || '-'}
 - ทรงผม: ${t.hair || '-'}

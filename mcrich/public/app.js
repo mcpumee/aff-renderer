@@ -407,12 +407,14 @@ const AV_LABEL = {
 };
 let AVD = null;
 async function avatarsView(qs) { await loadAvatars(); drawAvatars(qs); }
+// ฟอร์ม Prompt ตัวละคร (EN) — ค่าเก็บเป็นรหัส ระบบแปลงเป็นอังกฤษ
+let AVCP = { style: 'real', gender: 'woman', age: 30, eth: 'thai', body: 'fit', height: 'medium', skin: 'lighttan', vibe: 'calm', result: '' };
 function drawAvatars(qs) {
   const from = new URLSearchParams(qs || '').get('from');
   const r = AVOPT;
   AVD = AVD || { gender: 'female', age: '30', look: 'thai', hair: 'long', outfit: 'smart', body: 'normal', bg: 'studio', mood: 'smile', extra: '', cands: null, spec: null, tab: AVS.length ? 'list' : 'design' };
   const back = from === 'create' ? 'create' : from === 'film' ? 'film?new=1' : from === 'filmpart' && FPART ? (FPART.editN ? `film?id=${FPART.id}&editp=${FPART.editN}` : `film?id=${FPART.id}&addp=${FPART.E}`) : 'profile';
-  const tabs = `<div class="chips"><button type="button" class="chip" data-tab="list" aria-pressed="${AVD.tab === 'list'}">อวตารของฉัน (${AVS.length})</button><button type="button" class="chip" data-tab="design" aria-pressed="${AVD.tab === 'design'}">ออกแบบใหม่</button><button type="button" class="chip" data-tab="upload" aria-pressed="${AVD.tab === 'upload'}">ใช้รูปตัวเอง</button></div>`;
+  const tabs = `<div class="chips"><button type="button" class="chip" data-tab="list" aria-pressed="${AVD.tab === 'list'}">อวตารของฉัน (${AVS.length})</button><button type="button" class="chip" data-tab="design" aria-pressed="${AVD.tab === 'design'}">ออกแบบใหม่</button><button type="button" class="chip" data-tab="upload" aria-pressed="${AVD.tab === 'upload'}">ใช้รูปตัวเอง</button><button type="button" class="chip" data-tab="cprompt" aria-pressed="${AVD.tab === 'cprompt'}">สร้าง Prompt ตัวละคร (EN)</button></div>`;
   let body = '';
   if (AVD.tab === 'list') {
     body = AVS.length ? `<div class="avgrid">${AVS.map((a) => `<div class="avcard"><img src="${a.img}" alt="" loading="lazy"><b>${esc(a.name)}</b>
@@ -420,6 +422,29 @@ function drawAvatars(qs) {
         <div class="row" style="gap:6px"><button type="button" class="btn ghost sm" data-ren="${a.id}">แก้ชื่อ</button><button type="button" class="btn ghost sm" data-exp="${a.id}">ส่งออก</button><button type="button" class="btn ghost sm" data-del="${a.id}">ลบ</button></div></div>`).join('')}</div>
         ${from === 'create' ? '<a class="btn" href="#create">กลับไปสร้างวิดีโอ</a>' : '<a class="btn" href="#create?style=v_avatar">สร้างวิดีโออวตาร</a>'}`
       : '<section class="card"><b>ยังไม่มีอวตาร</b><span class="muted">กด "ออกแบบใหม่" หรือ "ใช้รูปตัวเอง"</span></section>';
+  } else if (AVD.tab === 'cprompt') {
+    const C = AVCP;
+    const grp = (k, t, opts) => `<section style="display:flex;flex-direction:column;gap:8px"><h2>${t}</h2><div class="chips">${opts.map(([v, l]) => `<button type="button" class="chip" data-ck="${k}" data-v="${v}" aria-pressed="${C[k] === v}">${l}</button>`).join('')}</div></section>`;
+    const inp = (k, t, ph) => `<label class="f" for="cp-${k}">${t}<input id="cp-${k}" data-cf="${k}" type="text" maxlength="120" value="${esc(C[k] || '')}" placeholder="${ph}"></label>`;
+    body = `<section class="card"><b>สร้าง Prompt ตัวละคร (ภาษาอังกฤษ)</b><span class="muted">กรอกเป็นภาษาไทยได้ ระบบแปลเป็นอังกฤษให้ · ได้พรอมต์แผ่นอ้างอิงตัวละคร (หน้า ข้าง หลัง ใกล้หน้า) เอาไปใช้ใน Google Flow / AI อื่น หรือบันทึกเป็นตัวละครใช้ซ้ำทุกฉาก</span></section>
+      ${grp('style', 'สไตล์ภาพ', [['real', 'สมจริง'], ['cartoon3d', 'การ์ตูน 3D'], ['anime', 'อนิเมะ'], ['blocky', 'ตัวบล็อก']])}
+      ${grp('gender', 'เพศ', [['man', 'ชาย'], ['woman', 'หญิง']])}
+      <label class="f" for="cp-age">อายุ (ปี)<input id="cp-age" type="number" inputmode="numeric" min="1" max="90" value="${esc(String(C.age))}"></label>
+      ${grp('eth', 'เชื้อชาติ', [['thai', 'ไทย'], ['chinese', 'จีน'], ['caucasian', 'ฝรั่ง']])}
+      ${grp('body', 'รูปร่าง', [['slim', 'ผอม'], ['fit', 'สมส่วน'], ['muscular', 'ล่ำ'], ['chubby', 'ท้วม']])}
+      ${grp('height', 'ส่วนสูง', [['short', 'เตี้ย'], ['medium', 'กลาง'], ['tall', 'สูง']])}
+      ${grp('skin', 'สีผิว', [['fair', 'ขาว'], ['lighttan', 'สองสี'], ['tan', 'แทน'], ['dark', 'คล้ำ']])}
+      <div class="grid2">${inp('hairStyle', 'ทรงผม', 'เช่น ผมสั้นรองทรง')}${inp('hairColor', 'สีผม', 'เช่น ดำขลับ')}</div>
+      <div class="grid2">${inp('face', 'หน้า', 'เช่น หน้ารูปไข่ คางเรียว')}${inp('eyes', 'ตา', 'เช่น ตาชั้นเดียว คม')}</div>
+      <div class="grid2">${inp('brows', 'คิ้ว', 'เช่น คิ้วหนา')}${inp('mark', 'จุดเด่น', 'เช่น ไฝใต้ตาซ้าย')}</div>
+      <div class="grid2">${inp('outfit', 'ชุด', 'เช่น เสื้อเชิ้ตขาว กางเกงสแล็ค')}${inp('colors', 'โทนสี', 'เช่น ขาว-กรมท่า')}</div>
+      <div class="grid2">${inp('shoes', 'รองเท้า', 'เช่น รองเท้าหนังสีดำ')}${inp('accessories', 'ของติดตัว', 'เช่น นาฬิกา แว่นกรอบบาง')}</div>
+      ${grp('vibe', 'บุคลิก', [['calm', 'นิ่ง'], ['tough', 'ดุ'], ['mysterious', 'ลึกลับ'], ['cheerful', 'ร่าเริง']])}
+      ${inp('expression', 'สีหน้า', 'เช่น ยิ้มมุมปาก')}
+      <button type="button" class="btn" id="cpgo">สร้าง Prompt</button>
+      ${C.result ? `<section class="card" style="gap:8px"><b>Prompt ตัวละคร</b><textarea id="cpout" rows="9" readonly style="font-family:ui-monospace,monospace;font-size:13px">${esc(C.result)}</textarea>
+        <div class="grid2"><button type="button" class="btn dark" id="cpcopy">📋 คัดลอก Prompt</button><button type="button" class="btn" id="cpsave">💾 บันทึกเป็นตัวละคร (${r.designPrice} ดาว)</button></div>
+        <span class="muted" style="font-size:12px">บันทึกเป็นตัวละคร = AI วาดภาพตัวละครจากพรอมต์นี้ 2 แบบให้เลือก แล้วเก็บไว้ใช้ซ้ำทุกฉาก/ทุกงาน</span></section>` : ''}`;
   } else if (AVD.tab === 'design' && AVD.cands) {
     body = `<h2>เลือก 1 แบบที่ชอบ</h2><div class="avgrid">${AVD.cands.map((c, i) => `<button type="button" class="avcard" data-pick="${i}" aria-pressed="${AVD.pick === i}"><img src="${c.url}" alt="ตัวเลือก ${i + 1}"></button>`).join('')}</div>
       <label class="f" for="avname">ตั้งชื่ออวตาร<input id="avname" type="text" maxlength="40" placeholder="เช่น น้องมิน พรีเซนเตอร์" value="${esc(AVD.name || '')}"></label>
@@ -456,6 +481,25 @@ function drawAvatars(qs) {
   }
   app.innerHTML = `${topbar('อวตารของฉัน', back)}<main>${tabs}${body}</main>${nav('profile')}`;
   app.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => { AVD.tab = b.dataset.tab; drawAvatars(qs); });
+  // ฟอร์ม Prompt ตัวละคร
+  const cpKeep = () => { app.querySelectorAll('[data-cf]').forEach((e) => { AVCP[e.dataset.cf] = e.value; }); const ag = $('#cp-age'); if (ag) AVCP.age = ag.value; };
+  app.querySelectorAll('[data-ck]').forEach((b) => b.onclick = () => { cpKeep(); AVCP[b.dataset.ck] = b.dataset.v; AVCP.result = ''; drawAvatars(qs); });
+  const cpFields = () => { const { result, ...f } = AVCP; return f; };
+  const cpg = $('#cpgo'); if (cpg) cpg.onclick = async () => {
+    cpKeep(); cpg.disabled = true; cpg.textContent = 'กำลังสร้าง Prompt… (แปลไทยเป็นอังกฤษ)';
+    try { const x = await api('api/avatars/charprompt', { method: 'POST', body: { fields: cpFields() } }); AVCP.result = x.prompt; drawAvatars(qs); setTimeout(() => $('#cpout')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50); }
+    catch (e) { toast(e.message); cpg.disabled = false; cpg.textContent = 'สร้าง Prompt'; }
+  };
+  const cpc = $('#cpcopy'); if (cpc) cpc.onclick = () => {
+    const t = AVCP.result || '';
+    if (navigator.clipboard) navigator.clipboard.writeText(t).then(() => toast('คัดลอก Prompt แล้ว')).catch(() => { const o = $('#cpout'); o.select(); document.execCommand('copy'); toast('คัดลอก Prompt แล้ว'); });
+    else { const o = $('#cpout'); o.select(); document.execCommand('copy'); toast('คัดลอก Prompt แล้ว'); }
+  };
+  const cps = $('#cpsave'); if (cps) cps.onclick = async () => {
+    cpKeep(); cps.disabled = true; cps.textContent = 'AI กำลังวาดตัวละคร… (20–40 วิ)';
+    try { const x = await api('api/avatars/design', { method: 'POST', body: { charFields: cpFields() } }); AVD.cands = x.cands; AVD.spec = x.spec; AVD.pick = 0; AVD.tab = 'design'; if (x.me) ME = x.me; CAT = null; drawAvatars(qs); }
+    catch (e) { toast(e.message); cps.disabled = false; cps.textContent = 'บันทึกเป็นตัวละคร'; }
+  };
   app.querySelectorAll('[data-ak]').forEach((b) => b.onclick = () => { const e = $('#extra'); if (e) AVD.extra = e.value; AVD[b.dataset.ak] = b.dataset.v; drawAvatars(qs); });
   app.querySelectorAll('[data-ug]').forEach((b) => b.onclick = () => { AVD.ug = b.dataset.ug; app.querySelectorAll('[data-ug]').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); });
   app.querySelectorAll('[data-pick]').forEach((b) => b.onclick = () => { const n = $('#avname'); if (n) AVD.name = n.value; AVD.pick = Number(b.dataset.pick); drawAvatars(qs); });

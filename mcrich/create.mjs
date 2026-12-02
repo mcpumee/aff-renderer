@@ -1336,7 +1336,7 @@ ${text ? `ข้อความที่ผู้ใช้วางมา (ถ�
   const avView = (a) => ({ id: Number(a.id), name: a.name, gender: a.gender, source: a.source, spec: a.spec, voice: a.voice, img: `api/avatars/${a.id}/img`, createdAt: a.created_at });
   app.get('/api/avatars', auth, wrap(async (req, res) => {
     const { rows } = await q('SELECT * FROM avatars WHERE user_id=$1 ORDER BY id DESC', [req.uid]);
-    res.json({ items: rows.map(avView), ready: V.avatarReady(), designPrice: V.AVATAR_DESIGN_PRICE.std, options: Object.fromEntries(Object.entries(AV_OPT).map(([k, v]) => [k, Object.keys(v)])) });
+    res.json({ items: rows.map(avView), ready: V.avatarReady(), designPrice: V.AVATAR_DESIGN_PRICE.std, cp: CP_TH, options: Object.fromEntries(Object.entries(AV_OPT).map(([k, v]) => [k, Object.keys(v)])) });
   }));
   app.get('/api/avatars/:id/img', auth, wrap(async (req, res) => {
     const a = (await q('SELECT file FROM avatars WHERE id=$1 AND user_id=$2', [Number(req.params.id) || 0, req.uid])).rows[0];
@@ -1352,13 +1352,13 @@ ${text ? `ข้อความที่ผู้ใช้วางมา (ถ�
   // ออกแบบ: AI วาดภาพคนเหมือนจริง 2 แบบให้เลือก (ตัดดาว · ไม่สำเร็จคืนดาว)
   // ---------- Prompt ตัวละคร (EN): ฟอร์มไทย → ค่าอังกฤษ → พรอมต์แผ่นอ้างอิงตัวละคร (ใช้ใน Flow/AI อื่น) + บันทึกเป็นอวตารได้ ----------
   const CP = {
-    style: { real: 'cinematic realistic', cartoon3d: '3D cartoon', anime: 'anime', blocky: 'blocky toy' },
-    gender: { man: 'man', woman: 'woman' },
-    eth: { thai: 'Thai', chinese: 'Chinese', caucasian: 'Caucasian' },
+    style: { real: 'cinematic realistic', cartoon3d: '3D cartoon', anime: 'anime', blocky: 'blocky toy', y90: '1990s retro (90s film photo look, warm grain, vintage colors and fashion)', game2d: '2D video game character art (clean 2D sprite-style illustration)' },
+    gender: { man: 'man', woman: 'woman', lgbtq: 'androgynous LGBTQ person' },
+    eth: { thai: 'Thai', chinese: 'Chinese', caucasian: 'Caucasian', korean: 'Korean', indian: 'Indian', russian: 'Russian', monster: 'monster' },
     body: { slim: 'slim', fit: 'fit', muscular: 'muscular', chubby: 'chubby' },
     height: { short: 'short', medium: 'medium height', tall: 'tall' },
     skin: { fair: 'fair', lighttan: 'light tan', tan: 'tan', dark: 'dark' },
-    vibe: { calm: 'calm', tough: 'tough', mysterious: 'mysterious', cheerful: 'cheerful' },
+    vibe: { calm: 'calm', tough: 'tough', mysterious: 'mysterious', cheerful: 'cheerful', warm: 'warm and kind', shy: 'shy', confident: 'confident', playful: 'playful', cunning: 'cunning', smart: 'intelligent', cool: 'cool and stylish', elegant: 'elegant', hyper: 'hyperactive', cold: 'cold and distant', hot: 'hot-tempered', innocent: 'innocent and naive', adventurous: 'adventurous', nerdy: 'nerdy' },
     // สัดส่วนหน้าอก: เฉพาะผู้หญิง 18+ · แต่งกายมิดชิด ไม่โป๊
     bust: { auto: '', small: 'small bust', medium: 'medium bust', large: 'full, large bust', xl: 'very large, voluptuous bust (believable proportions)' },
     // รูปแบบภาพ
@@ -1367,6 +1367,16 @@ ${text ? `ข้อความที่ผู้ใช้วางมา (ถ�
   // มุมในแผ่นอ้างอิง (เลือกได้หลายมุม)
   const CP_VIEWS = { front: 'front view', threequarter: 'three-quarter view', left: 'left side profile', right: 'right side profile', back: 'back view', closeup: 'close-up face', expressions: 'expression sheet with 4 facial expressions (happy, sad, angry, surprised)', hands: 'detail of hands and accessories' };
   const CP_FREE = ['hairStyle', 'hairColor', 'face', 'eyes', 'brows', 'mark', 'outfit', 'colors', 'shoes', 'accessories', 'expression'];
+  // ตัวเลือกดรอปดาวน์ (ไทย → อังกฤษ) · เลือก "อื่นๆ" แล้วพิมพ์เองได้ (ระบบแปลเป็นอังกฤษ)
+  const CPX = {
+    hairStyle: [['shortTaper', 'ผมสั้นรองทรง', 'short tapered haircut'], ['shortLayer', 'ผมสั้นซอย', 'short layered hair'], ['twoBlock', 'ทรงทูบล็อกเกาหลี', 'Korean two-block haircut'], ['undercut', 'อันเดอร์คัต', 'undercut hairstyle'], ['buzz', 'ผมเกรียน', 'buzz cut'], ['bald', 'หัวโล้น', 'bald head'],
+      ['bob', 'ผมบ็อบ', 'bob cut'], ['bangs', 'ผมหน้าม้า', 'hair with straight bangs'], ['longStraight', 'ผมยาวตรง', 'long straight hair'], ['longWavy', 'ผมยาวลอน', 'long wavy hair'], ['ponytail', 'มัดหางม้า', 'high ponytail'], ['bun', 'ผมมวย', 'neat hair bun'], ['braid', 'ผมเปีย', 'braided hair'], ['curly', 'ผมหยิก', 'curly hair'], ['afro', 'ผมแอฟโฟร', 'afro hair'], ['dread', 'ผมเดรดล็อก', 'dreadlocks'], ['messy', 'ผมยุ่งๆ', 'messy hair'], ['mullet', 'ทรงมัลเล็ต', 'mullet hairstyle'], ['horns', 'มีเขา (มอนสเตอร์)', 'horns on the head']],
+    hairColor: [['black', 'ดำ', 'black'], ['darkBrown', 'น้ำตาลเข้ม', 'dark brown'], ['lightBrown', 'น้ำตาลอ่อน', 'light brown'], ['blonde', 'บลอนด์', 'blonde'], ['silver', 'เทา/เงิน', 'silver gray'], ['white', 'ขาว', 'white'], ['red', 'แดง', 'red'], ['orange', 'ส้ม', 'orange'], ['pink', 'ชมพู', 'pink'], ['purple', 'ม่วง', 'purple'], ['blue', 'ฟ้า/น้ำเงิน', 'blue'], ['green', 'เขียว', 'green'], ['highlight', 'ดำไฮไลต์สี', 'black with colored highlights'], ['twoTone', 'ทูโทน', 'two-tone hair']],
+    face: [['oval', 'หน้ารูปไข่', 'oval face'], ['round', 'หน้ากลม', 'round face'], ['square', 'หน้าเหลี่ยม', 'square face'], ['vshape', 'หน้าเรียว V', 'slim V-shaped face'], ['sweet', 'หน้าหวาน', 'soft sweet features'], ['sharp', 'หน้าคม', 'sharp defined features'], ['jaw', 'กรามชัด', 'strong jawline'], ['beard', 'มีหนวดเครา', 'full beard and mustache'], ['stubble', 'หนวดเคราบางๆ', 'light stubble'], ['freckles', 'มีกระ', 'freckles'], ['cheeks', 'แก้มป่อง', 'chubby cheeks'], ['scar', 'มีแผลเป็นบนหน้า', 'a scar on the face'], ['wrinkles', 'มีริ้วรอย', 'visible wrinkles'], ['fangs', 'มีเขี้ยว (มอนสเตอร์)', 'sharp fangs']],
+    eyes: [['mono', 'ตาชั้นเดียว', 'monolid eyes'], ['double', 'ตาสองชั้น', 'double eyelids'], ['big', 'ตาโต', 'big round eyes'], ['narrow', 'ตาเรียวคม', 'narrow sharp eyes'], ['droopy', 'ตาตก', 'droopy eyes'], ['dark', 'ตาดำ', 'dark eyes'], ['brown', 'ตาน้ำตาล', 'brown eyes'], ['blueE', 'ตาฟ้า', 'blue eyes'], ['greenE', 'ตาเขียว', 'green eyes'], ['grayE', 'ตาเทา', 'gray eyes'], ['amber', 'ตาสีอำพัน', 'amber eyes'], ['glow', 'ตาเรืองแสง (มอนสเตอร์)', 'glowing eyes'], ['hetero', 'ตาสองสี', 'heterochromia (two different eye colors)'], ['glasses', 'ใส่แว่น', 'wearing glasses']],
+    expression: [['bigSmile', 'ยิ้มกว้าง', 'big smile'], ['smirk', 'ยิ้มมุมปาก', 'slight smirk'], ['gentle', 'ยิ้มอ่อนโยน', 'gentle smile'], ['neutral', 'นิ่งเฉย', 'neutral'], ['serious', 'จริงจัง', 'serious'], ['sad', 'เศร้า', 'sad'], ['angry', 'โกรธ', 'angry'], ['surprised', 'ตกใจ', 'surprised'], ['shy', 'เขิน', 'shy blushing'], ['coldE', 'เย็นชา', 'cold stare'], ['sly', 'เจ้าเล่ห์', 'sly look'], ['sleepy', 'ง่วงๆ', 'sleepy'], ['laugh', 'หัวเราะ', 'laughing']],
+  };
+  const CP_TH = { ...Object.fromEntries(Object.entries(CPX).map(([k, v]) => [k, v.map(([id, th]) => [id, th])])) };
   async function charBuild(raw) {
     const f = raw && typeof raw === 'object' ? raw : {};
     const v = (k, d) => (CP[k][f[k]] ? CP[k][f[k]] : CP[k][d]);
@@ -1376,7 +1386,10 @@ ${text ? `ข้อความที่ผู้ใช้วางมา (ถ�
     en.shot = v('shot', 'sheet');
     en.views = (Array.isArray(f.views) ? f.views : []).filter((x) => CP_VIEWS[x]).slice(0, 8);
     if (!en.views.length) en.views = ['front', 'left', 'right', 'back', 'closeup'];
-    const free = Object.fromEntries(CP_FREE.map((k) => [k, clean(f[k], 120)]));
+    // ดรอปดาวน์: ค่าที่เป็นรหัส → อังกฤษทันที · ค่าอื่น = พิมพ์เอง (แปล)
+    const preset = {};
+    for (const [k, opts] of Object.entries(CPX)) { const o = opts.find(([id]) => id === f[k]); if (o) preset[k] = o[2]; }
+    const free = Object.fromEntries(CP_FREE.map((k) => [k, preset[k] ? '' : clean(f[k], 120)]));
     const all = Object.values(free).join(' ');
     const gm = guardModel({ extra: all }); if (gm && !/ผู้ใหญ่เท่านั้น/.test(gm)) return { error: gm };
     const cX = checkContent({ extra: all }); if (cX.error) return { error: cX.error };
@@ -1389,11 +1402,15 @@ ${text ? `ข้อความที่ผู้ใช้วางมา (ถ�
         for (const k of thai) if (typeof tr?.[k] === 'string' && tr[k].trim()) en[k] = clean(tr[k], 160);
       } catch (e) { log('charprompt translate fail', e.message.slice(0, 120)); return { error: 'แปลรายละเอียดเป็นอังกฤษไม่สำเร็จ ลองใหม่อีกครั้ง' }; }
     }
-    for (const k of CP_FREE) if (!en[k]) en[k] = free[k];
+    for (const k of CP_FREE) if (!en[k]) en[k] = preset[k] || free[k];
     if (age < 18 && /sexy|bikini|lingerie|nude|seductive|revealing/i.test(Object.values(en).join(' '))) return { error: 'ตัวละครอายุต่ำกว่า 18 ใส่รายละเอียดแบบนี้ไม่ได้' };
     const list = (...xs) => xs.filter(Boolean).join(', ');
     const line = (label, ...xs) => (list(...xs) ? `${label}: ${list(...xs)}.` : '');
-    const who = `A ${en.age}-year-old ${en.eth} ${age < 13 ? (en.gender === 'man' ? 'boy' : 'girl') : age < 18 ? `teenage ${en.gender === 'man' ? 'boy' : 'girl'}` : en.gender}, ${en.body}${en.bust ? ` with a ${en.bust}` : ''}, ${en.height}, ${en.skin} skin.${en.bust ? ' Fully clothed, tasteful.' : ''}`;
+    const kidWord = en.gender === 'man' ? 'boy' : en.gender === 'woman' ? 'girl' : 'child';
+    const person = age < 13 ? kidWord : age < 18 ? `teenage ${en.gender === 'man' ? 'boy' : en.gender === 'woman' ? 'girl' : 'teen'}` : en.gender;
+    const who = en.eth === 'monster'
+      ? `A humanoid monster character (fantasy creature, not scary-gory) that looks about ${en.age} years old${en.gender === CP.gender.lgbtq ? ', androgynous' : `, ${en.gender === 'man' ? 'male' : 'female'}`}, ${en.body}${en.bust ? ` with a ${en.bust}` : ''}, ${en.height}, ${en.skin} skin tone.${en.bust ? ' Fully clothed, tasteful.' : ''}`
+      : `A ${en.age}-year-old ${en.eth} ${person}, ${en.body}${en.bust ? ` with a ${en.bust}` : ''}, ${en.height}, ${en.skin} skin.${en.bust ? ' Fully clothed, tasteful.' : ''}`;
     const look = [line('Hair', en.hairStyle, en.hairColor), line('Face', en.face, en.eyes, en.brows, en.mark), line('Wearing', en.outfit, en.colors, en.shoes, en.accessories)].filter(Boolean).join('\n');
     const vibe = `Personality vibe: ${en.vibe}${en.expression ? `, expression: ${en.expression}` : ''}.`;
     const FRAME = {
@@ -1421,9 +1438,9 @@ ${text ? `ข้อความที่ผู้ใช้วางมา (ถ�
       charB = await charBuild(b.charFields);
       if (charB.error) return res.status(400).json({ error: charB.error });
       const A = charB.age;
-      b.gender = charB.en.gender === 'man' ? 'male' : 'female';
+      b.gender = charB.en.gender === 'man' ? 'male' : 'female'; // LGBTQ: ใช้ค่ากลางสำหรับเลือกเสียงเริ่มต้น (เปลี่ยนเสียงทีหลังได้)
       b.age = A < 2 ? '0' : A < 6 ? '3' : A < 13 ? '7' : A < 18 ? '15' : A < 20 ? '18' : A < 30 ? '20' : A < 40 ? '30' : A < 50 ? '40' : A < 60 ? '50' : '60';
-      b.art = { 'cinematic realistic': 'real', anime: 'anime' }[charB.en.style] || '3d';
+      b.art = charB.en.style === 'cinematic realistic' || charB.en.style.startsWith('1990s') ? 'real' : charB.en.style === 'anime' || charB.en.style.startsWith('2D') ? 'anime' : '3d';
       b.extra = ''; b.sexy = 'no'; b.outfit = 'casual'; b.bg = 'studio'; b.body = 'normal';
     }
     const pick = (k, d) => (AV_OPT[k][b[k]] ? b[k] : d);

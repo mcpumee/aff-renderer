@@ -1279,7 +1279,8 @@ ${text ? `ข้อความที่ผู้ใช้วางมา (ถ�
     toon: 'Convert the image to a different art style (target style given below) while keeping composition and characters.',
     video: 'Turn this scene into a short video shot; motion, camera move and timing matter most.',
   };
-  const SC_STYLE = { real: 'cinematic photorealistic', anime: 'Japanese anime', '3d': '3D animated film (Pixar-like)', game2d: '2D video game art', y90: '1990s retro film photo' };
+  const SC_STYLE = { real: 'cinematic photorealistic', anime: 'Japanese anime', '3d': '3D animated film (Pixar-like)', game2d: '2D video game art', y90: '1990s retro film photo', blocky: 'blocky toy cartoon (voxel-like characters)' };
+  const SC_STYPE = { real: 'real', y90: 'real', anime: 'anime', '3d': '3d', blocky: '3d', game2d: 'game' };
   const SC_MODEL = { real: 'FLUX.1-dev หรือ SDXL สายสมจริง (เช่น Juggernaut XL)', anime: 'SDXL สายอนิเมะ (เช่น Illustrious XL / Animagine XL)', '3d': 'SDXL + LoRA สไตล์ 3D การ์ตูน', game: 'SDXL + LoRA สไตล์เกม 2D/พิกเซล' };
   const SC_RES = [['16:9', 1344, 768], ['9:16', 768, 1344], ['1:1', 1024, 1024], ['4:3', 1152, 896], ['3:4', 896, 1152], ['3:2', 1216, 832], ['2:3', 832, 1216], ['21:9', 1536, 640]];
   const SC_CN = {
@@ -1288,31 +1289,42 @@ ${text ? `ข้อความที่ผู้ใช้วางมา (ถ�
     newbg: ['Inpaint + Mask ตัวละคร (เปลี่ยนเฉพาะพื้นหลัง)', 'Depth (คุมมิติฉากใหม่)'],
     toon: ['Lineart หรือ Canny (คงโครงภาพ)', 'Depth (คงระยะ)', 'ลด Denoise ~0.55–0.7 ถ้าใช้ img2img'],
     video: ['ใช้ภาพนี้เป็นเฟรมแรก (Image-to-Video เช่น Wan I2V)', 'ไม่ต้องใช้ ControlNet'],
+    write: ['ไม่มีภาพอ้างอิง: สร้างภาพแรกจาก Master Prompt ก่อน แล้วใช้ภาพนั้นคุมฉากช็อตต่อไป (Depth / IP-Adapter)', 'ตัวละครซ้ำทุกช็อต: ใช้ LoRA หรือ IP-Adapter FaceID'],
   };
   const SC_REF = {
     same: ['ภาพต้นฉบับนี้ (IP-Adapter/img2img)'], newscene: ['ภาพหน้าตรงของตัวละครแต่ละตัว', 'ภาพเต็มตัวของตัวละคร (ชุดเดิม)'],
-    newbg: ['ภาพตัวละครที่ตัดพื้นหลังแล้ว', 'ภาพตัวอย่างสถานที่ใหม่'], toon: ['ภาพต้นฉบับนี้', 'ภาพตัวอย่างสไตล์ปลายทาง 1–2 ภาพ'], video: ['ภาพนี้ (เฟรมเริ่ม)', 'ภาพเฟรมจบ ถ้าต้องการคุมตอนจบ'],
+    newbg: ['ภาพตัวละครที่ตัดพื้นหลังแล้ว', 'ภาพตัวอย่างสถานที่ใหม่'], write: ['ภาพตัวละครจากแท็บพรอมต์ตัวละคร', 'ภาพตัวอย่างสถานที่ (ถ้ามี)'], toon: ['ภาพต้นฉบับนี้', 'ภาพตัวอย่างสไตล์ปลายทาง 1–2 ภาพ'], video: ['ภาพนี้ (เฟรมเริ่ม)', 'ภาพเฟรมจบ ถ้าต้องการคุมตอนจบ'],
   };
   app.post('/api/prompts/scene', auth, digestUp.single('src'), wrap(async (req, res) => {
     const f = req.file;
     try {
       if (!KEY()) return res.status(503).json({ error: 'ระบบ AI กำลังตั้งค่า' });
-      if (!f || !/^image\//.test(f.mimetype)) return res.status(400).json({ error: 'แนบภาพฉาก (jpg/png)' });
+      const write = req.body?.mode === 'write';
+      if (!write && (!f || !/^image\//.test(f.mimetype))) return res.status(400).json({ error: 'แนบภาพฉาก (jpg/png)' });
+      let sp = {}; try { sp = write ? JSON.parse(req.body?.spec || '{}') : {}; } catch {}
+      const SPK = [['place', 'Location'], ['era', 'Era/setting'], ['time', 'Time of day'], ['weather', 'Weather/conditions'], ['mood', 'Mood/genre'], ['light', 'Lighting'], ['camera', 'Camera'], ['cast', 'Characters in scene'], ['action', 'What happens'], ['detail', 'Extra details']];
+      const spec = SPK.map(([k, l]) => [l, clean(sp[k], k === 'detail' || k === 'action' || k === 'cast' ? 400 : 120)]).filter(([, v]) => v);
+      if (write && !spec.some(([l]) => l === 'Location')) return res.status(400).json({ error: 'เลือกสถานที่ของฉากก่อน' });
       const day = thaiToday(), u = SCENE_USE.get(req.uid), used = u && u.day === day ? u.n : 0;
       const LIM = Number(process.env.SCENE_PER_DAY) || 30;
       if (used >= LIM) return res.status(429).json({ error: `วันนี้วิเคราะห์ครบ ${LIM} ภาพแล้ว พรุ่งนี้ใช้ต่อได้` });
-      const purpose = SC_PURPOSE[req.body?.purpose] ? req.body.purpose : 'same';
-      const target = SC_STYLE[req.body?.target] ? req.body.target : 'anime';
+      const purpose = write ? 'write' : SC_PURPOSE[req.body?.purpose] ? req.body.purpose : 'same';
+      const wstyle = SC_STYLE[sp.style] ? sp.style : 'real';
+      const target = write ? (wstyle === 'real' ? 'anime' : 'real') : SC_STYLE[req.body?.target] ? req.body.target : 'anime';
       const note = clean(req.body?.note, 300);
-      const meta = await sharp(f.path).rotate().metadata();
-      const w = meta.autoOrient?.width || meta.width || 1, h = meta.autoOrient?.height || meta.height || 1;
-      const near = SC_RES.map((r) => ({ r, d: Math.abs(Math.log((r[1] / r[2]) / (w / h))) })).sort((a, b) => a.d - b.d)[0].r;
-      const small = await sharp(f.path).rotate().resize({ width: 1280, height: 1280, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 86 }).toBuffer();
+      let w, h, near, small = null;
+      if (write) { near = SC_RES.find((r) => r[0] === sp.ratio) || SC_RES[1]; w = near[1]; h = near[2]; }
+      else {
+        const meta = await sharp(f.path).rotate().metadata();
+        w = meta.autoOrient?.width || meta.width || 1; h = meta.autoOrient?.height || meta.height || 1;
+        near = SC_RES.map((r) => ({ r, d: Math.abs(Math.log((r[1] / r[2]) / (w / h))) })).sort((a, b) => a.d - b.d)[0].r;
+        small = await sharp(f.path).rotate().resize({ width: 1280, height: 1280, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 86 }).toBuffer();
+      }
       SCENE_USE.set(req.uid, { day, n: used + 1 });
-      const prompt = `You are a film production prompt engineer. Analyze this image and return ONLY JSON.
-Purpose: ${SC_PURPOSE[purpose]}${purpose === 'toon' ? ` Target style: ${SC_STYLE[target]}.` : ''}${note ? `\nUser note (Thai, follow it): ${note}` : ''}
+      const prompt = `You are a film production prompt engineer. ${write ? 'DESIGN a film scene from the user specification below (no image is given) and describe it as if analyzing the finished frame' : 'Analyze this image'} and return ONLY JSON.
+${write ? `User scene specification (may be Thai; translate and expand it into vivid, coherent, filmable detail; keep everything the user chose):\n${spec.map(([l, v]) => `- ${l}: ${v}`).join('\n')}\n- Art style: ${SC_STYLE[wstyle]}\n- Aspect ratio: ${near[0]}\nscene_type must be "${SC_STYPE[wstyle]}". Add the important scene elements a director needs (foreground/midground/background layers, props, set dressing, practical light sources, weather effects, sound-worthy details).` : `Purpose: ${SC_PURPOSE[purpose]}${purpose === 'toon' ? ` Target style: ${SC_STYLE[target]}.` : ''}`}${note ? `\nUser note (Thai, follow it): ${note}` : ''}
 Rules: analysis fields in THAI (short, concrete). All prompts in ENGLISH, comma-separated descriptive phrases, ready for Stable Diffusion/FLUX/ComfyUI.
-Never name or guess the identity of real people or celebrities; describe appearance only. Do not invent text that is not visible. If unsure, put it in "uncertainties" (Thai).
+Never name or guess the identity of real people or celebrities; describe appearance only. ${write ? 'Characters must be fictional.' : 'Do not invent text that is not visible.'} If unsure, put it in "uncertainties" (Thai).
 JSON shape:
 {"scene_analysis":{"summary":"","scene_type":"real|anime|3d|game","environment":"","characters":"","objects":"","actions":"","composition":"","camera":"","lighting":"","color_palette":"","atmosphere":""},
 "characters":[{"label":"ตัวละคร 1","description_th":"","prompt_en":"identity-preserving description: age range, gender, hair, face, body, outfit, accessories"}],
@@ -1320,29 +1332,29 @@ JSON shape:
 "prompts":{"master_positive":"full scene prompt","negative":"","environment":"","character":"","object":"","camera":"shot size, angle, lens","lighting":"","style":"","atmosphere":"","composition":"placement and relationships"},
 "production":{"character_reference":"","character_sheet":"multi-view character turnaround prompt","background_only":"same environment, no people","scene_reconstruction":"rebuild scene keeping layout","scene_variation":"a creative variation","style_conversion":"same scene in ${SC_STYLE[target]} style","storyboard":[{"shot":1,"duration_s":3,"camera":"","action":"","prompt":""}],"video_generation":"image-to-video prompt: subject motion, camera movement, pacing, 5-8 seconds"},
 "uncertainties":["Thai"]}
-storyboard: 3-6 shots that continue this moment as a short film.`;
+storyboard: 3-6 shots that ${write ? 'tell this scene' : 'continue this moment'} as a short film.`;
       let o;
       try {
         const j = await gpost(`${API()}/v1beta/models/${TEXT_MODEL}:generateContent`, {
-          contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'image/jpeg', data: small.toString('base64') } }, { text: prompt }] }],
-          generationConfig: { responseMimeType: 'application/json', temperature: 0.3 },
+          contents: [{ role: 'user', parts: [...(small ? [{ inlineData: { mimeType: 'image/jpeg', data: small.toString('base64') } }] : []), { text: prompt }] }],
+          generationConfig: { responseMimeType: 'application/json', temperature: write ? 0.7 : 0.3 },
         }, 90000);
         o = JSON.parse(findText(j.candidates?.[0]?.content || j).replace(/^```(json)?|```$/g, '').trim());
-      } catch (e) { SCENE_USE.set(req.uid, { day, n: used }); log('scene analyze fail', String(e.message).slice(0, 160)); return res.status(502).json({ error: 'AI อ่านภาพไม่สำเร็จ ลองใหม่ หรือใช้ภาพที่ชัดขึ้น' }); }
+      } catch (e) { SCENE_USE.set(req.uid, { day, n: used }); log('scene analyze fail', String(e.message).slice(0, 160)); return res.status(502).json({ error: write ? 'AI สร้างฉากไม่สำเร็จ ลองใหม่อีกครั้ง' : 'AI อ่านภาพไม่สำเร็จ ลองใหม่ หรือใช้ภาพที่ชัดขึ้น' }); }
       const S = (v, n = 1500) => clean(typeof v === 'string' ? v : Array.isArray(v) ? v.join(', ') : v == null ? '' : JSON.stringify(v), n);
       const obj = (v, keys, n) => Object.fromEntries(keys.map((k) => [k, S(v?.[k], n)]));
       const sa = obj(o.scene_analysis, ['summary', 'scene_type', 'environment', 'characters', 'objects', 'actions', 'composition', 'camera', 'lighting', 'color_palette', 'atmosphere'], 600);
-      if (!SC_MODEL[sa.scene_type]) sa.scene_type = 'real';
+      if (write) sa.scene_type = SC_STYPE[wstyle]; else if (!SC_MODEL[sa.scene_type]) sa.scene_type = 'real';
       const out = {
         scene_analysis: sa,
-        scene_metadata: { purpose, target_style: purpose === 'toon' ? target : '', width: w, height: h, aspect_ratio: near[0] },
+        scene_metadata: { mode: write ? 'write' : 'image', purpose, target_style: purpose === 'toon' ? target : write ? wstyle : '', width: w, height: h, aspect_ratio: near[0], ...(write ? { spec: Object.fromEntries(spec) } : {}) },
         characters: (Array.isArray(o.characters) ? o.characters : []).slice(0, 8).map((c, i) => ({ label: S(c?.label, 40) || `ตัวละคร ${i + 1}`, description_th: S(c?.description_th, 400), prompt_en: S(c?.prompt_en, 800) })),
         objects: (Array.isArray(o.objects) ? o.objects : []).map((x) => S(x, 80)).filter(Boolean).slice(0, 20),
         prompts: obj(o.prompts, ['master_positive', 'negative', 'environment', 'character', 'object', 'camera', 'lighting', 'style', 'atmosphere', 'composition'], 1500),
         production: { ...obj(o.production, ['character_reference', 'character_sheet', 'background_only', 'scene_reconstruction', 'scene_variation', 'style_conversion', 'video_generation'], 1500),
           storyboard: (Array.isArray(o.production?.storyboard) ? o.production.storyboard : []).slice(0, 8).map((x, i) => ({ shot: i + 1, duration_s: Math.max(1, Math.min(15, Number(x?.duration_s) || 3)), camera: S(x?.camera, 200), action: S(x?.action, 300), prompt: S(x?.prompt, 800) })) },
         technical: {
-          recommended_model: purpose === 'video' ? 'Wan I2V (ภาพนี้เป็นเฟรมเริ่ม)' : SC_MODEL[purpose === 'toon' ? ({ real: 'real', y90: 'real', anime: 'anime', '3d': '3d', game2d: 'game' }[target]) : sa.scene_type],
+          recommended_model: purpose === 'video' ? 'Wan I2V (ภาพนี้เป็นเฟรมเริ่ม)' : SC_MODEL[purpose === 'toon' ? SC_STYPE[target] : write ? SC_STYPE[wstyle] : sa.scene_type],
           aspect_ratio: near[0], resolution: `${near[1]}×${near[2]}`, controlnet_suggestions: SC_CN[purpose], reference_image_suggestions: SC_REF[purpose],
         },
         uncertainties: (Array.isArray(o.uncertainties) ? o.uncertainties : []).map((x) => S(x, 200)).filter(Boolean).slice(0, 8),

@@ -410,7 +410,18 @@ const AV_LABEL = {
 let AVD = null;
 // ---------- Prompt Studio: หมวดงานพรอมต์ ----------
 let PS_TOCHAR = false;
-let PS = { tab: 'scene', purpose: 'same', target: 'anime', note: '', file: null, url: '', res: null, rtab: 'analysis', busy: false };
+// สร้างฉากแบบเขียนเอง: ตัวเลือก [ค่าอังกฤษ, ป้ายไทย] · "__o" = อื่นๆ พิมพ์เอง
+const PSW = {
+  place: ['สถานที่', [['dense tropical forest', 'ในป่า'], ['bedroom interior', 'ในห้องนอน'], ['living room interior', 'ห้องนั่งเล่น'], ['office building interior', 'ในตึก/ออฟฟิศ'], ['abandoned building interior', 'ตึกร้าง'], ['city center with tall buildings', 'กลางเมือง'], ['middle of a city street', 'กลางถนน'], ['Thai fresh market', 'ตลาดสด'], ['Thai night market', 'ตลาดนัดกลางคืน'], ['Thai school campus and classroom', 'โรงเรียน'], ['hospital corridor', 'โรงพยาบาล'], ['Thai Buddhist temple grounds', 'วัด'], ['tropical beach', 'ชายหาด'], ['mountain landscape', 'ภูเขา'], ['rice field countryside', 'ทุ่งนา/ชนบท'], ['old Thai wooden house', 'บ้านไม้ไทยเก่า'], ['cozy cafe interior', 'ร้านกาแฟ'], ['offshore oil rig at sea', 'แท่นขุดเจาะกลางทะเล'], ['inside a moving car', 'ในรถ']]],
+  weather: ['บรรยากาศ/สภาพอากาศ', [['heavy rain, wet reflective surfaces', 'ฝนตก'], ['bright harsh sunlight', 'แดดจ้า'], ['outdoors, clear sky', 'กลางแจ้ง ฟ้าโปร่ง'], ['cold air, visible breath', 'หนาว'], ['falling snow', 'หิมะตก'], ['thick fog', 'หมอกลง'], ['overcast stormy sky, strong wind', 'ฟ้าครึ้ม/พายุ'], ['indoors, no weather', 'ในร่ม']]],
+  time: ['ช่วงเวลา', [['early dawn', 'รุ่งเช้า'], ['midday', 'กลางวัน'], ['golden hour sunset', 'เย็น/พระอาทิตย์ตก'], ['dusk, blue hour', 'โพล้เพล้'], ['night', 'กลางคืน'], ['midnight, very dark', 'เที่ยงคืน']]],
+  mood: ['อารมณ์/แนวเรื่อง', [['horror, eerie and dreadful', 'สยองขวัญ'], ['mysterious', 'ลึกลับ'], ['suspenseful thriller', 'ระทึก'], ['sad drama', 'ดราม่าเศร้า'], ['romantic', 'โรแมนติก'], ['warm and heartfelt', 'อบอุ่น'], ['comedy, playful', 'ตลก'], ['high-energy action', 'แอ็กชัน'], ['calm and peaceful', 'สงบ']]],
+  light: ['แสง', [['soft natural light', 'แสงธรรมชาติ'], ['strong backlight, silhouettes', 'ย้อนแสง'], ['neon signs glow', 'ไฟนีออน'], ['candle or oil lamp light', 'เทียน/ตะเกียง'], ['cold moonlight', 'แสงจันทร์'], ['single flashlight beam in darkness', 'ไฟฉาย'], ['dim low-key lighting, deep shadows', 'สลัว เงาเข้ม'], ['flickering fluorescent light', 'ไฟกะพริบ']]],
+  camera: ['มุมกล้อง/ระยะภาพ', [['wide establishing shot', 'ภาพกว้างเปิดฉาก'], ['medium shot', 'ระยะกลาง'], ['close-up', 'ใกล้'], ['high angle drone view', 'มุมสูง/โดรน'], ['low angle looking up', 'มุมต่ำ'], ['first-person POV', 'มุมมองตัวละคร (POV)'], ['over-the-shoulder shot', 'ข้ามไหล่']]],
+  era: ['ยุคสมัย', [['present day', 'ปัจจุบัน'], ['1990s Thailand', 'ไทยยุค 90'], ['old Siam, early 1900s', 'ไทยย้อนยุค'], ['futuristic sci-fi', 'อนาคต/ไซไฟ'], ['fantasy world', 'แฟนตาซี']]],
+};
+const PSW_STYLE = [['real', 'สมจริง'], ['anime', 'อนิเมะ'], ['3d', 'การ์ตูน 3D'], ['blocky', 'ตัวบล็อก'], ['game2d', 'เกม 2 มิติ'], ['y90', 'ปี 90']];
+let PS = { mode: 'image', W: { style: 'real', ratio: '9:16' }, WO: {}, tab: 'scene', purpose: 'same', target: 'anime', note: '', file: null, url: '', res: null, rtab: 'analysis', busy: false };
 try { const j = JSON.parse(localStorage.getItem('mr_scene') || 'null'); if (j?.scene_analysis) PS.res = j; } catch {}
 const PS_PUR = [['same', 'สร้างให้เหมือนต้นฉบับ'], ['newscene', 'ฉากใหม่ ใช้ตัวละครเดิม'], ['newbg', 'เปลี่ยนพื้นหลังใหม่'], ['toon', 'เปลี่ยนแนวภาพ'], ['video', 'นำไปทำวิดีโอ']];
 const PS_TGT = [['anime', 'อนิเมะ'], ['3d', 'การ์ตูน 3D'], ['game2d', 'เกม 2 มิติ'], ['y90', 'ปี 90'], ['real', 'สมจริง']];
@@ -432,6 +443,24 @@ function psItems(r) {
   }
   return [['JSON', JSON.stringify(r, null, 2)]];
 }
+const PS_TABS = (cur) => `<div class="chips">${cur === 'scene' ? '<button type="button" class="chip" aria-pressed="true">🎬 สร้างฉาก</button>' : '<a class="chip" href="#prompts" style="text-decoration:none;color:inherit">🎬 สร้างฉาก</a>'}${cur === 'char' ? '<button type="button" class="chip" aria-pressed="true">🧑 พรอมต์ตัวละคร</button>' : '<a class="chip" href="#prompts?tab=char" style="text-decoration:none;color:inherit">🧑 พรอมต์ตัวละคร</a>'}</div>`;
+function psWriteForm() {
+  const W = PS.W;
+  const sel = (k) => { const [t, opts] = PSW[k]; const oth = PS.WO[k] || (W[k] && !opts.some(([v]) => v === W[k]));
+    return `<label class="f" for="pws-${k}">${t}<select id="pws-${k}" data-wsel="${k}"><option value="">— ${k === 'place' ? 'เลือกสถานที่' : 'ไม่ระบุ'} —</option>${opts.map(([v, l]) => `<option value="${esc(v)}"${!oth && W[k] === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}<option value="__o"${oth ? ' selected' : ''}>อื่นๆ (ระบุเอง)</option></select>${oth ? `<input id="pw-${k}" data-wtx="${k}" type="text" maxlength="120" value="${esc(W[k] || '')}" placeholder="พิมพ์เอง (ภาษาไทยได้)">` : ''}</label>`; };
+  const ch = (k, opts) => `<div class="chips">${opts.map(([v, l]) => `<button type="button" class="chip" data-wch="${k}" data-v="${v}" aria-pressed="${W[k] === v}">${l}</button>`).join('')}</div>`;
+  const tx = (k, t, ph) => `<label class="f" for="pw-${k}">${t}<input id="pw-${k}" data-wtx="${k}" type="text" maxlength="400" value="${esc(W[k] || '')}" placeholder="${ph}"></label>`;
+  return `<section class="card"><b>เขียนฉากเอง</b><span class="muted">เลือกเป็นข้อๆ AI ขยายเป็นฉากที่ถ่ายทำได้จริง พร้อมพรอมต์ครบชุด · ช่องที่ไม่เลือก AI เติมให้เข้ากับเรื่อง</span></section>
+    ${sel('place')}
+    <div class="grid2">${sel('weather')}${sel('time')}</div>
+    <div class="grid2">${sel('mood')}${sel('light')}</div>
+    <div class="grid2">${sel('camera')}${sel('era')}</div>
+    ${tx('cast', 'ตัวละครในฉาก', 'เช่น หญิงสาว 1 คน ชุดนักเรียน ถือไฟฉาย')}
+    ${tx('action', 'เกิดอะไรขึ้นในฉาก', 'เช่น เดินเข้าไปในทางเดินมืด ได้ยินเสียงฝีเท้า')}
+    ${tx('detail', 'รายละเอียดฉากเพิ่มเติม', 'เช่น มีป้ายไฟเก่ากะพริบ ใบไม้ปลิว รถจอดทิ้งไว้')}
+    <section style="display:flex;flex-direction:column;gap:8px"><h2>สไตล์ภาพ</h2>${ch('style', PSW_STYLE)}</section>
+    <section style="display:flex;flex-direction:column;gap:8px"><h2>สัดส่วนภาพ</h2>${ch('ratio', [['9:16', '9:16 แนวตั้ง'], ['16:9', '16:9 แนวนอน'], ['1:1', '1:1 จัตุรัส']])}</section>`;
+}
 function promptsView(qs) {
   const q = new URLSearchParams(qs || ''); if (q.get('tab')) PS.tab = q.get('tab');
   if (PS.tab === 'char') { PS_TOCHAR = true; PS.tab = 'scene'; return go('avatars?from=prompts'); }
@@ -439,37 +468,45 @@ function promptsView(qs) {
   const chips = (k, opts) => `<div class="chips">${opts.map(([v, l]) => `<button type="button" class="chip" data-ps="${k}" data-v="${v}" aria-pressed="${PS[k] === v}">${l}</button>`).join('')}</div>`;
   const items = r ? psItems(r) : [];
   app.innerHTML = `${topbar('Prompt Studio', 'home')}<main>
-    <div class="chips"><button type="button" class="chip" aria-pressed="true">🎬 วิเคราะห์ภาพฉาก</button><a class="chip" href="#prompts?tab=char" style="text-decoration:none;color:inherit">🧑 พรอมต์ตัวละคร</a></div>
-    <section class="card"><b>Scene Prompt Analyzer</b><span class="muted">อัปโหลดภาพฉาก (หนัง/อนิเมะ/เกม/ภาพถ่าย) → ได้ผลวิเคราะห์ + พรอมต์ 10 ชุด + ข้อมูลผลิตต่อใน ComfyUI/วิดีโอ · ฟรี (จำกัดต่อวัน)</span></section>
-    <label class="card refup" for="psf" style="flex-direction:row;align-items:center;gap:12px;cursor:pointer;border-style:dashed">
+    ${PS_TABS('scene')}
+    <div class="grid2"><button type="button" class="card opt" data-mode="image" aria-pressed="${PS.mode === 'image'}"><b>🖼️ สร้างจากภาพอ้างอิง</b><span class="muted">อัปภาพฉาก AI แกะเป็นพรอมต์</span></button><button type="button" class="card opt" data-mode="write" aria-pressed="${PS.mode === 'write'}"><b>✍️ สร้างโดยเขียนเอง</b><span class="muted">เลือกสถานที่ บรรยากาศ แสง มุมกล้อง</span></button></div>
+    ${PS.mode === 'write' ? psWriteForm() : `<label class="card refup" for="psf" style="flex-direction:row;align-items:center;gap:12px;cursor:pointer;border-style:dashed">
       ${PS.url ? `<img src="${PS.url}" alt="" style="width:72px;height:72px;object-fit:cover;border-radius:12px">` : '<span style="font-size:26px">🖼️</span>'}
       <span style="flex:1"><b>${PS.file ? esc(PS.file.name) : 'เลือกภาพฉาก'}</b><br><span class="muted" style="font-size:13px">jpg / png ไม่เกิน 15MB</span></span></label>
     <input id="psf" type="file" accept="image/*" hidden>
     <section style="display:flex;flex-direction:column;gap:8px"><h2>วัตถุประสงค์</h2>${chips('purpose', PS_PUR)}</section>
-    ${PS.purpose === 'toon' ? `<section style="display:flex;flex-direction:column;gap:8px"><h2>แนวภาพปลายทาง</h2>${chips('target', PS_TGT)}</section>` : ''}
-    <label class="f" for="psn">หมายเหตุถึง AI (ไม่บังคับ)<input id="psn" type="text" maxlength="300" value="${esc(PS.note)}" placeholder="เช่น เน้นฉากกลางคืน ตัวละครหญิงคนซ้าย"></label>
-    <button type="button" class="btn" id="psgo" ${PS.busy ? 'disabled' : ''}>${PS.busy ? 'AI กำลังวิเคราะห์ภาพ… (10–30 วิ)' : 'วิเคราะห์ภาพ'}</button>
+    ${PS.purpose === 'toon' ? `<section style="display:flex;flex-direction:column;gap:8px"><h2>แนวภาพปลายทาง</h2>${chips('target', PS_TGT)}</section>` : ''}`}
+    <label class="f" for="psn">หมายเหตุถึง AI (ไม่บังคับ)<input id="psn" type="text" maxlength="300" value="${esc(PS.note)}" placeholder="${PS.mode === 'write' ? 'เช่น ให้มีเงาคนยืนอยู่ไกลๆ' : 'เช่น เน้นฉากกลางคืน ตัวละครหญิงคนซ้าย'}"></label>
+    <button type="button" class="btn" id="psgo" ${PS.busy ? 'disabled' : ''}>${PS.busy ? (PS.mode === 'write' ? 'AI กำลังสร้างฉาก… (10–30 วิ)' : 'AI กำลังวิเคราะห์ภาพ… (10–30 วิ)') : (PS.mode === 'write' ? 'สร้างพรอมต์ฉาก' : 'วิเคราะห์ภาพ')}</button>
     ${r ? `<section class="card" style="gap:10px">
-      <div class="row between" style="flex-wrap:wrap;gap:6px"><b>${esc(r.scene_analysis.summary || 'ผลวิเคราะห์').slice(0, 90)}</b><span class="muted" style="font-size:12px">${esc(SCTYPE[r.scene_analysis.scene_type] || '')} · ${esc(r.technical.aspect_ratio)} · ${esc((PS_PUR.find(([v]) => v === r.scene_metadata.purpose) || [])[1] || '')}</span></div>
+      <div class="row between" style="flex-wrap:wrap;gap:6px"><b>${esc(r.scene_analysis.summary || 'ผลวิเคราะห์').slice(0, 90)}</b><span class="muted" style="font-size:12px">${esc(SCTYPE[r.scene_analysis.scene_type] || '')} · ${esc(r.technical.aspect_ratio)} · ${esc(r.scene_metadata.mode === 'write' ? 'เขียนเอง' : (PS_PUR.find(([v]) => v === r.scene_metadata.purpose) || [])[1] || '')}</span></div>
       <div class="chips">${[['analysis', 'Analysis'], ['prompts', 'Prompts'], ['production', 'Production'], ['json', 'JSON']].map(([v, l]) => `<button type="button" class="chip" data-rt="${v}" aria-pressed="${PS.rtab === v}">${l}</button>`).join('')}</div>
       <div class="grid2"><button type="button" class="btn dark" id="pscall">📋 คัดลอกทั้งหมด</button><button type="button" class="btn dark" id="psjson">⬇️ ดาวน์โหลด JSON</button></div>
       ${items.map(([l, v], i) => `<div class="card" style="padding:12px;gap:6px;background:var(--s2)"><div class="row between"><b style="font-size:14px">${esc(l)}</b>${PS.rtab === 'analysis' ? '' : `<button type="button" class="btn ghost sm" data-pc="${i}">คัดลอก</button>`}</div><div style="white-space:pre-wrap;font-size:13px;line-height:1.5;${PS.rtab === 'analysis' ? '' : 'font-family:ui-monospace,monospace;'}${PS.rtab === 'json' ? 'max-height:420px;overflow:auto;' : ''}">${esc(v)}</div></div>`).join('')}
     </section>` : ''}
   </main>${nav('profile')}`;
-  $('#psf').onchange = (e) => { const f = e.target.files[0]; if (!f) return; if (f.size > 15 * 1024 * 1024) return toast('ภาพใหญ่เกิน 15MB'); PS.file = f; if (PS.url) URL.revokeObjectURL(PS.url); PS.url = URL.createObjectURL(f); PS.note = $('#psn').value; promptsView(); };
+  app.querySelectorAll('[data-mode]').forEach((b) => b.onclick = () => { PS.note = $('#psn').value; PS.mode = b.dataset.mode; promptsView(); });
+  app.querySelectorAll('[data-wsel]').forEach((e) => e.onchange = () => { const k = e.dataset.wsel; PS.note = $('#psn').value; if (e.value === '__o') { PS.WO[k] = true; PS.W[k] = ''; } else { PS.WO[k] = false; PS.W[k] = e.value; } promptsView(); if (e.value === '__o') setTimeout(() => $(`#pw-${k}`)?.focus(), 30); });
+  app.querySelectorAll('[data-wtx]').forEach((e) => e.oninput = () => { PS.W[e.dataset.wtx] = e.value; });
+  app.querySelectorAll('[data-wch]').forEach((b) => b.onclick = () => { PS.note = $('#psn').value; PS.W[b.dataset.wch] = b.dataset.v; promptsView(); });
+  const psf = $('#psf'); if (psf) psf.onchange = (e) => { const f = e.target.files[0]; if (!f) return; if (f.size > 15 * 1024 * 1024) return toast('ภาพใหญ่เกิน 15MB'); PS.file = f; if (PS.url) URL.revokeObjectURL(PS.url); PS.url = URL.createObjectURL(f); PS.note = $('#psn').value; promptsView(); };
   app.querySelectorAll('[data-ps]').forEach((b) => b.onclick = () => { PS.note = $('#psn').value; PS[b.dataset.ps] = b.dataset.v; promptsView(); });
   app.querySelectorAll('[data-rt]').forEach((b) => b.onclick = () => { PS.note = $('#psn').value; PS.rtab = b.dataset.rt; promptsView(); });
   app.querySelectorAll('[data-pc]').forEach((b) => b.onclick = () => copyTxt(items[Number(b.dataset.pc)][1]));
   const ca = $('#pscall'); if (ca) ca.onclick = () => copyTxt(items.map(([l, v]) => `## ${l}\n${v}`).join('\n\n'));
   const dj = $('#psjson'); if (dj) dj.onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(r, null, 2)], { type: 'application/json' })); a.download = `scene-prompt-${Date.now()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); };
   $('#psgo').onclick = async () => {
-    if (!PS.file) return toast('เลือกภาพฉากก่อน');
+    const wr = PS.mode === 'write';
+    if (!wr && !PS.file) return toast('เลือกภาพฉากก่อน');
+    if (wr && !PS.W.place) return toast('เลือกสถานที่ของฉากก่อน');
     PS.note = $('#psn').value; PS.busy = true; promptsView();
     try {
-      const fd = new FormData(); fd.append('src', PS.file); fd.append('purpose', PS.purpose); fd.append('target', PS.target); fd.append('note', PS.note);
+      const fd = new FormData();
+      if (wr) { fd.append('mode', 'write'); fd.append('spec', JSON.stringify(PS.W)); } else { fd.append('src', PS.file); fd.append('purpose', PS.purpose); fd.append('target', PS.target); }
+      fd.append('note', PS.note);
       const x = await api('api/prompts/scene', { method: 'POST', body: fd });
       PS.res = x.result; PS.rtab = 'prompts'; try { localStorage.setItem('mr_scene', JSON.stringify(x.result)); } catch {}
-      toast(`วิเคราะห์เสร็จ · วันนี้เหลือ ${x.left} ภาพ`);
+      toast(`${wr ? 'สร้างฉากเสร็จ' : 'วิเคราะห์เสร็จ'} · วันนี้เหลือ ${x.left} ครั้ง`);
     } catch (e) { toast(e.message); }
     PS.busy = false; if (location.hash.startsWith('#prompts')) promptsView();
   };
@@ -575,7 +612,7 @@ function drawAvatars(qs) {
                 <label class="row" for="consent" style="gap:10px;align-items:flex-start"><input id="consent" type="checkbox"><span>ฉันยืนยันว่าเป็นรูปของฉันเอง หรือได้รับอนุญาตจากเจ้าของรูปให้ใช้สร้างวิดีโอ และจะไม่ใช้ปลอมเป็นผู้อื่น</span></label>
         <button type="button" class="btn" id="upgo">บันทึกอวตาร (ฟรี)</button></section>`;
   }
-  app.innerHTML = `${topbar('อวตารของฉัน', back)}<main>${tabs}${body}</main>${nav('profile')}`;
+  app.innerHTML = from === 'prompts' && AVD.tab === 'cprompt' ? `${topbar('Prompt Studio', 'prompts')}<main>${PS_TABS('char')}${body}</main>${nav('profile')}` : `${topbar('อวตารของฉัน', back)}<main>${tabs}${body}</main>${nav('profile')}`;
   app.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => { AVD.tab = b.dataset.tab; drawAvatars(qs); });
   // ฟอร์ม Prompt ตัวละคร
   const cpKeep = () => { app.querySelectorAll('[data-cf]').forEach((e) => { AVCP[e.dataset.cf] = e.value; }); const ag = $('#cp-age'); if (ag) AVCP.age = ag.value; };

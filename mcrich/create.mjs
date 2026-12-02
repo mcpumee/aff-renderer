@@ -1422,12 +1422,14 @@ ${text ? `ข้อความที่ผู้ใช้วางมา (ถ�
     const viewsLine = en.shot === 'sheet' ? `Views on one sheet: ${en.views.map((x) => CP_VIEWS[x]).join(', ')}; same character in every view, full body where applicable.` : 'Facing the camera, eye level.';
     const sheet = `${FRAME}\n${who}\n${look}\n${vibe}\n${viewsLine}\nNeutral background, soft studio lighting, consistent character design, high detail.`;
     const portrait = `${en.style} style character portrait, vertical 9:16.\n${who}\n${look}\n${vibe}${age < 18 ? ' Wholesome, family-friendly, age-appropriate clothing.' : ''}\nHead to mid-thigh, facing the camera, face large and clear, mouth gently closed.\nNeutral soft-grey studio background, soft even studio lighting, high detail. Fictional person, not a celebrity. No text, no logo, no watermark.`;
-    return { en, sheet: sheet.replace(/\n{2,}/g, '\n'), portrait: portrait.replace(/\n{2,}/g, '\n'), age };
+    // พรอมต์หลัก (ลักษณะตัวละครล้วน) · มุมกล้อง/ท่าทางต่อท้ายฝั่งแอปด้วยข้อความตายตัว
+    const base = `${en.style} style, single character, one image.\n${who}\n${look}\n${vibe}${age < 18 ? ' Wholesome, family-friendly, age-appropriate clothing.' : ''}\nPlain neutral background, soft studio lighting, consistent character design, same face and outfit in every image, high detail. No text, no watermark.`;
+    return { en, base: base.replace(/\n{2,}/g, '\n'), sheet: sheet.replace(/\n{2,}/g, '\n'), portrait: portrait.replace(/\n{2,}/g, '\n'), age };
   }
   app.post('/api/avatars/charprompt', auth, wrap(async (req, res) => {
     const cb = await charBuild(req.body?.fields);
     if (cb.error) return res.status(400).json({ error: cb.error });
-    res.json({ prompt: cb.sheet, en: cb.en });
+    res.json({ prompt: cb.sheet, base: cb.base, en: cb.en });
   }));
   app.post('/api/avatars/design', auth, wrap(async (req, res) => {
     if (!KEY()) return res.status(503).json({ error: 'ระบบสร้างภาพกำลังตั้งค่า' });

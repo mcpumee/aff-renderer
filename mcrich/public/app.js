@@ -408,7 +408,21 @@ const AV_LABEL = {
 let AVD = null;
 async function avatarsView(qs) { await loadAvatars(); drawAvatars(qs); }
 // ฟอร์ม Prompt ตัวละคร (EN) — ค่าเก็บเป็นรหัส ระบบแปลงเป็นอังกฤษ
-let AVCP = { style: 'real', gender: 'woman', age: 30, eth: 'thai', body: 'fit', bust: 'auto', height: 'medium', skin: 'lighttan', vibe: 'calm', shot: 'sheet', views: ['front', 'left', 'right', 'back', 'closeup'], result: '' };
+// รูปแบบภาพ: ข้อความตายตัว (ไม่ใช้ AI) ต่อท้ายพรอมต์หลัก
+const CPG = [
+  { id: 'cu', th: 'หน้าใกล้', en: 'Close-up', subs: [['cu_f', 'หน้าตรง', 'Close-up shot of the face, head and shoulders, facing the camera straight on, eye level.'], ['cu_l', 'เอียง 3/4 ซ้าย', 'Close-up shot of the face, head turned three-quarter to the left, eye level.'], ['cu_r', 'เอียง 3/4 ขวา', 'Close-up shot of the face, head turned three-quarter to the right, eye level.'], ['cu_s', 'ด้านข้าง', 'Close-up shot of the face in full side profile, eye level.'], ['cu_up', 'มุมเงยขึ้นเล็กน้อย', 'Close-up shot of the face, slightly low camera angle looking up at the character.'], ['cu_dn', 'มุมกดลงเล็กน้อย', 'Close-up shot of the face, slightly high camera angle looking down at the character.']] },
+  { id: 'ub', th: 'ครึ่งตัว', en: 'Upper body', subs: [['ub_f', 'หน้าตรง', 'Upper-body shot from the waist up, facing the camera, eye level.'], ['ub_l', '3/4 ซ้าย', 'Upper-body shot from the waist up, body turned three-quarter to the left.'], ['ub_r', '3/4 ขวา', 'Upper-body shot from the waist up, body turned three-quarter to the right.'], ['ub_b', 'หันหลังเหลียวมอง', 'Upper-body shot, back turned to the camera, looking back over the shoulder at the camera.'], ['ub_sm', 'สีหน้า: ยิ้ม', 'Upper-body shot, facing the camera, big genuine smile.'], ['ub_sh', 'สีหน้า: ตกใจ', 'Upper-body shot, facing the camera, shocked expression, eyes wide, mouth open.'], ['ub_fe', 'สีหน้า: กลัว', 'Upper-body shot, facing the camera, frightened expression, tense shoulders.'], ['ub_an', 'สีหน้า: โกรธ', 'Upper-body shot, facing the camera, angry expression, furrowed brows.']] },
+  { id: 'fb', th: 'เต็มตัว', en: 'Full body', subs: [['fb_f', 'ยืนหน้าตรง', 'Full-body shot from head to toe, standing, facing the camera.'], ['fb_s', 'ยืนด้านข้าง', 'Full-body shot from head to toe, standing in side profile.'], ['fb_b', 'หันหลัง', 'Full-body shot from head to toe, standing with the back to the camera.'], ['fb_w', 'เดิน', 'Full-body shot from head to toe, walking toward the camera, natural stride.'], ['fb_si', 'นั่ง', 'Full-body shot, sitting on a simple chair, whole body visible.']] },
+  { id: 'ac', th: 'ท่าทาง/แอ็กชัน', en: 'Action', subs: [['ac_run', 'วิ่ง', 'Full-body action shot, running, dynamic pose, sense of motion.'], ['ac_pt', 'ชี้', 'Medium shot, pointing at something off-camera with one hand.'], ['ac_hold', 'ถือของ', 'Medium shot, holding a small object in both hands, looking at it.'], ['ac_duck', 'หมอบ/หลบ', 'Full-body shot, crouching low and taking cover, cautious pose.']] },
+];
+const CPS = Object.fromEntries(CPG.flatMap((g) => g.subs.map(([id, th, en]) => [id, { g, th, en }])));
+const cpOut = (C) => {
+  const base = C.result || ''; const ps = C.picks.filter((id) => CPS[id]);
+  if (!ps.length) return base;
+  if (ps.length === 1) return `${base}\n${CPS[ps[0]].en}`;
+  return ps.map((id, i) => `--- ภาพ ${i + 1}/${ps.length}: ${CPS[id].g.th} · ${CPS[id].th} ---\n${base}\n${CPS[id].en}`).join('\n\n');
+};
+let AVCP = { style: 'real', gender: 'woman', age: 30, eth: 'thai', body: 'fit', bust: 'auto', height: 'medium', skin: 'lighttan', vibe: 'calm', shot: 'sheet', views: ['front', 'left', 'right', 'back', 'closeup'], result: '', grp: 'cu', picks: ['cu_f'] };
 function drawAvatars(qs) {
   const from = new URLSearchParams(qs || '').get('from');
   const r = AVOPT;
@@ -434,7 +448,7 @@ function drawAvatars(qs) {
     };
     const X = r.cp || {};
     const VIBES = [['calm', 'นิ่ง สุขุม'], ['tough', 'ดุ แข็งแกร่ง'], ['mysterious', 'ลึกลับ'], ['cheerful', 'ร่าเริง'], ['warm', 'อบอุ่น ใจดี'], ['shy', 'ขี้อาย'], ['confident', 'มั่นใจ'], ['playful', 'ขี้เล่น'], ['cunning', 'เจ้าเล่ห์'], ['smart', 'ฉลาด ปัญญาชน'], ['cool', 'เท่ เก๋'], ['elegant', 'สง่า หรูหรา'], ['hyper', 'ไฮเปอร์'], ['cold', 'เย็นชา'], ['hot', 'ใจร้อน'], ['innocent', 'ใสซื่อ'], ['adventurous', 'ชอบผจญภัย'], ['nerdy', 'เนิร์ด']];
-    body = `<section class="card"><b>สร้าง Prompt ตัวละคร (ภาษาอังกฤษ)</b><span class="muted">กรอกเป็นภาษาไทยได้ ระบบแปลเป็นอังกฤษให้ · ได้พรอมต์แผ่นอ้างอิงตัวละคร (หน้า ข้าง หลัง ใกล้หน้า) เอาไปใช้ใน Google Flow / AI อื่น หรือบันทึกเป็นตัวละครใช้ซ้ำทุกฉาก</span></section>
+    body = `<section class="card"><b>สร้าง Prompt ตัวละคร (ภาษาอังกฤษ)</b><span class="muted">กรอกเป็นภาษาไทยได้ ระบบแปลเป็นอังกฤษให้ · ① สร้างพรอมต์หลัก (ลักษณะตัวละคร) ② เลือกมุมกล้อง/ท่าทาง ต่อท้ายทันที · ใช้กับ Google Flow / ทำชุดภาพเทรน LoRA หรือบันทึกเป็นตัวละคร</span></section>
       ${grp('style', 'สไตล์ภาพ', [['real', 'สมจริง'], ['cartoon3d', 'การ์ตูน 3D'], ['anime', 'อนิเมะ'], ['blocky', 'ตัวบล็อก'], ['y90', 'ปี 90'], ['game2d', 'เกม 2 มิติ']])}
       ${grp('gender', 'เพศ', [['man', 'ชาย'], ['woman', 'หญิง'], ['lgbtq', 'LGBTQ']])}
       <label class="f" for="cp-age">อายุ (ปี)<input id="cp-age" type="number" inputmode="numeric" min="1" max="90" value="${esc(String(C.age))}"></label>
@@ -449,10 +463,13 @@ function drawAvatars(qs) {
       <div class="grid2">${inp('outfit', 'ชุด', 'เช่น เสื้อเชิ้ตขาว กางเกงสแล็ค')}${inp('colors', 'โทนสี', 'เช่น ขาว-กรมท่า')}</div>
       <div class="grid2">${inp('shoes', 'รองเท้า', 'เช่น รองเท้าหนังสีดำ')}${inp('accessories', 'ของติดตัว', 'เช่น นาฬิกา แว่นกรอบบาง')}</div>
       <div class="grid2">${sel('vibe', 'บุคลิก', VIBES, '')}${sel('expression', 'สีหน้า', X.expression || [], 'เช่น ยิ้มมุมปาก')}</div>
-      ${grp('shot', 'รูปแบบภาพ', [['sheet', 'แผ่นอ้างอิงหลายมุม'], ['full', 'เต็มตัว'], ['half', 'ครึ่งตัว'], ['face', 'หน้าใกล้']])}
-      ${C.shot === 'sheet' ? `<section style="display:flex;flex-direction:column;gap:8px"><h2>มุมในแผ่นอ้างอิง <span class="muted" style="font-size:13px;font-weight:400">(เลือกได้หลายมุม)</span></h2><div class="chips">${[['front', 'หน้าตรง'], ['threequarter', 'เฉียง 3/4'], ['left', 'ข้างซ้าย'], ['right', 'ข้างขวา'], ['back', 'ด้านหลัง'], ['closeup', 'ใกล้หน้า'], ['expressions', 'สีหน้า 4 แบบ'], ['hands', 'มือ/ของติดตัว']].map(([v, l]) => `<button type="button" class="chip" data-cv="${v}" aria-pressed="${C.views.includes(v)}">${l}</button>`).join('')}</div></section>` : ''}
-      <button type="button" class="btn" id="cpgo">สร้าง Prompt</button>
-      ${C.result ? `<section class="card" style="gap:8px"><b>Prompt ตัวละคร</b><textarea id="cpout" rows="9" readonly style="font-family:ui-monospace,monospace;font-size:13px">${esc(C.result)}</textarea>
+      <button type="button" class="btn" id="cpgo">${C.result ? 'สร้างพรอมต์หลักใหม่' : '① สร้างพรอมต์หลัก'}</button>
+      ${C.result ? `<section class="card" style="gap:10px"><b>② เลือกรูปแบบภาพ (ต่อท้ายพรอมต์หลักทันที)</b>
+        <div class="chips">${CPG.map((g) => { const n = g.subs.filter(([id]) => C.picks.includes(id)).length; return `<button type="button" class="chip" data-cg="${g.id}" aria-pressed="${C.grp === g.id}">${g.th}${n ? ` (${n})` : ''}</button>`; }).join('')}</div>
+        ${(() => { const g = CPG.find((x) => x.id === C.grp) || CPG[0]; const all = g.subs.every(([id]) => C.picks.includes(id)); return `<div class="chips">${g.subs.map(([id, l]) => `<button type="button" class="chip" data-cp2="${id}" aria-pressed="${C.picks.includes(id)}">${l}</button>`).join('')}<button type="button" class="chip" data-cgall="${g.id}" aria-pressed="${all}">${all ? 'ไม่เลือกทั้งกลุ่ม' : 'เลือกทั้งกลุ่ม'}</button></div>`; })()}
+        <div class="grid2"><button type="button" class="btn dark" id="cpset20">ชุดแนะนำ (ทุกมุม ${CPG.reduce((a, g) => a + g.subs.length, 0)} ภาพ)</button><button type="button" class="btn dark" id="cpclr">ล้างที่เลือก</button></div>
+        <span class="muted" style="font-size:12px">เลือกแล้ว ${C.picks.length} ภาพ · 1 มุม = 1 พรอมต์ (พรอมต์หลัก + มุมกล้อง) ใช้สร้างภาพทีละภาพ</span></section>
+      <section class="card" style="gap:8px"><b>Prompt ตัวละคร${C.picks.length > 1 ? ` (${C.picks.length} ภาพ)` : ''}</b><textarea id="cpout" rows="12" readonly style="font-family:ui-monospace,monospace;font-size:13px">${esc(cpOut(C))}</textarea>
         <div class="grid2"><button type="button" class="btn dark" id="cpcopy">📋 คัดลอก Prompt</button><button type="button" class="btn" id="cpsave">💾 บันทึกเป็นตัวละคร (${r.designPrice} ดาว)</button></div>
         <span class="muted" style="font-size:12px">บันทึกเป็นตัวละคร = AI วาดภาพตัวละครจากพรอมต์นี้ 2 แบบให้เลือก แล้วเก็บไว้ใช้ซ้ำทุกฉาก/ทุกงาน</span></section>` : ''}`;
   } else if (AVD.tab === 'design' && AVD.cands) {
@@ -493,6 +510,11 @@ function drawAvatars(qs) {
   app.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => { AVD.tab = b.dataset.tab; drawAvatars(qs); });
   // ฟอร์ม Prompt ตัวละคร
   const cpKeep = () => { app.querySelectorAll('[data-cf]').forEach((e) => { AVCP[e.dataset.cf] = e.value; }); const ag = $('#cp-age'); if (ag) AVCP.age = ag.value; };
+  app.querySelectorAll('[data-cg]').forEach((b) => b.onclick = () => { AVCP.grp = b.dataset.cg; drawAvatars(qs); });
+  app.querySelectorAll('[data-cp2]').forEach((b) => b.onclick = () => { const v = b.dataset.cp2; AVCP.picks = AVCP.picks.includes(v) ? AVCP.picks.filter((x) => x !== v) : [...AVCP.picks, v]; drawAvatars(qs); });
+  app.querySelectorAll('[data-cgall]').forEach((b) => b.onclick = () => { const ids = CPG.find((g) => g.id === b.dataset.cgall).subs.map(([id]) => id); const all = ids.every((id) => AVCP.picks.includes(id)); AVCP.picks = all ? AVCP.picks.filter((x) => !ids.includes(x)) : [...AVCP.picks, ...ids.filter((id) => !AVCP.picks.includes(id))]; drawAvatars(qs); });
+  const c20 = $('#cpset20'); if (c20) c20.onclick = () => { AVCP.picks = CPG.flatMap((g) => g.subs.map(([id]) => id)); drawAvatars(qs); };
+  const ccl = $('#cpclr'); if (ccl) ccl.onclick = () => { AVCP.picks = []; drawAvatars(qs); };
   app.querySelectorAll('[data-cs]').forEach((e) => e.onchange = () => { cpKeep(); const k = e.dataset.cs; AVCP.other = AVCP.other || {}; if (e.value === '__o') { AVCP.other[k] = true; AVCP[k] = ''; } else { AVCP.other[k] = false; AVCP[k] = e.value || (k === 'vibe' ? 'calm' : ''); } AVCP.result = ''; drawAvatars(qs); if (e.value === '__o') setTimeout(() => $(`#cp-${k}`)?.focus(), 30); });
   app.querySelectorAll('[data-ck]').forEach((b) => b.onclick = () => { cpKeep(); AVCP[b.dataset.ck] = b.dataset.v; AVCP.result = ''; drawAvatars(qs); });
   app.querySelectorAll('[data-cv]').forEach((b) => b.onclick = () => { cpKeep(); const v = b.dataset.cv; AVCP.views = AVCP.views.includes(v) ? AVCP.views.filter((x) => x !== v) : [...AVCP.views, v]; if (!AVCP.views.length) AVCP.views = ['front']; AVCP.result = ''; drawAvatars(qs); });
@@ -500,11 +522,11 @@ function drawAvatars(qs) {
   const cpFields = () => { const { result, other, ...f } = AVCP; return f; };
   const cpg = $('#cpgo'); if (cpg) cpg.onclick = async () => {
     cpKeep(); cpg.disabled = true; cpg.textContent = 'กำลังสร้าง Prompt… (แปลไทยเป็นอังกฤษ)';
-    try { const x = await api('api/avatars/charprompt', { method: 'POST', body: { fields: cpFields() } }); AVCP.result = x.prompt; drawAvatars(qs); setTimeout(() => $('#cpout')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50); }
+    try { const x = await api('api/avatars/charprompt', { method: 'POST', body: { fields: cpFields() } }); AVCP.result = x.base || x.prompt; drawAvatars(qs); setTimeout(() => $('#cpout')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50); }
     catch (e) { toast(e.message); cpg.disabled = false; cpg.textContent = 'สร้าง Prompt'; }
   };
   const cpc = $('#cpcopy'); if (cpc) cpc.onclick = () => {
-    const t = AVCP.result || '';
+    const t = cpOut(AVCP);
     if (navigator.clipboard) navigator.clipboard.writeText(t).then(() => toast('คัดลอก Prompt แล้ว')).catch(() => { const o = $('#cpout'); o.select(); document.execCommand('copy'); toast('คัดลอก Prompt แล้ว'); });
     else { const o = $('#cpout'); o.select(); document.execCommand('copy'); toast('คัดลอก Prompt แล้ว'); }
   };

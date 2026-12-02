@@ -181,6 +181,7 @@ async function homeView() {
     <section id="vBox" style="display:flex;flex-direction:column;gap:12px"><div class="sec-h"><h2>คลิปไวรัลแนะนำ</h2></div>${LOAD()}</section>
     <section style="display:flex;flex-direction:column;gap:12px"><div class="sec-h"><h2 id="th">แนวงานฮิต</h2><a href="#interests">ปรับความสนใจ</a></div>
       <div class="grid3" id="trends">${LOAD()}</div></section>
+    <a class="promo" href="#prompts">${RICH('think', 40)}<span><b>Prompt Studio</b><small class="muted">อัปภาพฉาก → ได้พรอมต์ครบชุดไปผลิตต่อ · พรอมต์ตัวละคร</small></span>${ICON.chev}</a>
     ${promo}
   </main>${nav('home')}`;
   api('api/trends').then((t) => {
@@ -342,6 +343,7 @@ function profileView(qs) {
       <a href="#interests"><span><b>ความสนใจ</b><br><span class="muted">${esc(iSum)}</span></span><span aria-hidden="true">แก้ไข ›</span></a>
       <a href="#brand"><span><b>ชุดแบรนด์</b><br><span class="muted">${ME.brand?.shopName ? esc(ME.brand.shopName) : 'โลโก้ สี ฟอนต์ ชื่อร้าน ช่องทางสั่งซื้อ'}</span></span><span aria-hidden="true">›</span></a>
       <a href="#social"><span><b>โพสต์ตรงจากแอป</b><br><span class="muted">เชื่อม YouTube · Facebook Page · Instagram แล้วโพสต์/ตั้งเวลาได้ในคลิกเดียว</span></span><span aria-hidden="true">›</span></a>
+      <a href="#prompts"><span><b>Prompt Studio</b><br><span class="muted">วิเคราะห์ภาพเป็นพรอมต์ · พรอมต์ตัวละคร · ใช้กับ ComfyUI / Flow</span></span><span aria-hidden="true">›</span></a>
       <a href="#avatars"><span><b>อวตารของฉัน</b><br><span class="muted">ออกแบบคนเหมือนจริง เก็บไว้ใช้ทำวิดีโอพูดได้ 4 ภาษา</span></span><span aria-hidden="true">›</span></a>
       <a href="#auto"><span><b>โหมดอัตโนมัติ</b><br><span class="muted">สร้างคอนเทนต์ให้เองตามวัน-เวลา คุมงบดาวต่อเดือน</span></span><span aria-hidden="true">›</span></a>
       <a href="#links"><span><b>ลิงก์ของฉัน · สถิติคลิก</b><br><span class="muted">ลิงก์สั้นนับคลิกแยกแพลตฟอร์ม</span></span><span aria-hidden="true">›</span></a>
@@ -406,6 +408,72 @@ const AV_LABEL = {
   mood: { smile: 'ยิ้มอบอุ่น', confident: 'มั่นใจ', calm: 'สุขุมน่าเชื่อถือ', sad: 'หดหู่', sick: 'ป่วย', hyper: 'บ้าพลัง' },
 };
 let AVD = null;
+// ---------- Prompt Studio: หมวดงานพรอมต์ ----------
+let PS_TOCHAR = false;
+let PS = { tab: 'scene', purpose: 'same', target: 'anime', note: '', file: null, url: '', res: null, rtab: 'analysis', busy: false };
+try { const j = JSON.parse(localStorage.getItem('mr_scene') || 'null'); if (j?.scene_analysis) PS.res = j; } catch {}
+const PS_PUR = [['same', 'สร้างให้เหมือนต้นฉบับ'], ['newscene', 'ฉากใหม่ ใช้ตัวละครเดิม'], ['newbg', 'เปลี่ยนพื้นหลังใหม่'], ['toon', 'เปลี่ยนแนวภาพ'], ['video', 'นำไปทำวิดีโอ']];
+const PS_TGT = [['anime', 'อนิเมะ'], ['3d', 'การ์ตูน 3D'], ['game2d', 'เกม 2 มิติ'], ['y90', 'ปี 90'], ['real', 'สมจริง']];
+const PS_SA = [['summary', 'สรุปฉาก'], ['scene_type', 'ประเภทภาพ'], ['environment', 'สถานที่/สภาพแวดล้อม'], ['characters', 'ตัวละคร'], ['objects', 'วัตถุสำคัญ'], ['actions', 'การกระทำ'], ['composition', 'องค์ประกอบ'], ['camera', 'มุมกล้อง/ระยะภาพ'], ['lighting', 'แสงและเงา'], ['color_palette', 'โทนสี'], ['atmosphere', 'บรรยากาศ']];
+const PS_PR = [['master_positive', '01 Master Positive Prompt'], ['negative', '02 Negative Prompt'], ['environment', '03 Environment'], ['character', '04 Character'], ['object', '05 Object'], ['camera', '06 Camera'], ['lighting', '07 Lighting'], ['style', '08 Style'], ['atmosphere', '09 Atmosphere'], ['composition', '10 Composition']];
+const PS_PD = [['character_reference', 'Character Reference'], ['character_sheet', 'Character Sheet Prompt'], ['background_only', 'Background-only Prompt'], ['scene_reconstruction', 'Scene Reconstruction'], ['scene_variation', 'Scene Variation'], ['style_conversion', 'Style Conversion'], ['video_generation', 'Video Generation Prompt']];
+const SCTYPE = { real: 'หนังจริง/สมจริง', anime: 'อนิเมะ', '3d': '3D', game: 'เกม' };
+const copyTxt = (t) => { const done = () => toast('คัดลอกแล้ว'); if (navigator.clipboard) navigator.clipboard.writeText(t).then(done).catch(() => fallbackCopy(t, done)); else fallbackCopy(t, done); };
+function fallbackCopy(t, done) { const a = document.createElement('textarea'); a.value = t; document.body.appendChild(a); a.select(); try { document.execCommand('copy'); done(); } catch {} a.remove(); }
+function psItems(r) {
+  // คืน [[หัวข้อ, ข้อความ]] ของแท็บปัจจุบัน (ใช้ทั้งแสดงผลและ "คัดลอกทั้งหมด")
+  if (PS.rtab === 'analysis') return [...PS_SA.map(([k, l]) => [l, k === 'scene_type' ? (SCTYPE[r.scene_analysis[k]] || r.scene_analysis[k]) : r.scene_analysis[k]]), ...r.characters.map((c) => [c.label, c.description_th]), ['ข้อที่ AI ไม่แน่ใจ', r.uncertainties.join('\n')]].filter(([, v]) => v);
+  if (PS.rtab === 'prompts') return [...PS_PR.map(([k, l]) => [l, r.prompts[k]]), ...r.characters.map((c) => [`Character · ${c.label}`, c.prompt_en])].filter(([, v]) => v);
+  if (PS.rtab === 'production') {
+    const t = r.technical;
+    return [...PS_PD.map(([k, l]) => [l, r.production[k]]),
+      ['Storyboard', r.production.storyboard.map((x) => `Shot ${x.shot} (${x.duration_s}s) · ${x.camera}\n${x.action}\n${x.prompt}`).join('\n\n')],
+      ['ค่าเทคนิคแนะนำ', `Model: ${t.recommended_model}\nAspect ratio: ${t.aspect_ratio} · Resolution: ${t.resolution}\nControlNet: ${t.controlnet_suggestions.join(' / ')}\nภาพอ้างอิง: ${t.reference_image_suggestions.join(' / ')}`]].filter(([, v]) => v);
+  }
+  return [['JSON', JSON.stringify(r, null, 2)]];
+}
+function promptsView(qs) {
+  const q = new URLSearchParams(qs || ''); if (q.get('tab')) PS.tab = q.get('tab');
+  if (PS.tab === 'char') { PS_TOCHAR = true; PS.tab = 'scene'; return go('avatars?from=prompts'); }
+  const r = PS.res;
+  const chips = (k, opts) => `<div class="chips">${opts.map(([v, l]) => `<button type="button" class="chip" data-ps="${k}" data-v="${v}" aria-pressed="${PS[k] === v}">${l}</button>`).join('')}</div>`;
+  const items = r ? psItems(r) : [];
+  app.innerHTML = `${topbar('Prompt Studio', 'home')}<main>
+    <div class="chips"><button type="button" class="chip" aria-pressed="true">🎬 วิเคราะห์ภาพฉาก</button><a class="chip" href="#prompts?tab=char" style="text-decoration:none;color:inherit">🧑 พรอมต์ตัวละคร</a></div>
+    <section class="card"><b>Scene Prompt Analyzer</b><span class="muted">อัปโหลดภาพฉาก (หนัง/อนิเมะ/เกม/ภาพถ่าย) → ได้ผลวิเคราะห์ + พรอมต์ 10 ชุด + ข้อมูลผลิตต่อใน ComfyUI/วิดีโอ · ฟรี (จำกัดต่อวัน)</span></section>
+    <label class="card refup" for="psf" style="flex-direction:row;align-items:center;gap:12px;cursor:pointer;border-style:dashed">
+      ${PS.url ? `<img src="${PS.url}" alt="" style="width:72px;height:72px;object-fit:cover;border-radius:12px">` : '<span style="font-size:26px">🖼️</span>'}
+      <span style="flex:1"><b>${PS.file ? esc(PS.file.name) : 'เลือกภาพฉาก'}</b><br><span class="muted" style="font-size:13px">jpg / png ไม่เกิน 15MB</span></span></label>
+    <input id="psf" type="file" accept="image/*" hidden>
+    <section style="display:flex;flex-direction:column;gap:8px"><h2>วัตถุประสงค์</h2>${chips('purpose', PS_PUR)}</section>
+    ${PS.purpose === 'toon' ? `<section style="display:flex;flex-direction:column;gap:8px"><h2>แนวภาพปลายทาง</h2>${chips('target', PS_TGT)}</section>` : ''}
+    <label class="f" for="psn">หมายเหตุถึง AI (ไม่บังคับ)<input id="psn" type="text" maxlength="300" value="${esc(PS.note)}" placeholder="เช่น เน้นฉากกลางคืน ตัวละครหญิงคนซ้าย"></label>
+    <button type="button" class="btn" id="psgo" ${PS.busy ? 'disabled' : ''}>${PS.busy ? 'AI กำลังวิเคราะห์ภาพ… (10–30 วิ)' : 'วิเคราะห์ภาพ'}</button>
+    ${r ? `<section class="card" style="gap:10px">
+      <div class="row between" style="flex-wrap:wrap;gap:6px"><b>${esc(r.scene_analysis.summary || 'ผลวิเคราะห์').slice(0, 90)}</b><span class="muted" style="font-size:12px">${esc(SCTYPE[r.scene_analysis.scene_type] || '')} · ${esc(r.technical.aspect_ratio)} · ${esc((PS_PUR.find(([v]) => v === r.scene_metadata.purpose) || [])[1] || '')}</span></div>
+      <div class="chips">${[['analysis', 'Analysis'], ['prompts', 'Prompts'], ['production', 'Production'], ['json', 'JSON']].map(([v, l]) => `<button type="button" class="chip" data-rt="${v}" aria-pressed="${PS.rtab === v}">${l}</button>`).join('')}</div>
+      <div class="grid2"><button type="button" class="btn dark" id="pscall">📋 คัดลอกทั้งหมด</button><button type="button" class="btn dark" id="psjson">⬇️ ดาวน์โหลด JSON</button></div>
+      ${items.map(([l, v], i) => `<div class="card" style="padding:12px;gap:6px;background:var(--s2)"><div class="row between"><b style="font-size:14px">${esc(l)}</b>${PS.rtab === 'analysis' ? '' : `<button type="button" class="btn ghost sm" data-pc="${i}">คัดลอก</button>`}</div><div style="white-space:pre-wrap;font-size:13px;line-height:1.5;${PS.rtab === 'analysis' ? '' : 'font-family:ui-monospace,monospace;'}${PS.rtab === 'json' ? 'max-height:420px;overflow:auto;' : ''}">${esc(v)}</div></div>`).join('')}
+    </section>` : ''}
+  </main>${nav('profile')}`;
+  $('#psf').onchange = (e) => { const f = e.target.files[0]; if (!f) return; if (f.size > 15 * 1024 * 1024) return toast('ภาพใหญ่เกิน 15MB'); PS.file = f; if (PS.url) URL.revokeObjectURL(PS.url); PS.url = URL.createObjectURL(f); PS.note = $('#psn').value; promptsView(); };
+  app.querySelectorAll('[data-ps]').forEach((b) => b.onclick = () => { PS.note = $('#psn').value; PS[b.dataset.ps] = b.dataset.v; promptsView(); });
+  app.querySelectorAll('[data-rt]').forEach((b) => b.onclick = () => { PS.note = $('#psn').value; PS.rtab = b.dataset.rt; promptsView(); });
+  app.querySelectorAll('[data-pc]').forEach((b) => b.onclick = () => copyTxt(items[Number(b.dataset.pc)][1]));
+  const ca = $('#pscall'); if (ca) ca.onclick = () => copyTxt(items.map(([l, v]) => `## ${l}\n${v}`).join('\n\n'));
+  const dj = $('#psjson'); if (dj) dj.onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(r, null, 2)], { type: 'application/json' })); a.download = `scene-prompt-${Date.now()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); };
+  $('#psgo').onclick = async () => {
+    if (!PS.file) return toast('เลือกภาพฉากก่อน');
+    PS.note = $('#psn').value; PS.busy = true; promptsView();
+    try {
+      const fd = new FormData(); fd.append('src', PS.file); fd.append('purpose', PS.purpose); fd.append('target', PS.target); fd.append('note', PS.note);
+      const x = await api('api/prompts/scene', { method: 'POST', body: fd });
+      PS.res = x.result; PS.rtab = 'prompts'; try { localStorage.setItem('mr_scene', JSON.stringify(x.result)); } catch {}
+      toast(`วิเคราะห์เสร็จ · วันนี้เหลือ ${x.left} ภาพ`);
+    } catch (e) { toast(e.message); }
+    PS.busy = false; if (location.hash.startsWith('#prompts')) promptsView();
+  };
+}
 async function avatarsView(qs) { await loadAvatars(); drawAvatars(qs); }
 // ฟอร์ม Prompt ตัวละคร (EN) — ค่าเก็บเป็นรหัส ระบบแปลงเป็นอังกฤษ
 // รูปแบบภาพ: ข้อความตายตัว (ไม่ใช้ AI) ต่อท้ายพรอมต์หลัก
@@ -427,7 +495,8 @@ function drawAvatars(qs) {
   const from = new URLSearchParams(qs || '').get('from');
   const r = AVOPT;
   AVD = AVD || { gender: 'female', age: '30', look: 'thai', hair: 'long', outfit: 'smart', body: 'normal', bg: 'studio', mood: 'smile', extra: '', cands: null, spec: null, tab: AVS.length ? 'list' : 'design' };
-  const back = from === 'create' ? 'create' : from === 'film' ? 'film?new=1' : from === 'filmpart' && FPART ? (FPART.editN ? `film?id=${FPART.id}&editp=${FPART.editN}` : `film?id=${FPART.id}&addp=${FPART.E}`) : 'profile';
+  if (PS_TOCHAR) { PS_TOCHAR = false; AVD.tab = 'cprompt'; }
+  const back = from === 'prompts' ? 'prompts' : from === 'create' ? 'create' : from === 'film' ? 'film?new=1' : from === 'filmpart' && FPART ? (FPART.editN ? `film?id=${FPART.id}&editp=${FPART.editN}` : `film?id=${FPART.id}&addp=${FPART.E}`) : 'profile';
   const tabs = `<div class="chips"><button type="button" class="chip" data-tab="list" aria-pressed="${AVD.tab === 'list'}">อวตารของฉัน (${AVS.length})</button><button type="button" class="chip" data-tab="design" aria-pressed="${AVD.tab === 'design'}">ออกแบบใหม่</button><button type="button" class="chip" data-tab="upload" aria-pressed="${AVD.tab === 'upload'}">ใช้รูปตัวเอง</button><button type="button" class="chip" data-tab="cprompt" aria-pressed="${AVD.tab === 'cprompt'}">สร้าง Prompt ตัวละคร (EN)</button></div>`;
   let body = '';
   if (AVD.tab === 'list') {
@@ -3006,6 +3075,7 @@ async function route() {
     case 'auto': return autoView(qs).catch((e) => toast(e.message));
     case 'brand': return brandView();
     case 'avatars': return avatarsView(qs).catch((e) => toast(e.message));
+    case 'prompts': return promptsView(qs);
     case 'social': return socialView(qs).catch((e) => toast(e.message));
     case 'film': return filmView(qs).catch((e) => toast(e.message));
     case 'tags': return tagsView();

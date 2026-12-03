@@ -1363,6 +1363,79 @@ storyboard: 3-6 shots that ${write ? 'tell this scene' : 'continue this moment'}
     } finally { if (f) fs.rm(f.path, { force: true }, () => {}); }
   }));
 
+  // ---------- Prompt Studio: เขียนเนื้อเรื่อง → พรอมต์ช็อตภาษาอังกฤษล้วน ----------
+  // ตัวละคร (จากโฟลเดอร์ หรือช่องภาพ image1–3) + ฉากที่บันทึกไว้ + ยานพาหนะ + เนื้อเรื่องที่อ้าง @[ชื่อ]
+  const STORY_USE = new Map();
+  const TH = /[฀-๿]/;
+  const hasTh = (v) => TH.test(JSON.stringify(v));
+  const ST_AR = ['9:16', '16:9', '1:1', '4:5', '21:9'];
+  const ST_SEC = [5, 8, 10, 15];
+  app.post('/api/prompts/story', auth, wrap(async (req, res) => {
+    if (!KEY()) return res.status(503).json({ error: 'ระบบ AI กำลังตั้งค่า' });
+    const b = req.body || {};
+    const story = clean(b.story, 3000);
+    if (story.length < 5) return res.status(400).json({ error: 'เขียนเนื้อเรื่องก่อน' });
+    const day = thaiToday(), u = STORY_USE.get(req.uid), used = u && u.day === day ? u.n : 0;
+    const LIM = Number(process.env.STORY_PER_DAY) || 30;
+    if (used >= LIM) return res.status(429).json({ error: `วันนี้สร้างครบ ${LIM} ครั้งแล้ว พรุ่งนี้ใช้ต่อได้` });
+    // โหลดตัวละคร/ฉากจากคลังของผู้ใช้เท่านั้น
+    const ids = [...(Array.isArray(b.cast) ? b.cast : []).map((c) => Number(c?.id)), ...(Array.isArray(b.scenes) ? b.scenes : []).map((x) => Number(x?.id))].filter((n) => n > 0).slice(0, 20);
+    const items = ids.length ? (await q('SELECT id, kind, title, data FROM prompt_items WHERE user_id=$1 AND id = ANY($2::bigint[])', [req.uid, ids])).rows : [];
+    const byId = new Map(items.map((r) => [String(r.id), r]));
+    const ents = [];
+    for (const c of (Array.isArray(b.cast) ? b.cast : []).slice(0, 8)) {
+      const name = clean(c?.name, 40); if (!name) continue;
+      if (/^image[1-9]$/.test(c?.slot || '')) { ents.push({ tag: name, type: 'character', ref: c.slot, desc: `the character shown in reference ${c.slot} (keep exact face, hair, body and outfit from ${c.slot})` }); continue; }
+      const it = byId.get(String(c?.id)); if (!it || it.kind !== 'char') continue;
+      ents.push({ tag: name, type: 'character', desc: clean(it.data?.base, 1500) });
+    }
+    for (const x of (Array.isArray(b.scenes) ? b.scenes : []).slice(0, 6)) {
+      const it = byId.get(String(x?.id)); if (!it || it.kind !== 'scene') continue;
+      const pr = it.data?.prompts || {};
+      ents.push({ tag: clean(x?.name, 60) || it.title, type: 'location', desc: clean([pr.environment, pr.lighting, pr.atmosphere, pr.style].filter(Boolean).join('. '), 1500) || clean(pr.master_positive, 1500) });
+    }
+    for (const v of (Array.isArray(b.vehicles) ? b.vehicles : []).slice(0, 6)) {
+      const name = clean(v?.name, 40); if (name) ents.push({ tag: name, type: 'vehicle', desc: clean(v?.desc, 300) || name });
+    }
+    const ar = ST_AR.includes(b.aspect) ? b.aspect : '';
+    const sec = ST_SEC.includes(Number(b.duration)) ? Number(b.duration) : 0;
+    const nShots = [1, 3, 5, 8].includes(Number(b.shots)) ? Number(b.shots) : 0;
+    const extra = clean(b.sceneExtra, 600);
+    const style = clean(b.style, 60);
+    STORY_USE.set(req.uid, { day, n: used + 1 });
+    const prompt = `You are a film director and AI image/video prompt engineer. Turn the user's story into production-ready shot prompts.
+Entities (the story refers to them as @[tag]; in your output NEVER write the tag or "@" — replace each with its full English description the first time it appears in a shot, and keep the same wording in every shot so the look stays consistent):
+${ents.length ? ents.map((e) => `- @[${e.tag}] (${e.type}${e.ref ? `, reference image "${e.ref}"` : ''}): ${e.desc}`).join('\n') : '- (none; invent consistent fictional characters/locations as needed)'}
+${ents.some((e) => e.ref) ? 'For entities with a reference image, write the literal token (e.g. "image1") in the prompt, e.g. "the woman from image1".\n' : ''}${extra ? `Extra scene details from the user (may be Thai, translate): ${extra}\n` : ''}${style ? `Art style: ${style}\n` : ''}Story (may be Thai — translate everything):
+${story}
+Rules:
+- OUTPUT MUST BE 100% ENGLISH. No Thai characters anywhere. Translate Thai names into romanized English (e.g. "Somchai").
+- ${nShots ? `Exactly ${nShots} shot(s).` : 'Choose a sensible number of shots (1-8) that covers the story.'}
+- Each shot prompt is self-contained: subject (full description), action, location, time/lighting, camera (shot size, angle, movement), mood.${ar ? ` Aspect ratio ${ar} — mention it at the end of every prompt as "aspect ratio ${ar}".` : ' Do not mention aspect ratio.'}${sec ? ` Each shot lasts ${sec} seconds — describe motion that fits ${sec} seconds and end each prompt with "${sec} seconds".` : ' Do not mention duration.'}
+- Characters must be fictional. No text, logos or watermarks in the frame.
+Return ONLY JSON: {"title":"","logline":"","shots":[{"shot":1,"summary":"one short English line","prompt":"","camera":"","motion":"video motion prompt for image-to-video"}],"negative":"","full_story_prompt":"one paragraph prompt covering the whole sequence"}`;
+    const ask = async (text, temp) => {
+      const j = await gpost(`${API()}/v1beta/models/${TEXT_MODEL}:generateContent`, { contents: [{ role: 'user', parts: [{ text }] }], generationConfig: { responseMimeType: 'application/json', temperature: temp } }, 90000);
+      return JSON.parse(findText(j.candidates?.[0]?.content || j).replace(/^```(json)?|```$/g, '').trim());
+    };
+    let o;
+    try {
+      o = await ask(prompt, 0.6);
+      if (hasTh(o)) o = await ask(`Translate every Thai word in this JSON into natural English (romanize names). Keep the structure and all English text unchanged. Return ONLY the JSON.\n${JSON.stringify(o)}`, 0.1);
+    } catch (e) { STORY_USE.set(req.uid, { day, n: used }); log('story prompt fail', String(e.message).slice(0, 160)); return res.status(502).json({ error: 'AI สร้างพรอมต์ไม่สำเร็จ ลองใหม่อีกครั้ง' }); }
+    // กันภาษาไทยหลุดเด็ดขาด
+    const S = (v, n) => clean(String(v ?? '').replace(/[฀-๿]+/g, ' ').replace(/@\[[^\]]*\]/g, '').replace(/\s{2,}/g, ' '), n);
+    const out = {
+      title: S(o.title, 120), logline: S(o.logline, 400),
+      shots: (Array.isArray(o.shots) ? o.shots : []).slice(0, 8).map((x, i) => ({ shot: i + 1, summary: S(x?.summary, 200), prompt: S(x?.prompt, 2000), camera: S(x?.camera, 200), motion: S(x?.motion, 600) })).filter((x) => x.prompt),
+      negative: S(o.negative, 600), full_story_prompt: S(o.full_story_prompt, 3000),
+      settings: { aspect: ar, duration: sec, shots: nShots },
+      input: { story, sceneExtra: extra, cast: (b.cast || []).slice(0, 8), scenes: (b.scenes || []).slice(0, 6), vehicles: (b.vehicles || []).slice(0, 6), style },
+    };
+    if (!out.shots.length) { STORY_USE.set(req.uid, { day, n: used }); return res.status(502).json({ error: 'AI ตอบไม่ครบ ลองใหม่อีกครั้ง' }); }
+    res.json({ result: out, left: LIM - used - 1 });
+  }));
+
   // ---------- งานอ้างอิง: ลูกค้าอัปโหลดภาพตัวอย่าง → AI อ่าน แนวงาน/ขนาด/ชื่อสินค้า/ราคา/ข้อความ → กรอกขั้น 3 ให้ ----------
   const REF_USE = new Map();
   app.post('/api/create/reference', auth, digestUp.single('src'), wrap(async (req, res) => {

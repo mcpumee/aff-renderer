@@ -443,9 +443,9 @@ function psItems(r) {
   }
   return [['JSON', JSON.stringify(r, null, 2)]];
 }
-const PS_TABS = (cur) => `<div class="chips">${[['scene', '🎬 สร้างฉาก', '#prompts'], ['char', '🧑 พรอมต์ตัวละคร', '#prompts?tab=char'], ['lib', '📁 โฟลเดอร์', '#prompts?tab=lib']].map(([k, l, h]) => (cur === k ? `<button type="button" class="chip" aria-pressed="true">${l}</button>` : `<a class="chip" href="${h}" style="text-decoration:none;color:inherit">${l}</a>`)).join('')}</div>`;
+const PS_TABS = (cur) => `<div class="chips">${[['scene', '🎬 สร้างฉาก', '#prompts'], ['char', '🧑 พรอมต์ตัวละคร', '#prompts?tab=char'], ['story', '📝 เขียนเรื่อง', '#prompts?tab=story'], ['lib', '📁 โฟลเดอร์', '#prompts?tab=lib']].map(([k, l, h]) => (cur === k ? `<button type="button" class="chip" aria-pressed="true">${l}</button>` : `<a class="chip" href="${h}" style="text-decoration:none;color:inherit">${l}</a>`)).join('')}</div>`;
 // ---------- คลังพรอมต์: โฟลเดอร์ (เช่น ชื่อละคร) → หมวด ฉาก / ตัวละคร / (อนาคต) ----------
-const PLIB_K = [['scene', '🎬 ฉาก', 1], ['char', '🧑 ตัวละคร', 1], ['vehicle', '🚗 ยานพาหนะ', 0], ['tool', '🔧 เครื่องมือ', 0], ['weapon', '🗡️ อาวุธ', 0], ['household', '🛋️ ของใช้ในบ้าน', 0]];
+const PLIB_K = [['story', '📝 เรื่อง', 1], ['scene', '🎬 ฉาก', 1], ['char', '🧑 ตัวละคร', 1], ['vehicle', '🚗 ยานพาหนะ', 0], ['tool', '🔧 เครื่องมือ', 0], ['weapon', '🗡️ อาวุธ', 0], ['household', '🛋️ ของใช้ในบ้าน', 0]];
 let PLIB_LAST = 0;
 async function plibSave(kind, title, data) {
   let folders = [];
@@ -473,6 +473,7 @@ async function plibSave(kind, title, data) {
   };
 }
 function plibOpen(it) {
+  if (it.kind === 'story') { const d = it.data || {}; ST = { ...ST, ...(d.input || {}), aspect: d.settings?.aspect || '', duration: d.settings?.duration || 0, shots: d.settings?.shots || 0, res: d, folderId: it.folder_id }; go('prompts?tab=story'); setTimeout(() => $('#stres')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 300); return; }
   if (it.kind === 'scene') { PS.res = it.data; PS.rtab = 'prompts'; PS.mode = it.data?.scene_metadata?.mode === 'write' ? 'write' : PS.mode; go('prompts'); setTimeout(() => $('#pscall')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 150); return; }
   if (it.kind === 'char') {
     const d = it.data || {};
@@ -480,6 +481,110 @@ function plibOpen(it) {
     PS_TOCHAR = true; go('avatars?from=prompts'); setTimeout(() => $('#cpout')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 400);
   }
 }
+// ---------- เขียนเนื้อเรื่อง → พรอมต์ช็อต (อังกฤษล้วน) · อ้างถึงด้วย @[ชื่อ] ----------
+let ST = { folderId: '', cast: [], scenes: [], vehicles: [], sceneExtra: '', story: '', style: '', aspect: '', duration: 0, shots: 0, res: null, busy: false };
+let ST_HIDE = 0;
+let ST_LIB = { fid: null, chars: [], scenes: [] };
+const ST_STYLE = [['cinematic photorealistic', 'สมจริง'], ['Japanese anime', 'อนิเมะ'], ['3D animated film', 'การ์ตูน 3D'], ['blocky toy cartoon', 'ตัวบล็อก'], ['2D video game art', 'เกม 2 มิติ'], ['1990s retro film look', 'ปี 90']];
+const stEnts = () => [...ST.cast.map((c) => ({ g: 'char', name: c.name })), ...ST.scenes.map((x) => ({ g: 'scene', name: x.name })), ...ST.vehicles.map((v) => ({ g: 'vihi', name: v.name }))].filter((e) => e.name);
+const ST_G = { char: '🧑 ตัวละคร', scene: '🎬 ฉาก', vihi: '🚗 ยานพาหนะ' };
+async function storyView() {
+  let folders = [];
+  try { folders = (await api('api/plib')).folders; } catch {}
+  if (!ST.folderId && folders[0]) ST.folderId = String(folders[0].id);
+  if (ST.folderId && ST_LIB.fid !== ST.folderId) {
+    try {
+      const [c, sc] = await Promise.all(['char', 'scene'].map((k) => api(`api/plib/folders/${encodeURIComponent(ST.folderId)}/items?kind=${k}`)));
+      ST_LIB = { fid: ST.folderId, chars: c.items, scenes: sc.items };
+    } catch { ST_LIB = { fid: ST.folderId, chars: [], scenes: [] }; }
+  }
+  drawStory(folders);
+}
+function drawStory(folders) {
+  const r = ST.res;
+  const tog = (k, opts) => `<div class="chips">${opts.map(([v, l]) => `<button type="button" class="chip" data-stt="${k}" data-v="${v}" aria-pressed="${String(ST[k]) === String(v)}">${l}</button>`).join('')}</div>`;
+  const inCast = (id) => ST.cast.some((c) => String(c.id) === String(id));
+  const inScene = (id) => ST.scenes.some((c) => String(c.id) === String(id));
+  const row = (arr, k, i, ph) => `<div style="display:flex;gap:6px;align-items:center"><span style="font-size:13px;white-space:nowrap">${arr[i].slot ? `🖼️ ${arr[i].slot}` : k === 'scenes' ? '🎬' : k === 'vehicles' ? '🚗' : '🧑'}</span><input type="text" maxlength="40" data-stn="${k}" data-i="${i}" value="${esc(arr[i].name)}" placeholder="${ph}" style="flex:1">${k === 'vehicles' ? `<input type="text" maxlength="300" data-stv="${i}" value="${esc(arr[i].desc || '')}" placeholder="ลักษณะ เช่น กระบะสีแดงเก่า" style="flex:1.4">` : ''}<button type="button" class="btn ghost sm" data-strm="${k}" data-i="${i}" aria-label="เอาออก">✕</button></div>`;
+  app.innerHTML = `${topbar('Prompt Studio', 'home')}<main>${PS_TABS('story')}
+    <section class="card"><b>เขียนเนื้อเรื่อง → พรอมต์ภาษาอังกฤษ</b><span class="muted">เลือกตัวละคร/ฉาก แล้วเขียนเรื่อง พิมพ์ @ เพื่อเรียกชื่อ (@char ตัวละคร · @scene ฉาก · @vihi ยานพาหนะ) · ผลลัพธ์เป็นอังกฤษล้วน · ฟรี (จำกัดต่อวัน)</span></section>
+    <label class="f" for="stf">โฟลเดอร์เรื่อง (ดึงตัวละคร/ฉากที่บันทึกไว้)<select id="stf">${folders.length ? folders.map((f) => `<option value="${f.id}"${String(f.id) === String(ST.folderId) ? ' selected' : ''}>${esc(f.name)}</option>`).join('') : '<option value="">ยังไม่มีโฟลเดอร์</option>'}</select></label>
+    <section class="card" style="gap:8px"><b>🧑 ตัวละคร</b>
+      ${ST_LIB.chars.length ? `<div class="chips">${ST_LIB.chars.map((c) => `<button type="button" class="chip" data-addc="${c.id}" aria-pressed="${inCast(c.id)}">${esc(c.title)}</button>`).join('')}</div>` : '<span class="muted" style="font-size:13px">ในโฟลเดอร์นี้ยังไม่มีตัวละคร · ใช้ช่องภาพด้านล่างแทนได้</span>'}
+      <div class="chips">${['image1', 'image2', 'image3'].map((x) => `<button type="button" class="chip" data-adds="${x}" aria-pressed="${ST.cast.some((c) => c.slot === x)}">🖼️ ${x}</button>`).join('')}</div>
+      <span class="muted" style="font-size:12px">image1–3 = ภาพอ้างอิงที่จะอัปโหลดในเครื่องมือสร้างภาพ/วิดีโอ (เช่น Flow) · ตั้งชื่อเรียกได้</span>
+      ${ST.cast.map((_, i) => row(ST.cast, 'cast', i, 'ชื่อเรียกในเรื่อง')).join('')}</section>
+    <section class="card" style="gap:8px"><b>🎬 ฉาก</b>
+      ${ST_LIB.scenes.length ? `<div class="chips">${ST_LIB.scenes.map((c) => `<button type="button" class="chip" data-addsc="${c.id}" aria-pressed="${inScene(c.id)}">${esc(c.title.slice(0, 40))}</button>`).join('')}</div>` : '<span class="muted" style="font-size:13px">ในโฟลเดอร์นี้ยังไม่มีฉาก · สร้างที่แท็บ 🎬 สร้างฉาก แล้วบันทึกลงโฟลเดอร์</span>'}
+      ${ST.scenes.map((_, i) => row(ST.scenes, 'scenes', i, 'ชื่อฉาก')).join('')}
+      <label class="f" for="stx">เพิ่มเติม/แต่งฉาก (ไม่บังคับ)<input id="stx" type="text" maxlength="600" value="${esc(ST.sceneExtra)}" placeholder="เช่น ฝนเริ่มตก ไฟทางดับไปครึ่งหนึ่ง"></label></section>
+    <section class="card" style="gap:8px"><div class="row between"><b>🚗 ยานพาหนะ</b><button type="button" class="btn ghost sm" id="stav">+ เพิ่ม</button></div>
+      ${ST.vehicles.map((_, i) => row(ST.vehicles, 'vehicles', i, 'ชื่อ เช่น รถกระบะ')).join('') || '<span class="muted" style="font-size:13px">ไม่บังคับ</span>'}</section>
+    <label class="f" for="sts" style="position:relative">เกิดอะไรขึ้นในเรื่อง
+      <div class="chips" style="margin:4px 0">${Object.entries({ char: '@char', scene: '@scene', vihi: '@vihi' }).map(([g, l]) => `<button type="button" class="chip" data-stat="${g}">${l}</button>`).join('')}</div>
+      <textarea id="sts" rows="7" maxlength="3000" placeholder="เช่น @[มินนี่] เดินเข้าไปใน @[ตลาดกลางคืน] แล้วเห็น @[รถกระบะ] จอดอยู่ ...">${esc(ST.story)}</textarea>
+      <div id="stpop" class="card" hidden style="position:absolute;left:0;right:0;z-index:20;max-height:240px;overflow:auto;padding:6px;gap:2px;box-shadow:0 8px 24px rgba(0,0,0,.18)"></div></label>
+    <section style="display:flex;flex-direction:column;gap:6px"><h2>สไตล์ภาพ <span class="muted" style="font-size:13px;font-weight:400">(ไม่เลือก = ไม่กำหนด)</span></h2>${tog('style', ST_STYLE)}</section>
+    <section style="display:flex;flex-direction:column;gap:6px"><h2>ขนาดภาพ <span class="muted" style="font-size:13px;font-weight:400">(ไม่ติ๊ก = ไม่กำหนด)</span></h2>${tog('aspect', [['9:16', '9:16'], ['16:9', '16:9'], ['1:1', '1:1'], ['4:5', '4:5'], ['21:9', '21:9']])}</section>
+    <section style="display:flex;flex-direction:column;gap:6px"><h2>เวลาต่อช็อต <span class="muted" style="font-size:13px;font-weight:400">(ไม่ติ๊ก = ไม่กำหนด)</span></h2>${tog('duration', [[5, '5 วิ'], [8, '8 วิ'], [10, '10 วิ'], [15, '15 วิ']])}</section>
+    <section style="display:flex;flex-direction:column;gap:6px"><h2>จำนวนช็อต <span class="muted" style="font-size:13px;font-weight:400">(ไม่ติ๊ก = AI เลือก)</span></h2>${tog('shots', [[1, '1'], [3, '3'], [5, '5'], [8, '8']])}</section>
+    <button type="button" class="btn" id="stgo" ${ST.busy ? 'disabled' : ''}>${ST.busy ? 'AI กำลังเขียนพรอมต์… (10–30 วิ)' : 'สร้างพรอมต์ตามเนื้อเรื่อง'}</button>
+    ${r ? `<section class="card" id="stres" style="gap:10px"><b>${esc(r.title || 'Story prompts')}</b>${r.logline ? `<span class="muted" style="font-size:13px">${esc(r.logline)}</span>` : ''}
+      <span class="muted" style="font-size:12px">${r.shots.length} ช็อต${r.settings?.aspect ? ` · ${r.settings.aspect}` : ''}${r.settings?.duration ? ` · ${r.settings.duration} วิ/ช็อต` : ''}</span>
+      <div class="grid2"><button type="button" class="btn dark" id="stcall">📋 คัดลอกทั้งหมด</button><button type="button" class="btn" id="stsave">📁 บันทึกลงโฟลเดอร์</button></div>
+      ${stItems(r).map(([l, v], i) => `<div class="card" style="padding:12px;gap:6px;background:var(--s2)"><div class="row between"><b style="font-size:14px">${esc(l)}</b><button type="button" class="btn ghost sm" data-stc="${i}">คัดลอก</button></div><div style="white-space:pre-wrap;font-size:13px;line-height:1.5;font-family:ui-monospace,monospace">${esc(v)}</div></div>`).join('')}
+    </section>` : ''}
+  </main>${nav('profile')}`;
+  const keep = () => { ST.story = $('#sts').value; ST.sceneExtra = $('#stx').value; };
+  const redraw = () => { keep(); drawStory(folders); };
+  $('#stf').onchange = (e) => { keep(); ST.folderId = e.target.value; storyView(); };
+  app.querySelectorAll('[data-addc]').forEach((b) => b.onclick = () => { const id = b.dataset.addc; if (inCast(id)) ST.cast = ST.cast.filter((c) => String(c.id) !== id); else if (ST.cast.length < 8) { const it = ST_LIB.chars.find((c) => String(c.id) === id); ST.cast.push({ id: Number(id), name: (it?.title || 'ตัวละคร').slice(0, 40) }); } redraw(); });
+  app.querySelectorAll('[data-adds]').forEach((b) => b.onclick = () => { const x = b.dataset.adds; if (ST.cast.some((c) => c.slot === x)) ST.cast = ST.cast.filter((c) => c.slot !== x); else if (ST.cast.length < 8) ST.cast.push({ slot: x, name: x }); redraw(); });
+  app.querySelectorAll('[data-addsc]').forEach((b) => b.onclick = () => { const id = b.dataset.addsc; if (inScene(id)) ST.scenes = ST.scenes.filter((c) => String(c.id) !== id); else if (ST.scenes.length < 6) { const it = ST_LIB.scenes.find((c) => String(c.id) === id); ST.scenes.push({ id: Number(id), name: (it?.title || 'ฉาก').slice(0, 40) }); } redraw(); });
+  app.querySelectorAll('[data-stn]').forEach((e) => e.oninput = () => { ST[e.dataset.stn][Number(e.dataset.i)].name = e.value; });
+  app.querySelectorAll('[data-stv]').forEach((e) => e.oninput = () => { ST.vehicles[Number(e.dataset.stv)].desc = e.value; });
+  app.querySelectorAll('[data-strm]').forEach((b) => b.onclick = () => { ST[b.dataset.strm].splice(Number(b.dataset.i), 1); redraw(); });
+  $('#stav').onclick = () => { if (ST.vehicles.length < 6) ST.vehicles.push({ name: '', desc: '' }); redraw(); };
+  app.querySelectorAll('[data-stt]').forEach((b) => b.onclick = () => { const k = b.dataset.stt; const str = k === 'style' || k === 'aspect'; const v = str ? b.dataset.v : Number(b.dataset.v); ST[k] = String(ST[k]) === String(v) ? (str ? '' : 0) : v; redraw(); });
+  // @ ตัวช่วยเลือกชื่อ
+  const ta = $('#sts'), pop = $('#stpop');
+  const tokenAt = () => { const t = ta.value.slice(0, ta.selectionStart); const m = t.match(/@([^\s@\[\]]*)$/); return m ? { start: t.length - m[0].length, word: m[1] } : null; };
+  const showPop = () => {
+    clearTimeout(ST_HIDE);
+    const tk = tokenAt(); if (!tk) { pop.hidden = true; return; }
+    const w = tk.word.toLowerCase(); const g = ['char', 'scene', 'vihi'].find((x) => w.startsWith(x) || (w.length >= 2 && x.startsWith(w)));
+    const rest = g && w.startsWith(g) ? w.slice(g.length) : '';
+    const list = stEnts().filter((e) => (g ? e.g === g && e.name.toLowerCase().includes(rest) : !w || e.name.toLowerCase().includes(w)));
+    pop.innerHTML = list.length ? list.map((e, i) => `<button type="button" class="chip" data-mi="${i}" style="justify-content:flex-start;width:100%">${ST_G[e.g]} · ${esc(e.name)}</button>`).join('')
+      : `<span class="muted" style="font-size:13px;padding:6px">${g ? `ยังไม่ได้เพิ่ม${ST_G[g].slice(2)}ด้านบน` : 'ยังไม่มีชื่อให้เลือก เพิ่มตัวละคร/ฉาก/ยานพาหนะด้านบนก่อน'}</span>`;
+    pop.style.top = `${ta.offsetTop + ta.offsetHeight + 4}px`; pop.hidden = false;
+    pop.querySelectorAll('[data-mi]').forEach((b) => b.onmousedown = (ev) => { ev.preventDefault(); const e = list[Number(b.dataset.mi)]; const t = tokenAt(); if (!t) return;
+      const ins = `@[${e.name}] `; ta.value = ta.value.slice(0, t.start) + ins + ta.value.slice(ta.selectionStart); const c = t.start + ins.length; ta.setSelectionRange(c, c); ST.story = ta.value; pop.hidden = true; ta.focus(); });
+  };
+  ta.oninput = () => { ST.story = ta.value; showPop(); };
+  ta.onclick = showPop; ta.onkeyup = (e) => { if (e.key === 'Escape') pop.hidden = true; };
+  ta.onblur = () => { ST_HIDE = setTimeout(() => { pop.hidden = true; }, 200); };
+  app.querySelectorAll('[data-stat]').forEach((b) => b.onclick = () => { const p = ta.selectionStart ?? ta.value.length; const pre = ta.value.slice(0, p); const ins = `${pre && !/\s$/.test(pre) ? ' ' : ''}@${b.dataset.stat}`; ta.value = pre + ins + ta.value.slice(p); ta.focus(); const c = p + ins.length; ta.setSelectionRange(c, c); ST.story = ta.value; showPop(); });
+  const items = r ? stItems(r) : [];
+  app.querySelectorAll('[data-stc]').forEach((b) => b.onclick = () => copyTxt(items[Number(b.dataset.stc)][1]));
+  const ca = $('#stcall'); if (ca) ca.onclick = () => copyTxt(items.map(([l, v]) => `## ${l}\n${v}`).join('\n\n'));
+  const sv = $('#stsave'); if (sv) { PLIB_LAST = PLIB_LAST || Number(ST.folderId) || 0; sv.onclick = () => plibSave('story', (r.title || 'Story').slice(0, 100), r); }
+  $('#stgo').onclick = async () => {
+    keep();
+    if (ST.story.trim().length < 5) return toast('เขียนเนื้อเรื่องก่อน');
+    ST.busy = true; drawStory(folders);
+    try {
+      const x = await api('api/prompts/story', { method: 'POST', body: { story: ST.story, sceneExtra: ST.sceneExtra, cast: ST.cast, scenes: ST.scenes, vehicles: ST.vehicles.filter((v) => v.name.trim()), style: ST.style, aspect: ST.aspect, duration: ST.duration, shots: ST.shots } });
+      ST.res = x.result; toast(`สร้างเสร็จ · วันนี้เหลือ ${x.left} ครั้ง`);
+    } catch (e) { toast(e.message); }
+    ST.busy = false; if (location.hash.startsWith('#prompts?tab=story')) { drawStory(folders); setTimeout(() => $('#stres')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 100); }
+  };
+}
+const stItems = (r) => [
+  ...r.shots.map((x) => [`Shot ${x.shot}${x.summary ? ` — ${x.summary}` : ''}`, `${x.prompt}${x.motion ? `\n\nMotion: ${x.motion}` : ''}`]),
+  ...(r.negative ? [['Negative prompt', r.negative]] : []),
+  ...(r.full_story_prompt ? [['Full story prompt', r.full_story_prompt]] : []),
+];
 async function plibView(q) {
   const fid = q.get('f'); const kind = PLIB_K.some(([k, , on]) => k === q.get('k') && on) ? q.get('k') : 'scene';
   if (!fid) {
@@ -528,6 +633,7 @@ function psWriteForm() {
 function promptsView(qs) {
   const q = new URLSearchParams(qs || ''); PS.tab = q.get('tab') || 'scene';
   if (PS.tab === 'lib') return plibView(q).catch((e) => toast(e.message));
+  if (PS.tab === 'story') return storyView().catch((e) => toast(e.message));
   if (PS.tab === 'char') { PS_TOCHAR = true; PS.tab = 'scene'; return go('avatars?from=prompts'); }
   const r = PS.res;
   const chips = (k, opts) => `<div class="chips">${opts.map(([v, l]) => `<button type="button" class="chip" data-ps="${k}" data-v="${v}" aria-pressed="${PS[k] === v}">${l}</button>`).join('')}</div>`;

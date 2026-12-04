@@ -1469,6 +1469,52 @@ ${draft ? `ร่างที่ผู้เขียนพิมพ์ไว้
     res.json({ text: t, left: LIM - used - 1 });
   }));
 
+  // ---------- บทละคร: พล็อต → Storyboard (EP/ฉาก/ภาพ/บทพูด) ให้ตรวจก่อนอนุมัติ ----------
+  const PLAN_USE = new Map();
+  app.post('/api/prompts/script-plan', auth, wrap(async (req, res) => {
+    if (!KEY()) return res.status(503).json({ error: 'ระบบ AI กำลังตั้งค่า' });
+    const b = req.body || {};
+    const plot = clean(b.plot, 4000);
+    if (plot.length < 20) return res.status(400).json({ error: 'เขียนพล็อตอย่างน้อย 2–3 ประโยค' });
+    const day = thaiToday(), u = PLAN_USE.get(req.uid), used = u && u.day === day ? u.n : 0;
+    const LIM = Number(process.env.SCRIPT_PLAN_PER_DAY) || 30;
+    if (used >= LIM) return res.status(429).json({ error: `วันนี้สร้าง Storyboard ครบ ${LIM} ครั้งแล้ว` });
+    const cast = (Array.isArray(b.cast) ? b.cast : []).slice(0, 12).map((c) => ({ name: clean(c?.name, 40), detail: clean(c?.detail, 300) })).filter((c) => c.name);
+    const eps = Math.max(1, Math.min(5, Number(b.eps) || 1));
+    const scenes = Math.max(0, Math.min(8, Number(b.scenes) || 0));
+    const len = ['short', 'medium', 'long'].includes(b.len) ? b.len : 'medium';
+    const narr = !!b.narrator;
+    PLAN_USE.set(req.uid, { day, n: used + 1 });
+    const prompt = `คุณคือผู้กำกับและนักเขียนบทละครไทย แตกพล็อตเป็น Storyboard สำหรับทำคลิปละคร (ภาพ AI + เสียงพากย์ ElevenLabs)
+พล็อต:
+${plot}
+ตัวละคร (ใช้ชื่อตามนี้เป๊ะๆ ห้ามแปลงชื่อ):
+${cast.length ? cast.map((c) => `- ${c.name}: ${c.detail || '-'}`).join('\n') : '- (ยังไม่กำหนด ให้สร้างตัวละครเท่าที่จำเป็น ไม่เกิน 4 ตัว)'}
+จำนวน EP: ${eps} · ฉากต่อ EP: ${scenes || '3-5 ตามความเหมาะสม'} · ความยาวบท: ${{ short: 'สั้น ภาพละ 1-3 บรรทัด', medium: 'กลาง ภาพละ 2-5 บรรทัด', long: 'ยาว ภาพละ 4-8 บรรทัด' }[len]}
+${narr ? 'มีผู้บรรยายได้ (speaker = "บรรยาย")' : 'ไม่มีผู้บรรยาย ใช้บทพูดตัวละครเท่านั้น'}
+กติกา:
+- แต่ละฉากแบ่งเป็น "ภาพ" (ช็อต) 2-4 ภาพ · note ของภาพ = คำอธิบายภาพภาษาอังกฤษสั้นๆ (subject, action, location, camera) ใช้ทำภาพ AI
+- บทพูดภาษาไทยพูดธรรมชาติ ตรงนิสัยตัวละคร แต่ละบรรทัดไม่เกิน 120 ตัวอักษร
+- tone = อารมณ์การพูดภาษาไทยสั้นๆ (เช่น กระซิบ โกรธ เศร้า ตกใจ หัวเราะ) หรือว่าง
+- EP มีจุดหักมุม/ค้างให้อยากดูต่อ
+ตอบเป็น JSON เท่านั้น:
+{"cast":[{"name":"","detail":""}],"eps":[{"title":"EP 1 ชื่อตอน","scenes":[{"title":"ฉาก 1 สถานที่/เหตุการณ์","subs":[{"title":"ภาพ 1","note":"English shot description","lines":[{"speaker":"ชื่อตัวละคร","tone":"","text":""}]}]}]}]}`;
+    let o;
+    try {
+      const j = await gpost(`${API()}/v1beta/models/${TEXT_MODEL}:generateContent`, { contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { responseMimeType: 'application/json', temperature: 0.8 } }, 150000);
+      o = JSON.parse(findText(j.candidates?.[0]?.content || j).replace(/^```(json)?|```$/g, '').trim());
+    } catch (e) { PLAN_USE.set(req.uid, { day, n: used }); log('script plan fail', String(e.message).slice(0, 160)); return res.status(502).json({ error: 'AI สร้าง Storyboard ไม่สำเร็จ ลองใหม่อีกครั้ง' }); }
+    const A = (v) => (Array.isArray(v) ? v : []);
+    const out = {
+      cast: A(o.cast).slice(0, 12).map((c) => ({ name: clean(c?.name, 40), detail: clean(c?.detail, 300) })).filter((c) => c.name),
+      eps: A(o.eps).slice(0, 5).map((E, ei) => ({ title: clean(E?.title, 60) || `EP ${ei + 1}`, scenes: A(E?.scenes).slice(0, 10).map((S, si) => ({ title: clean(S?.title, 80) || `ฉาก ${si + 1}`,
+        subs: A(S?.subs).slice(0, 8).map((B, bi) => ({ title: clean(B?.title, 60) || `ภาพ ${bi + 1}`, note: clean(B?.note, 300),
+          lines: A(B?.lines).slice(0, 12).map((L) => ({ speaker: clean(L?.speaker, 40), tone: clean(L?.tone, 60), text: clean(L?.text, 300) })).filter((L) => L.text) })) })) })),
+    };
+    if (!out.eps.length) { PLAN_USE.set(req.uid, { day, n: used }); return res.status(502).json({ error: 'AI ตอบไม่ครบ ลองใหม่อีกครั้ง' }); }
+    res.json({ plan: out, left: LIM - used - 1 });
+  }));
+
   // ---------- งานอ้างอิง: ลูกค้าอัปโหลดภาพตัวอย่าง → AI อ่าน แนวงาน/ขนาด/ชื่อสินค้า/ราคา/ข้อความ → กรอกขั้น 3 ให้ ----------
   const REF_USE = new Map();
   app.post('/api/create/reference', auth, digestUp.single('src'), wrap(async (req, res) => {

@@ -1,0 +1,141 @@
+// บทละคร → เสียงพากย์ ElevenLabs (Eleven v3) · ใช้ได้เฉพาะแอดมิน (ใช้คีย์/เครดิตของเจ้าของระบบ)
+// ไฟล์เสียงเก็บ 30 วันแล้วลบเอง · ดาวน์โหลด ZIP จัดโฟลเดอร์ เรื่อง/EP/ฉาก/ภาพ/ลำดับ_ตัวละคร.mp3
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { makeZip } from './zip.mjs';
+
+const KEY = () => process.env.ELEVENLABS_API_KEY || '';
+const URL0 = () => (process.env.ELEVENLABS_URL || 'https://api.elevenlabs.io').replace(/\/+$/, '');
+const MODEL = () => process.env.ELEVENLABS_SCRIPT_MODEL || 'eleven_v3';
+const KEEP_DAYS = Number(process.env.SCRIPT_AUDIO_DAYS) || 30;
+const clean = (v, n) => String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
+const safe = (s, n = 40) => clean(s, n).replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ').trim() || 'x';
+const p2 = (n) => String(n).padStart(2, '0');
+// อารมณ์ภาษาไทย → แท็กเสียงของ v3 (พิมพ์แท็กอังกฤษเองในวงเล็บ [ ] ก็ได้)
+const TONE = [[/กระซิบ/, 'whispers'], [/โกรธ|โมโห|ฉุน/, 'angry'], [/เศร้า|เสียใจ/, 'sad'], [/ร้องไห้|สะอื้น/, 'crying'], [/หัวเราะ|ขำ/, 'laughs'], [/ตกใจ|ประหลาดใจ/, 'surprised'],
+  [/ตื่นเต้น|ดีใจ/, 'excited'], [/กลัว|หวาดกลัว/, 'scared'], [/ตะโกน|ตวาด/, 'shouting'], [/ถอนหายใจ/, 'sighs'], [/ประชด|เหน็บ/, 'sarcastic'], [/อ่อนโยน|นุ่มนวล/, 'softly'], [/เหนื่อย/, 'tired'], [/ลังเล/, 'hesitant'], [/ขี้เล่น|แซว/, 'playfully'], [/เย็นชา/, 'coldly']];
+export function toneTags(tone) {
+  const t = clean(tone, 120); if (!t) return '';
+  const own = t.match(/\[[a-z][a-z \-']{1,30}\]/gi); if (own) return own.slice(0, 3).join(' ');
+  const tags = TONE.filter(([re]) => re.test(t)).map(([, x]) => `[${x}]`);
+  return tags.slice(0, 2).join(' ');
+}
+
+export function registerScriptVoice(app, { q, auth, wrap, log, DATA_DIR }) {
+  const DIR = path.join(DATA_DIR, 'script-audio');
+  fs.mkdirSync(DIR, { recursive: true });
+  const isAdmin = async (uid) => !!(await q('SELECT is_admin FROM users WHERE id=$1', [uid])).rows[0]?.is_admin;
+  const admin = (fn) => wrap(async (req, res) => {
+    if (!(await isAdmin(req.uid))) return res.status(403).json({ error: 'ระบบเสียง ElevenLabs เปิดให้เฉพาะแอดมิน' });
+    if (!KEY()) return res.status(503).json({ error: 'ยังไม่ได้ใส่คีย์ ElevenLabs (ตั้งตอนติดตั้ง: SET_MCRICH_VOICE=1)' });
+    return fn(req, res);
+  });
+  const el = async (p, init = {}) => {
+    const r = await fetch(`${URL0()}${p}`, { ...init, headers: { 'xi-api-key': KEY(), ...(init.headers || {}) }, signal: AbortSignal.timeout(init.timeout || 30000) });
+    return r;
+  };
+  const own = async (uid, id) => (await q("SELECT id, title, data FROM prompt_items WHERE id=$1 AND user_id=$2 AND kind='script'", [id, uid])).rows[0];
+  const fileOf = (itemId, f) => (/^[\w-]+\.mp3$/.test(f || '') ? path.join(DIR, String(Number(itemId)), f) : null);
+
+  // ลบไฟล์เก่าเกิน 30 วัน (เช็กทุก 6 ชม.)
+  const sweep = () => {
+    const cut = Date.now() - KEEP_DAYS * 864e5;
+    for (const d of fs.existsSync(DIR) ? fs.readdirSync(DIR) : []) {
+      const dd = path.join(DIR, d);
+      try { for (const f of fs.readdirSync(dd)) { const p = path.join(dd, f); if (fs.statSync(p).mtimeMs < cut) fs.rmSync(p, { force: true }); } if (!fs.readdirSync(dd).length) fs.rmdirSync(dd); } catch {}
+    }
+  };
+  setTimeout(sweep, 60e3); setInterval(sweep, 6 * 3600e3).unref?.();
+
+  app.get('/api/script-voice/status', auth, wrap(async (req, res) => {
+    const ok = await isAdmin(req.uid);
+    res.json({ enabled: ok && !!KEY(), admin: ok, key: !!KEY(), model: MODEL(), keepDays: KEEP_DAYS });
+  }));
+  app.get('/api/script-voice/voices', auth, admin(async (_req, res) => {
+    let voices = [];
+    let r = await el('/v2/voices?page_size=100&include_total_count=false');
+    if (r.ok) voices = (await r.json()).voices || [];
+    else { r = await el('/v1/voices'); if (!r.ok) return res.status(502).json({ error: `ElevenLabs ${r.status}` }); voices = (await r.json()).voices || []; }
+    let sub = null;
+    try { const s = await el('/v1/user/subscription'); if (s.ok) { const j = await s.json(); sub = { used: j.character_count, limit: j.character_limit, reset: j.next_character_count_reset_unix }; } } catch {}
+    res.json({ voices: voices.map((v) => ({ id: v.voice_id, name: v.name, category: v.category || '', lang: v.labels?.language || '' })).sort((a, b) => a.name.localeCompare(b.name)), sub });
+  }));
+  // สร้างเสียง 1 บรรทัด
+  app.post('/api/script-voice/tts', auth, admin(async (req, res) => {
+    const b = req.body || {};
+    const it = await own(req.uid, b.itemId);
+    if (!it) return res.status(404).json({ error: 'ไม่พบบท' });
+    const voiceId = clean(b.voiceId, 60);
+    if (!/^[\w-]{6,60}$/.test(voiceId)) return res.status(400).json({ error: 'ตัวละครนี้ยังไม่ได้เลือกเสียง ElevenLabs' });
+    const text = clean(b.text, 4000);
+    if (!text) return res.status(400).json({ error: 'บรรทัดนี้ยังไม่มีบทพูด' });
+    const lineId = clean(b.lineId, 20).replace(/[^\w-]/g, '') || 'x';
+    const tags = toneTags(b.tone);
+    const input = tags ? `${tags} ${text}` : text;
+    const r = await el(`/v1/text-to-speech/${encodeURIComponent(voiceId)}?output_format=mp3_44100_128`, {
+      method: 'POST', headers: { 'content-type': 'application/json', accept: 'audio/mpeg' }, timeout: 120000,
+      body: JSON.stringify({ text: input, model_id: MODEL(), language_code: 'th' }),
+    });
+    if (!r.ok) {
+      const j = await r.json().catch(() => ({}));
+      const m = j.detail?.message || j.detail?.status || (typeof j.detail === 'string' ? j.detail : '') || '';
+      log('script tts fail', r.status, String(m).slice(0, 160));
+      return res.status(502).json({ error: `ElevenLabs ${r.status}${/quota|credit/i.test(m) ? ': เครดิตไม่พอ' : m ? `: ${String(m).slice(0, 120)}` : ''}` });
+    }
+    const buf = Buffer.from(await r.arrayBuffer());
+    if (buf.length < 500) return res.status(502).json({ error: 'ElevenLabs ส่งเสียงว่างกลับมา ลองใหม่' });
+    const d = path.join(DIR, String(it.id)); fs.mkdirSync(d, { recursive: true });
+    const f = `${lineId}-${crypto.randomBytes(4).toString('hex')}.mp3`;
+    fs.writeFileSync(path.join(d, f), buf);
+    if (b.oldFile && b.oldFile !== f) { const o = fileOf(it.id, b.oldFile); if (o) fs.rm(o, { force: true }, () => {}); }
+    res.json({ audio: { f, at: Date.now(), chars: [...input].length, tags } });
+  }));
+  app.get('/api/script-voice/audio/:id/:f', auth, admin(async (req, res) => {
+    const it = await own(req.uid, req.params.id);
+    const p = it && fileOf(it.id, req.params.f);
+    if (!p || !fs.existsSync(p)) return res.status(404).json({ error: 'ไฟล์เสียงหมดอายุหรือถูกลบแล้ว' });
+    res.setHeader('content-type', 'audio/mpeg'); res.setHeader('cache-control', 'private, max-age=86400');
+    fs.createReadStream(p).pipe(res);
+  }));
+  // ZIP: ?ep=0&sc=1 (ไม่ใส่ = ทั้งเรื่อง) · โฟลเดอร์ เรื่อง/EP01/ฉาก01/ภาพ01/01_ชื่อ.mp3 + script.txt
+  app.get('/api/script-voice/zip/:id', auth, admin(async (req, res) => {
+    const it = await own(req.uid, req.params.id);
+    if (!it) return res.status(404).json({ error: 'ไม่พบบท' });
+    const D = it.data || {}; const cast = new Map((D.cast || []).map((c) => [c.id, c]));
+    const epSel = req.query.ep !== undefined && req.query.ep !== '' ? Number(req.query.ep) : null;
+    const scSel = req.query.sc !== undefined && req.query.sc !== '' ? Number(req.query.sc) : null;
+    const root = safe(it.title, 60);
+    const files = []; const txt = [`${it.title}`, ''];
+    let missing = 0;
+    (D.eps || []).forEach((E, ei) => {
+      if (epSel != null && ei !== epSel) return;
+      txt.push(`===== EP${p2(ei + 1)} ${E.title || ''} =====`);
+      (E.scenes || []).forEach((S, si) => {
+        if (scSel != null && si !== scSel) return;
+        txt.push(`--- ฉาก${p2(si + 1)} ${S.title || ''} ---`);
+        (S.subs || []).forEach((B, bi) => {
+          txt.push(`[ภาพ${p2(bi + 1)}] ${B.title || ''}${B.note ? ` · ${B.note}` : ''}`);
+          (B.lines || []).forEach((L, li) => {
+            const who = L.c === '_nar' ? 'บรรยาย' : cast.get(L.c)?.name || 'ไม่ระบุ';
+            const name = `${p2(li + 1)}_${safe(who, 30)}.mp3`;
+            const rel = `${root}/EP${p2(ei + 1)}/ฉาก${p2(si + 1)}/ภาพ${p2(bi + 1)}/${name}`;
+            const p = L.audio?.f && fileOf(it.id, L.audio.f);
+            const has = p && fs.existsSync(p);
+            if (has) files.push({ name: rel, data: fs.readFileSync(p) }); else if (L.text) missing++;
+            txt.push(`${ei + 1}-${si + 1}-${bi + 1}-${p2(li + 1)} ${who}${L.tone ? ` (${L.tone})` : ''}: ${L.text || ''}${has ? `  → ${rel.slice(root.length + 1)}` : '  (ยังไม่มีเสียง)'}`);
+          });
+        });
+      });
+      txt.push('');
+    });
+    if (!files.length) return res.status(400).json({ error: 'ยังไม่มีไฟล์เสียงในส่วนที่เลือก (หรือหมดอายุ 30 วันแล้ว)' });
+    files.push({ name: `${root}/script.txt`, data: Buffer.from(`﻿${txt.join('\r\n')}`, 'utf8') });
+    const zip = makeZip(files);
+    const fname = `${root}${epSel != null ? `_EP${p2(epSel + 1)}` : ''}${scSel != null ? `_ฉาก${p2(scSel + 1)}` : ''}.zip`;
+    res.setHeader('content-type', 'application/zip');
+    res.setHeader('content-disposition', `attachment; filename="script.zip"; filename*=UTF-8''${encodeURIComponent(fname)}`);
+    res.setHeader('x-missing', String(missing));
+    res.end(zip);
+  }));
+}

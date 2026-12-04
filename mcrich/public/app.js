@@ -628,10 +628,17 @@ function scHist(dir) {
   clearTimeout(SC.t); scCommit();
   const from = dir < 0 ? SC.undo : SC.redo, to = dir < 0 ? SC.redo : SC.undo;
   if (!from.length) return toast(dir < 0 ? 'ไม่มีอะไรให้ย้อนแล้ว' : 'ไม่มีอะไรให้ทำซ้ำ');
+  const before = (SC.data.plots || []).map((x) => x.text);
   to.push(SC.base); SC.base = from.pop(); SC.data = JSON.parse(SC.base);
+  // ย้อนการสร้าง Storyboard: เอาข้อความพล็อตที่หายไปกลับมาใส่ช่องพล็อตใหม่ ไม่ต้องพิมพ์ซ้ำ
+  const after = (SC.data.plots || []).map((x) => x.text);
+  const gone = before.filter((t) => !after.includes(t)).pop();
+  if (gone && !(SC.plot || '').trim()) { SC.plot = gone; SC.planOpen = true; scDraft(); }
   scSave(true); toast(dir < 0 ? '↩️ ย้อนกลับแล้ว' : '↪️ ทำซ้ำแล้ว');
   if (location.hash.includes('&ep=')) { if (SC.ep >= SC.data.eps.length) SC.ep = SC.data.eps.length - 1; drawScriptEp(); } else drawScriptHome();
 }
+// ร่างพล็อตที่ยังไม่กดสร้าง: จำไว้ในเครื่อง (ปิดแอป/รีเฟรชไม่หาย)
+function scDraft() { try { if (SC) localStorage.setItem(`mr_plot_${SC.id}`, SC.plot || ''); } catch {} }
 function scStatus() { const el = $('#scst'); if (el && SC) el.textContent = { saving: '⏳ กำลังบันทึก…', saved: '✓ บันทึกแล้ว', error: '⚠️ ยังไม่ได้บันทึก' }[SC.status] || ''; }
 window.addEventListener('hashchange', () => { if (SC && SC.status === 'saving') scSave(true); });
 // เสียง ElevenLabs (เฉพาะแอดมิน)
@@ -704,6 +711,7 @@ async function scriptEdit(id, ep) {
     const d = it.data || {};
     SC = { id: it.id, title: it.title, folderId: it.folder_id, data: { cast: Array.isArray(d.cast) ? d.cast : [], eps: Array.isArray(d.eps) && d.eps.length ? d.eps : [scNewEp(1)], ...(d.narrator ? { narrator: d.narrator } : {}), plots: Array.isArray(d.plots) ? d.plots : [] }, undo: [], redo: [], base: null, ep: 0, sc: 0, sub: 0, filter: '', hideDone: false, status: 'saved', open: {} };
     SC.base = JSON.stringify(SC.data);
+    try { SC.plot = localStorage.getItem(`mr_plot_${SC.id}`) || ''; } catch {}
   }
   if (ep != null && ep !== '') { const n = Number(ep); if (SC.ep !== n) { SC.sc = 0; SC.sub = 0; } SC.ep = Math.max(0, Math.min(SC.data.eps.length - 1, n)); return drawScriptEp(); }
   drawScriptHome();
@@ -768,7 +776,7 @@ function drawScriptHome() {
   const za = $('#zipall'); if (za) za.onclick = () => scZip('', '');
   SC.pl = SC.pl || { eps: 1, scenes: 0, len: 'medium', narrator: false };
   $('#pldet').ontoggle = (e) => { SC.planOpen = e.target.open; };
-  $('#plplot').oninput = (e) => { SC.plot = e.target.value; };
+  $('#plplot').oninput = (e) => { SC.plot = e.target.value; scDraft(); };
   app.querySelectorAll('[data-plx]').forEach((e) => e.oninput = () => { D.plots[Number(e.dataset.plx)].text = e.value; ch(); });
   app.querySelectorAll('[data-ple]').forEach((b) => b.onclick = () => { SC.pl.eps = Number(b.dataset.ple); redraw(); });
   app.querySelectorAll('[data-pls]').forEach((b) => b.onclick = () => { SC.pl.scenes = Number(b.dataset.pls); redraw(); });
@@ -786,7 +794,7 @@ function drawScriptHome() {
         lastLines: lastE ? lastE.scenes.flatMap((y) => y.subs.flatMap((b) => b.lines)).filter((l) => l.text).slice(-20).map((l) => ({ who: nm(l.c), text: l.text })) : [], startEp: D.eps.length + 1 } : null;
       const x = await api('api/prompts/script-plan', { method: 'POST', body: { plot: SC.plot, cast: D.cast.map((c) => ({ name: c.name, detail: c.detail })), ...SC.pl, prev } });
       if (SC !== me) return;
-      const n = scMergePlan(x.plan, SC.plot); SC.plot = ''; SC.planOpen = false; await scSave(true);
+      const n = scMergePlan(x.plan, SC.plot); SC.plot = ''; scDraft(); SC.planOpen = false; await scSave(true);
       toast(`เพิ่ม ${n} EP แล้ว · เปิดแต่ละ EP เพื่อตรวจและกดอนุมัติ`);
     } catch (x) { toast(x.message); }
     me.planBusy = false; if (SC === me && location.hash.includes(`id=${me.id}`) && !location.hash.includes('&ep=')) drawScriptHome();

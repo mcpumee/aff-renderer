@@ -688,6 +688,14 @@ async function avatarsView(qs) { await loadAvatars(); drawAvatars(qs); }
 // ฟอร์ม Prompt ตัวละคร (EN) — ค่าเก็บเป็นรหัส ระบบแปลงเป็นอังกฤษ
 // รูปแบบภาพ: ข้อความตายตัว (ไม่ใช้ AI) ต่อท้ายพรอมต์หลัก
 const CPG = [
+  { id: 'sh', th: 'แผ่นรวมมุม', en: 'Reference sheet', subs: [
+    ['sh_face', 'แผ่นรวมใบหน้าครบมุม (ตามตัวอย่าง)', 'Layout overrides the background: ONE image, a character face reference sheet collage on a pure black background with thin white gutters. Left column: four stacked upper-body panels of the same character — front view, three-quarter view, side profile, back view of the head and hair. Right: one large main panel with an extreme close-up portrait of the face looking straight at the camera. Bottom row: four macro detail panels — left eye, nose, lips, right eye. Same face, hair, makeup and outfit in every panel, identical soft beauty lighting, ultra-detailed realistic skin texture, sharp focus.'],
+    ['sh_body', 'แผ่นรวมเต็มตัว 4 มุม + หน้าใกล้', 'Layout overrides the background: ONE image, a full-body character turnaround sheet on a plain light gray background: four full-body views side by side — front, three-quarter, side profile, back — plus one large face close-up panel. Same character, same outfit and proportions in every view, even studio lighting, clean panel borders.'],
+    ['sh_expr', 'แผ่นรวมสีหน้า 6 แบบ', 'Layout overrides the background: ONE image, a facial expression sheet, 2 rows x 3 panels of head-and-shoulders close-ups of the same character on a plain background: neutral, big smile, laughing, sad, angry, surprised. Same face, hair and outfit in every panel, consistent lighting.'],
+    ['dt_eye', 'ตาใกล้มาก (มาโคร)', 'Extreme macro close-up of one eye only: iris color and texture, eyelashes, eyeliner and eyebrow edge, ultra-detailed, shallow depth of field.'],
+    ['dt_nose', 'จมูกใกล้มาก (มาโคร)', 'Extreme macro close-up of the nose only, natural skin texture and pores, soft beauty lighting.'],
+    ['dt_lips', 'ปากใกล้มาก (มาโคร)', 'Extreme macro close-up of the lips only, lip color, gloss and texture, slightly parted, soft beauty lighting.'],
+  ] },
   { id: 'cu', th: 'หน้าใกล้', en: 'Close-up', subs: [['cu_f', 'หน้าตรง', 'Close-up shot of the face, head and shoulders, facing the camera straight on, eye level.'], ['cu_l', 'เอียง 3/4 ซ้าย', 'Close-up shot of the face, head turned three-quarter to the left, eye level.'], ['cu_r', 'เอียง 3/4 ขวา', 'Close-up shot of the face, head turned three-quarter to the right, eye level.'], ['cu_s', 'ด้านข้าง', 'Close-up shot of the face in full side profile, eye level.'], ['cu_up', 'มุมเงยขึ้นเล็กน้อย', 'Close-up shot of the face, slightly low camera angle looking up at the character.'], ['cu_dn', 'มุมกดลงเล็กน้อย', 'Close-up shot of the face, slightly high camera angle looking down at the character.']] },
   { id: 'ub', th: 'ครึ่งตัว', en: 'Upper body', subs: [['ub_f', 'หน้าตรง', 'Upper-body shot from the waist up, facing the camera, eye level.'], ['ub_l', '3/4 ซ้าย', 'Upper-body shot from the waist up, body turned three-quarter to the left.'], ['ub_r', '3/4 ขวา', 'Upper-body shot from the waist up, body turned three-quarter to the right.'], ['ub_b', 'หันหลังเหลียวมอง', 'Upper-body shot, back turned to the camera, looking back over the shoulder at the camera.'], ['ub_sm', 'สีหน้า: ยิ้ม', 'Upper-body shot, facing the camera, big genuine smile.'], ['ub_sh', 'สีหน้า: ตกใจ', 'Upper-body shot, facing the camera, shocked expression, eyes wide, mouth open.'], ['ub_fe', 'สีหน้า: กลัว', 'Upper-body shot, facing the camera, frightened expression, tense shoulders.'], ['ub_an', 'สีหน้า: โกรธ', 'Upper-body shot, facing the camera, angry expression, furrowed brows.']] },
   { id: 'fb', th: 'เต็มตัว', en: 'Full body', subs: [['fb_f', 'ยืนหน้าตรง', 'Full-body shot from head to toe, standing, facing the camera.'], ['fb_s', 'ยืนด้านข้าง', 'Full-body shot from head to toe, standing in side profile.'], ['fb_b', 'หันหลัง', 'Full-body shot from head to toe, standing with the back to the camera.'], ['fb_w', 'เดิน', 'Full-body shot from head to toe, walking toward the camera, natural stride.'], ['fb_si', 'นั่ง', 'Full-body shot, sitting on a simple chair, whole body visible.']] },
@@ -696,11 +704,13 @@ const CPG = [
 const CPS = Object.fromEntries(CPG.flatMap((g) => g.subs.map(([id, th, en]) => [id, { g, th, en }])));
 const cpOut = (C) => {
   const base = C.result || ''; const ps = C.picks.filter((id) => CPS[id]);
+  // แผ่นรวมมุม: ตัดคำ "ภาพเดี่ยว/พื้นหลังเรียบ" ของพรอมต์หลักออก ให้ข้อความเลย์เอาต์คุมแทน
+  const b = (id) => (id.startsWith('sh_') ? base.replace(/single character, one image\.?\s*/i, 'single character. ').replace(/Plain neutral background, soft studio lighting, /i, '').replace(/same face and outfit in every image/i, 'same face and outfit in every panel') : base);
   if (!ps.length) return base;
-  if (ps.length === 1) return `${base}\n${CPS[ps[0]].en}`;
-  return ps.map((id, i) => `--- ภาพ ${i + 1}/${ps.length}: ${CPS[id].g.th} · ${CPS[id].th} ---\n${base}\n${CPS[id].en}`).join('\n\n');
+  if (ps.length === 1) return `${b(ps[0])}\n${CPS[ps[0]].en}`;
+  return ps.map((id, i) => `--- ภาพ ${i + 1}/${ps.length}: ${CPS[id].g.th} · ${CPS[id].th} ---\n${b(id)}\n${CPS[id].en}`).join('\n\n');
 };
-let AVCP = { style: 'real', gender: 'woman', age: 30, eth: 'thai', body: 'fit', bust: 'auto', height: 'medium', skin: 'lighttan', vibe: 'calm', shot: 'sheet', views: ['front', 'left', 'right', 'back', 'closeup'], result: '', grp: 'cu', picks: ['cu_f'] };
+let AVCP = { style: 'real', gender: 'woman', age: 30, eth: 'thai', body: 'fit', bust: 'auto', height: 'medium', skin: 'lighttan', vibe: 'calm', shot: 'sheet', views: ['front', 'left', 'right', 'back', 'closeup'], result: '', grp: 'sh', picks: ['sh_face'] };
 function drawAvatars(qs) {
   const from = new URLSearchParams(qs || '').get('from');
   const r = AVOPT;

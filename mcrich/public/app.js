@@ -617,9 +617,20 @@ async function scriptList() {
   };
 }
 function scSave(now) {
-  if (!SC) return; clearTimeout(SC.t); SC.status = 'saving'; scStatus();
-  const run = async () => { const me = SC; try { await api(`api/plib/items/${me.id}`, { method: 'PATCH', body: { title: me.title, data: me.data } }); if (SC === me) { SC.status = 'saved'; scStatus(); } } catch (e) { if (SC === me) { SC.status = 'error'; scStatus(); } toast(`บันทึกบทไม่สำเร็จ: ${e.message}`); } };
+  if (!SC) return; clearTimeout(SC.t); SC.status = 'saving'; scStatus(); const ub = $('#scundo'); if (ub) ub.disabled = false;
+  const run = async () => { const me = SC; scCommit(); try { await api(`api/plib/items/${me.id}`, { method: 'PATCH', body: { title: me.title, data: me.data } }); if (SC === me) { SC.status = 'saved'; scStatus(); } } catch (e) { if (SC === me) { SC.status = 'error'; scStatus(); } toast(`บันทึกบทไม่สำเร็จ: ${e.message}`); } };
   if (now) return run(); SC.t = setTimeout(run, 700);
+}
+// ประวัติการแก้ไข (ย้อนกลับ/ทำซ้ำ) · เก็บย้อนหลัง 50 ขั้น
+function scCommit() { if (!SC) return; const cur = JSON.stringify(SC.data); if (SC.base != null && cur !== SC.base) { SC.undo.push(SC.base); if (SC.undo.length > 50) SC.undo.shift(); SC.redo = []; } SC.base = cur; }
+function scHist(dir) {
+  if (!SC) return; if (SC.genBusy || SC.planBusy) return toast('รอให้สร้างเสียง/Storyboard เสร็จก่อน');
+  clearTimeout(SC.t); scCommit();
+  const from = dir < 0 ? SC.undo : SC.redo, to = dir < 0 ? SC.redo : SC.undo;
+  if (!from.length) return toast(dir < 0 ? 'ไม่มีอะไรให้ย้อนแล้ว' : 'ไม่มีอะไรให้ทำซ้ำ');
+  to.push(SC.base); SC.base = from.pop(); SC.data = JSON.parse(SC.base);
+  scSave(true); toast(dir < 0 ? '↩️ ย้อนกลับแล้ว' : '↪️ ทำซ้ำแล้ว');
+  if (location.hash.includes('&ep=')) { if (SC.ep >= SC.data.eps.length) SC.ep = SC.data.eps.length - 1; drawScriptEp(); } else drawScriptHome();
 }
 function scStatus() { const el = $('#scst'); if (el && SC) el.textContent = { saving: '⏳ กำลังบันทึก…', saved: '✓ บันทึกแล้ว', error: '⚠️ ยังไม่ได้บันทึก' }[SC.status] || ''; }
 window.addEventListener('hashchange', () => { if (SC && SC.status === 'saving') scSave(true); });
@@ -687,7 +698,8 @@ async function scriptEdit(id, ep) {
   if (!SC || String(SC.id) !== String(id)) {
     const it = await api(`api/plib/items/${encodeURIComponent(id)}`);
     const d = it.data || {};
-    SC = { id: it.id, title: it.title, folderId: it.folder_id, data: { cast: Array.isArray(d.cast) ? d.cast : [], eps: Array.isArray(d.eps) && d.eps.length ? d.eps : [scNewEp(1)] }, ep: 0, sc: 0, sub: 0, filter: '', hideDone: false, status: 'saved', open: {} };
+    SC = { id: it.id, title: it.title, folderId: it.folder_id, data: { cast: Array.isArray(d.cast) ? d.cast : [], eps: Array.isArray(d.eps) && d.eps.length ? d.eps : [scNewEp(1)], ...(d.narrator ? { narrator: d.narrator } : {}) }, undo: [], redo: [], base: null, ep: 0, sc: 0, sub: 0, filter: '', hideDone: false, status: 'saved', open: {} };
+    SC.base = JSON.stringify(SC.data);
   }
   if (ep != null && ep !== '') { const n = Number(ep); if (SC.ep !== n) { SC.sc = 0; SC.sub = 0; } SC.ep = Math.max(0, Math.min(SC.data.eps.length - 1, n)); return drawScriptEp(); }
   drawScriptHome();
@@ -696,9 +708,10 @@ const scMove = (arr, i) => { if (i > 0) [arr[i - 1], arr[i]] = [arr[i], arr[i - 
 const scSure = (b, msg) => { if (b.dataset.sure === '1') return true; b.dataset.orig = b.textContent; b.dataset.sure = '1'; b.textContent = msg || 'ยืนยัน?'; setTimeout(() => { if (b.isConnected) { b.dataset.sure = ''; b.textContent = b.dataset.orig; } }, 3000); return false; };
 const scHead = (back) => `${topbar('🎙️ บทละคร', back)}<main>${PS_TABS('script')}
   <div style="display:flex;gap:6px;align-items:center"><input id="sctt" type="text" maxlength="120" value="${esc(SC.title)}" style="flex:1;font-weight:700"><button type="button" class="btn sm" id="scsave">💾 บันทึก</button></div>
-  <span id="scst" class="muted" style="font-size:12px;text-align:right"></span>`;
+  <div class="row between" style="gap:6px"><div style="display:flex;gap:6px"><button type="button" class="btn ghost sm" id="scundo" ${SC.undo.length || JSON.stringify(SC.data) !== SC.base ? '' : 'disabled'}>↩️ ย้อนกลับ</button><button type="button" class="btn ghost sm" id="scredo" ${SC.redo.length ? '' : 'disabled'}>↪️ ทำซ้ำ</button></div><span id="scst" class="muted" style="font-size:12px"></span></div>`;
 function scBindHead() {
   $('#sctt').oninput = (e) => { SC.title = e.target.value; scSave(); };
+  $('#scundo').onclick = () => scHist(-1); $('#scredo').onclick = () => scHist(1);
   $('#scsave').onclick = async () => { await scSave(true); if (SC.status === 'saved') toast('บันทึกแล้ว'); };
   scStatus();
 }

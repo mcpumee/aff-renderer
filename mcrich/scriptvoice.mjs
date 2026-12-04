@@ -14,7 +14,7 @@ const safe = (s, n = 40) => clean(s, n).replace(/[\\/:*?"<>|]+/g, '-').replace(/
 const p2 = (n) => String(n).padStart(2, '0');
 // อารมณ์ภาษาไทย → แท็กเสียงของ v3 (พิมพ์แท็กอังกฤษเองในวงเล็บ [ ] ก็ได้)
 const TONE = [[/กระซิบ/, 'whispers'], [/โกรธ|โมโห|ฉุน/, 'angry'], [/เศร้า|เสียใจ/, 'sad'], [/ร้องไห้|สะอื้น/, 'crying'], [/หัวเราะ|ขำ/, 'laughs'], [/ตกใจ|ประหลาดใจ/, 'surprised'],
-  [/ตื่นเต้น|ดีใจ/, 'excited'], [/กลัว|หวาดกลัว/, 'scared'], [/ตะโกน|ตวาด/, 'shouting'], [/ถอนหายใจ/, 'sighs'], [/ประชด|เหน็บ/, 'sarcastic'], [/อ่อนโยน|นุ่มนวล/, 'softly'], [/เหนื่อย/, 'tired'], [/ลังเล/, 'hesitant'], [/ขี้เล่น|แซว/, 'playfully'], [/เย็นชา/, 'coldly']];
+  [/ตื่นเต้น|ดีใจ/, 'excited'], [/กลัว|หวาดกลัว/, 'scared'], [/ตะโกน|ตวาด/, 'shouting'], [/ถอนหายใจ/, 'sighs'], [/ประชด|เหน็บ/, 'sarcastic'], [/อ่อนโยน|นุ่มนวล/, 'softly'], [/เหนื่อย/, 'tired'], [/ลังเล/, 'hesitant'], [/ขี้เล่น|แซว/, 'playfully'], [/เย็นชา/, 'coldly'], [/หงุดหงิด|รำคาญ/, 'annoyed'], [/เขิน|อาย/, 'shy'], [/จริงจัง/, 'serious'], [/อ้อน|ออดอ้อน/, 'sweetly'], [/เมา/, 'drunk'], [/ง่วง/, 'sleepy'], [/ตื่นตระหนก|ลนลาน/, 'panicked'], [/สงสัย/, 'curious']];
 export function toneTags(tone) {
   const t = clean(tone, 120); if (!t) return '';
   const own = t.match(/\[[a-z][a-z \-']{1,30}\]/gi); if (own) return own.slice(0, 3).join(' ');
@@ -100,6 +100,7 @@ export function registerScriptVoice(app, { q, auth, wrap, log, DATA_DIR }) {
     });
     if (!r.ok) {
       const j = await r.json().catch(() => ({}));
+      if (/library voices/i.test(JSON.stringify(j))) return res.status(402).json({ error: 'เสียงนี้มาจาก Voice Library ใช้ผ่าน API ได้เฉพาะแพ็กเกจเสียเงิน (Starter ขึ้นไป) · เปลี่ยนเป็นเสียง Default หรือเสียงที่โคลนเอง' });
       const m = j.detail?.message || j.detail?.status || (typeof j.detail === 'string' ? j.detail : '') || '';
       log('script tts fail', r.status, String(m).slice(0, 160));
       return res.status(502).json({ error: `ElevenLabs ${r.status}${/quota|credit/i.test(m) ? ': เครดิตไม่พอ' : m ? `: ${String(m).slice(0, 120)}` : ''}` });

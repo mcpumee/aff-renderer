@@ -666,21 +666,27 @@ async function scGen(lines, redraw) {
   const D = SC.data;
   const todo = lines.filter((L) => L.ok && L.text && L.text.trim() && (!L.audio || L.stale));
   if (!todo.length) return toast('ไม่มีบรรทัดที่อนุมัติแล้วและยังไม่มีเสียง');
-  const noVoice = todo.filter((L) => { const c = L.c === '_nar' ? D.narrator : D.cast.find((x) => x.id === L.c); return !c?.voiceId; });
-  if (noVoice.length) return toast(`มี ${noVoice.length} บรรทัดที่ตัวละครยังไม่ได้เลือกเสียง (ตั้งที่หน้าแรกของบท)`);
-  const chars = todo.reduce((a, L) => a + [...L.text].length, 0);
+  const who = (L) => (L.c === '_nar' ? 'ผู้บรรยาย' : D.cast.find((x) => x.id === L.c)?.name || 'ไม่ระบุผู้พูด');
+  const vc = (L) => (L.c === '_nar' ? D.narrator : D.cast.find((x) => x.id === L.c));
+  // บรรทัดที่ตัวละครยังไม่เลือกเสียง: ข้ามไป ทำบรรทัดอื่นต่อ แล้วบอกชื่อตัวละครที่ต้องตั้งเสียง
+  const noVoice = todo.filter((L) => !vc(L)?.voiceId);
+  noVoice.forEach((L) => { L.err = `${who(L)} ยังไม่ได้เลือกเสียง ElevenLabs (ตั้งที่หน้าแรกของบท)`; });
+  const run = todo.filter((L) => vc(L)?.voiceId);
+  if (!run.length) { redraw(); return toast(`ยังไม่ได้เลือกเสียงให้: ${[...new Set(noVoice.map(who))].join(', ')} (ตั้งที่หน้าแรกของบท)`); }
+  const chars = run.reduce((a, L) => a + [...L.text].length, 0);
   if (SC.genBusy) return; SC.genBusy = true;
   let ok = 0;
-  for (const [i, L] of todo.entries()) {
-    toast(`🔊 สร้างเสียง ${i + 1}/${todo.length}…`);
-    const c = L.c === '_nar' ? D.narrator : D.cast.find((x) => x.id === L.c);
+  const fail = new Map();
+  for (const [i, L] of run.entries()) {
+    toast(`🔊 สร้างเสียง ${i + 1}/${run.length} · ${who(L)}…`);
     try {
-      const x = await api('api/script-voice/tts', { method: 'POST', body: { itemId: SC.id, lineId: L.id, text: L.text, tone: L.tone, voiceId: c.voiceId, oldFile: L.audio?.f } });
-      L.audio = x.audio; L.stale = false; L.done = true; ok++; scSave(); redraw();
-    } catch (e) { toast(`บรรทัด ${i + 1}: ${e.message}`); if (/เครดิต|401|403|503/.test(e.message)) break; }
+      const x = await api('api/script-voice/tts', { method: 'POST', body: { itemId: SC.id, lineId: L.id, text: L.text, tone: L.tone, voiceId: vc(L).voiceId, oldFile: L.audio?.f } });
+      L.audio = x.audio; L.stale = false; L.done = true; delete L.err; ok++; scSave(); redraw();
+    } catch (e) { L.err = `${who(L)}: ${e.message}`; fail.set(who(L), e.message); redraw(); if (/เครดิต|401|403|503/.test(e.message)) break; }
   }
   SC.genBusy = false; await scSave(true); redraw();
-  toast(`สร้างเสียงเสร็จ ${ok}/${todo.length} บรรทัด (~${chars} ตัวอักษร)`);
+  const miss = [...new Set(noVoice.map(who))];
+  toast(`สร้างเสียงเสร็จ ${ok}/${todo.length} บรรทัด${fail.size ? ` · ไม่สำเร็จ: ${[...fail].map(([n, m]) => `${n} (${m})`).join(', ')}` : ''}${miss.length ? ` · ยังไม่ตั้งเสียง: ${miss.join(', ')}` : ''}`);
   api('api/script-voice/voices').then((v) => { if (SCV) SCV.sub = v.sub; }).catch(() => {});
 }
 // พล็อต → Storyboard: รวมเข้าบท (ตัวละครชื่อซ้ำใช้ของเดิม)
@@ -870,6 +876,7 @@ function drawScriptEp() {
         <textarea rows="2" maxlength="2000" data-lx="${li}" placeholder="พิมพ์บทพูด" style="flex:1;min-width:0">${esc(L.text || '')}</textarea>
         <button type="button" class="btn sm" data-lai="${li}" title="ให้ AI เขียนบทตอบ" style="flex:0 0 auto;padding:0 10px">✨AI</button></div>
       ${L.tone || SC.showTone ? `<input type="text" maxlength="60" data-ltn="${li}" value="${esc(L.tone || '')}" placeholder="อารมณ์ เช่น กระซิบ โกรธ ตกใจ (หรือแท็ก [whispers])" style="font-size:13px">` : ''}
+      ${L.err && !(L.audio && !L.stale) ? `<span style="font-size:12px;color:#c33">⚠️ ${esc(L.err)}</span>` : ''}
       ${L.audio ? `<audio controls preload="none" src="${scAudioUrl(L)}" style="width:100%;height:36px"></audio>` : ''}
       <div style="display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap"><button type="button" class="btn ${L.ok ? '' : 'ghost'} sm" data-lok="${li}">${L.ok ? '✔️ อนุมัติแล้ว' : 'อนุมัติ'}</button>${SCV?.enabled && L.ok ? `<button type="button" class="btn ghost sm" data-lgen="${li}">${L.audio ? '🔁 สร้างเสียงใหม่' : '🔊 สร้างเสียง'}</button>` : ''}<button type="button" class="btn ghost sm" data-lcp="${li}">📋 คัดลอก</button><button type="button" class="btn ${L.done ? '' : 'ghost'} sm" data-ldone="${li}">${L.done ? '✅ สร้างแล้ว' : 'สร้างแล้ว?'}</button><button type="button" class="btn ghost sm" data-lup="${li}" ${li ? '' : 'disabled'} aria-label="เลื่อนขึ้น">⬆</button><button type="button" class="btn ghost sm" data-ldel="${li}" aria-label="ลบ">✕</button></div>
     </div>` : '')).join('')}

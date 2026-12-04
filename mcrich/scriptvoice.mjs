@@ -3,7 +3,26 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { execFile } from 'node:child_process';
 import { makeZip } from './zip.mjs';
+
+// ปรับความเร็วเสียงด้วย ffmpeg (atempo: เร็ว/ช้าลงโดยเสียงไม่แหลมไม่ทุ้ม) · ไม่เรียก ElevenLabs ซ้ำ ไม่เสียเครดิต
+export const normSpeed = (v) => { const n = Math.round((Number(v) || 1) * 100) / 100; return n >= 0.5 && n <= 2 ? n : 1; };
+const sped = (src, sp) => src.replace(/\.mp3$/, `-x${Math.round(sp * 100)}.mp3`);
+const making = new Map();
+export function speedFile(src, sp) {
+  sp = normSpeed(sp);
+  if (sp === 1 || !fs.existsSync(src)) return Promise.resolve(src);
+  const out = sped(src, sp);
+  if (fs.existsSync(out) && fs.statSync(out).size > 500) return Promise.resolve(out);
+  if (making.has(out)) return making.get(out);
+  const job = new Promise((ok, no) => execFile('ffmpeg', ['-y', '-loglevel', 'error', '-i', src, '-filter:a', `atempo=${sp}`, '-c:a', 'libmp3lame', '-b:a', '128k', `${out}.tmp.mp3`], { timeout: 60000 }, (e) => {
+    if (e) return no(e); fs.renameSync(`${out}.tmp.mp3`, out); ok(out);
+  })).finally(() => making.delete(out));
+  making.set(out, job); return job;
+}
+// ความเร็วที่ใช้จริงของบรรทัด: บรรทัด > ตัวละคร > ทั้งเรื่อง
+export const lineSpeed = (D, L) => normSpeed(L?.speed || (L?.c === '_nar' ? D?.narrator?.speed : (D?.cast || []).find((c) => c.id === L?.c)?.speed) || D?.speed || 1);
 
 const KEY = () => process.env.ELEVENLABS_API_KEY || '';
 const URL0 = () => (process.env.ELEVENLABS_URL || 'https://api.elevenlabs.io').replace(/\/+$/, '');
@@ -171,15 +190,17 @@ export function registerScriptVoice(app, { q, auth, wrap, log, DATA_DIR }) {
     const d = path.join(DIR, String(it.id)); fs.mkdirSync(d, { recursive: true });
     const f = `${lineId}-${crypto.randomBytes(4).toString('hex')}.mp3`;
     fs.writeFileSync(path.join(d, f), buf);
-    if (b.oldFile && b.oldFile !== f) { const o = fileOf(it.id, b.oldFile); if (o) fs.rm(o, { force: true }, () => {}); }
+    if (b.oldFile && b.oldFile !== f) { const o = fileOf(it.id, b.oldFile); if (o) { const base = path.basename(o, '.mp3'); for (const x of fs.readdirSync(d)) if (x === `${base}.mp3` || x.startsWith(`${base}-x`)) fs.rm(path.join(d, x), { force: true }, () => {}); } }
     res.json({ audio: { f, at: Date.now(), chars: [...input].length, tags } });
   }));
   app.get('/api/script-voice/audio/:id/:f', auth, admin(async (req, res) => {
     const it = await own(req.uid, req.params.id);
     const p = it && fileOf(it.id, req.params.f);
     if (!p || !fs.existsSync(p)) return res.status(404).json({ error: 'ไฟล์เสียงหมดอายุหรือถูกลบแล้ว' });
+    let f = p;
+    try { f = await speedFile(p, req.query.sp); } catch (e) { log('speed fail', String(e.message).slice(0, 120)); }
     res.setHeader('content-type', 'audio/mpeg'); res.setHeader('cache-control', 'private, max-age=86400');
-    fs.createReadStream(p).pipe(res);
+    fs.createReadStream(f).pipe(res);
   }));
   // ZIP: ?ep=0&sc=1 (ไม่ใส่ = ทั้งเรื่อง) · โฟลเดอร์ เรื่อง/EP01/ฉาก01/ภาพ01/01_ชื่อ.mp3 + script.txt
   app.get('/api/script-voice/zip/:id', auth, admin(async (req, res) => {
@@ -189,7 +210,7 @@ export function registerScriptVoice(app, { q, auth, wrap, log, DATA_DIR }) {
     const epSel = req.query.ep !== undefined && req.query.ep !== '' ? Number(req.query.ep) : null;
     const scSel = req.query.sc !== undefined && req.query.sc !== '' ? Number(req.query.sc) : null;
     const root = safe(it.title, 60);
-    const files = []; const txt = [`${it.title}`, ''];
+    const files = []; const jobs = []; const txt = [`${it.title}`, ''];
     let missing = 0;
     (D.eps || []).forEach((E, ei) => {
       if (epSel != null && ei !== epSel) return;
@@ -205,13 +226,16 @@ export function registerScriptVoice(app, { q, auth, wrap, log, DATA_DIR }) {
             const rel = `${root}/EP${p2(ei + 1)}/ฉาก${p2(si + 1)}/ฉากย่อย${p2(bi + 1)}/${name}`;
             const p = L.audio?.f && fileOf(it.id, L.audio.f);
             const has = p && fs.existsSync(p);
-            if (has) files.push({ name: rel, data: fs.readFileSync(p) }); else if (L.text) missing++;
-            txt.push(`${ei + 1}-${si + 1}-${bi + 1}-${p2(li + 1)} ${who}${L.tone ? ` (${L.tone})` : ''}: ${L.text || ''}${has ? `  → ${rel.slice(root.length + 1)}` : '  (ยังไม่มีเสียง)'}`);
+            const sp = lineSpeed(D, L);
+            if (has) jobs.push(speedFile(p, sp).catch(() => p).then((f) => files.push({ name: rel, data: fs.readFileSync(f) }))); else if (L.text) missing++;
+            txt.push(`${ei + 1}-${si + 1}-${bi + 1}-${p2(li + 1)} ${who}${L.tone ? ` (${L.tone})` : ''}${sp !== 1 ? ` [x${sp}]` : ''}: ${L.text || ''}${has ? `  → ${rel.slice(root.length + 1)}` : '  (ยังไม่มีเสียง)'}`);
           });
         });
       });
       txt.push('');
     });
+    await Promise.all(jobs);
+    files.sort((a, b) => a.name.localeCompare(b.name));
     if (!files.length) return res.status(400).json({ error: 'ยังไม่มีไฟล์เสียงในส่วนที่เลือก (หรือหมดอายุ 30 วันแล้ว)' });
     files.push({ name: `${root}/script.txt`, data: Buffer.from(`﻿${txt.join('\r\n')}`, 'utf8') });
     const zip = makeZip(files);

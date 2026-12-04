@@ -660,9 +660,14 @@ const scVoiceList = (cur) => {
 const scVName = (v) => `${v.name}${v.category === 'cloned' ? ' (โคลน)' : v.category === 'generated' ? ' (ออกแบบเอง)' : v.category === 'premade' ? ' (ค่าเริ่มต้น)' : ''}`;
 let SCD = { gender: 'female', age: 'young', desc: '', name: '', previews: null, busy: false, open: false };
 let SCL = { gender: '', list: null, more: false, page: 0, busy: false, open: false };
-const scAudioUrl = (L) => `api/script-voice/audio/${SC.id}/${encodeURIComponent(L.audio.f)}?v=${L.audio.at}`;
+// ความเร็วเสียง (ปรับในเซิร์ฟเวอร์เรา ไม่เสียเครดิต): บรรทัด > ตัวละคร > ทั้งเรื่อง
+const SP_OPTS = [0.8, 0.9, 1, 1.1, 1.2, 1.3, 1.5];
+const scSpeed = (L) => { const D = SC.data; return Number(L?.speed || (L?.c === '_nar' ? D.narrator?.speed : D.cast.find((c) => c.id === L?.c)?.speed) || D.speed || 1); };
+const spSel = (attr, cur, base) => `<select ${attr} style="font-size:13px"><option value="">${base}</option>${SP_OPTS.map((v) => `<option value="${v}"${Number(cur) === v ? ' selected' : ''}>${v === 1 ? 'ปกติ 1.0x' : `${v}x`}</option>`).join('')}</select>`;
+const scAudioUrl = (L) => `api/script-voice/audio/${SC.id}/${encodeURIComponent(L.audio.f)}?v=${L.audio.at}&sp=${scSpeed(L)}`;
 async function scZip(qs, label) {
   toast('กำลังเตรียมไฟล์ ZIP…');
+  if (SC.status === 'saving' || SC.t) await scSave(true); // ให้ ZIP ได้ค่าล่าสุด (เช่น ความเร็วที่เพิ่งเปลี่ยน)
   try {
     const r = await fetch(`api/script-voice/zip/${SC.id}${qs}`, { credentials: 'same-origin' });
     if (!r.ok) { const j = await r.json().catch(() => ({})); return toast(j.error || `โหลดไม่สำเร็จ (${r.status})`); }
@@ -762,12 +767,15 @@ function drawScriptHome() {
         <input type="text" maxlength="40" data-cc="${i}" data-k="name" value="${esc(c.name)}" placeholder="ชื่อตัวละคร เช่น Ann">
         ${SCV?.enabled && SCV.voices?.length ? `<div style="display:flex;gap:6px"><select data-ccvs="${i}" style="flex:1;min-width:0"><option value="">— เลือกเสียง —</option>${scVoiceList(c.voiceId).map((v) => `<option value="${v.id}"${c.voiceId === v.id ? ' selected' : ''}>${esc(scVName(v))}</option>`).join('')}</select></div>
         <div class="grid2"><button type="button" class="btn ghost sm" data-vpre="${i}">▶ ฟังตัวอย่าง</button><button type="button" class="btn ghost sm" data-vth="${i}">▶ ลองเสียงไทย</button></div>` : `<input type="text" maxlength="80" data-cc="${i}" data-k="voice" value="${esc(c.voice || '')}" placeholder="ชื่อเสียงใน ElevenLabs">`}
+        ${SCV?.enabled ? `<label class="f" style="font-size:13px">⏩ ความเร็วเสียง${spSel(`data-ccsp="${i}"`, c.speed, 'ตามทั้งเรื่อง')}</label>` : ''}
         <textarea rows="2" maxlength="300" data-cc="${i}" data-k="detail" placeholder="บทบาท/นิสัย เช่น นางเอก อายุ 25 ใจดีแต่ปากแข็ง พูดสุภาพ">${esc(c.detail || '')}</textarea>
         <div class="grid2"><button type="button" class="btn ghost sm" data-ccup="${i}" ${i ? '' : 'disabled'}>⬆ เลื่อนขึ้น</button><button type="button" class="btn ghost sm" data-ccdel="${i}">ลบตัวละคร</button></div></details>`).join('')}
     </section>
     ${SCV?.enabled ? `<section class="card" style="gap:6px;padding:10px"><b>🔊 ElevenLabs (${esc(SCV.model || 'eleven_v3')})</b>
       ${SCV.err ? `<span class="muted" style="font-size:13px">ดึงรายชื่อเสียงไม่สำเร็จ: ${esc(SCV.err)}</span>` : ''}
       ${SCV.sub ? `<span class="muted" style="font-size:13px">เครดิตใช้ไป ${Number(SCV.sub.used).toLocaleString()} / ${Number(SCV.sub.limit).toLocaleString()} ตัวอักษร</span>` : ''}
+      <div class="row between" style="gap:6px;flex-wrap:wrap"><span style="font-size:13px">⏩ ความเร็วเสียงทั้งเรื่อง</span><div class="chips">${SP_OPTS.map((v) => `<button type="button" class="chip" data-stsp="${v}" aria-pressed="${Number(D.speed || 1) === v}">${v}x</button>`).join('')}</div></div>
+      <span class="muted" style="font-size:12px">ปรับความเร็วได้ไม่จำกัด ไม่เสียเครดิต · ตั้งแยกต่อตัวละคร/ต่อบรรทัดได้</span>
       <label class="f" for="narv" style="font-size:13px">เสียงผู้บรรยาย<select id="narv"><option value="">— ไม่มี —</option>${scVoiceList(D.narrator?.voiceId).map((v) => `<option value="${v.id}"${D.narrator?.voiceId === v.id ? ' selected' : ''}>${esc(v.name)}</option>`).join('')}</select></label>
       ${scFree() ? '<span style="font-size:13px;color:#c80">แพ็กเกจฟรี: ใช้ได้เฉพาะเสียงที่ออกแบบเอง/โคลนเอง และเสียงค่าเริ่มต้น · แนะนำ "ออกแบบเสียงไทยเอง" ด้านล่าง ได้สำเนียงไทยกว่า</span>'
         : `${(SCV.voices || []).some((v) => v.th) ? '' : '<span style="font-size:13px;color:#c80">ยังไม่มีเสียงไทยในบัญชี · เพิ่มจาก "คลังเสียงไทย" หรือออกแบบเองด้านล่าง</span>'}
@@ -784,6 +792,7 @@ function drawScriptHome() {
         <div class="chips">${[['', 'ทั้งหมด'], ['female', 'หญิง'], ['male', 'ชาย']].map(([v, l]) => `<button type="button" class="chip" data-lbg="${v}" aria-pressed="${SCL.gender === v}">${l}</button>`).join('')}</div>
         ${SCL.busy ? '<span class="muted" style="font-size:13px">กำลังโหลด…</span>' : SCL.list ? (SCL.list.length ? SCL.list.map((v, i) => `<div style="display:flex;gap:6px;align-items:center;border-top:1px solid var(--line, #8883);padding-top:6px"><div style="flex:1;min-width:0"><b style="font-size:14px">${esc(v.name)}</b> <span class="muted" style="font-size:12px">${esc([{ male: 'ชาย', female: 'หญิง' }[v.gender] || v.gender, v.age, v.accent].filter(Boolean).join(' · '))}</span>${v.desc ? `<br><span class="muted" style="font-size:12px">${esc(v.desc)}</span>` : ''}</div><button type="button" class="btn ghost sm" data-lbp="${i}" aria-label="ฟัง">▶</button><button type="button" class="btn sm" data-lba="${i}" ${SCV.voices?.some((x) => x.id === v.id) ? 'disabled' : ''}>${SCV.voices?.some((x) => x.id === v.id) ? 'มีแล้ว' : '+ เพิ่ม'}</button></div>`).join('') + (SCL.more ? '<button type="button" class="btn ghost sm" id="lbmore">โหลดเพิ่ม</button>' : '') : '<span class="muted" style="font-size:13px">ไม่พบเสียงไทย</span>') : ''}
         <span class="muted" style="font-size:12px">กด ▶ ฟังตัวอย่าง (ฟรี) · "+ เพิ่ม" แล้วเสียงจะขึ้นในดรอปดาวน์ของตัวละคร · เสียงจากคลังใช้ผ่าน API ได้เมื่อเป็นแพ็กเกจ Starter ขึ้นไป</span></details>`}
+      ${D.narrator?.voiceId ? `<label class="f" style="font-size:13px">ความเร็วผู้บรรยาย${spSel('id="narsp"', D.narrator.speed, 'ตามทั้งเรื่อง')}</label>` : ''}
       <button type="button" class="btn dark sm" id="zipall">⬇️ ดาวน์โหลดเสียงทั้งเรื่อง (ZIP)</button>
       <span class="muted" style="font-size:12px">ไฟล์เสียงเก็บ ${SCV.keepDays || 30} วันแล้วลบเอง</span></section>` : ''}
     ${(() => { const P = D.plots || []; const epNo = (id) => D.eps.findIndex((e) => e.id === id) + 1; const hasStory = D.eps.some((e) => e.scenes.some((x) => x.subs.some((b) => b.lines.length)));
@@ -845,7 +854,10 @@ function drawScriptHome() {
   app.querySelectorAll('[data-lba]').forEach((b) => b.onclick = async () => { const v = SCL.list[Number(b.dataset.lba)]; b.disabled = true; b.textContent = '…';
     try { await api('api/script-voice/library/add', { method: 'POST', body: { owner: v.owner, id: v.id, name: v.name } }); SCV = null; await scVoiceInit(); toast(`เพิ่มเสียง ${v.name} แล้ว · เลือกได้ในดรอปดาวน์ตัวละคร`); redraw(); }
     catch (e) { toast(e.message); b.disabled = false; b.textContent = '+ เพิ่ม'; } });
-  const nv = $('#narv'); if (nv) nv.onchange = () => { D.narrator = nv.value ? { voiceId: nv.value, voice: nv.selectedOptions[0].textContent } : null; ch(); };
+  app.querySelectorAll('[data-stsp]').forEach((b) => b.onclick = () => { D.speed = Number(b.dataset.stsp); ch(); redraw(); });
+  app.querySelectorAll('[data-ccsp]').forEach((e) => e.onchange = () => { D.cast[Number(e.dataset.ccsp)].speed = e.value ? Number(e.value) : undefined; ch(); });
+  const nsp = $('#narsp'); if (nsp) nsp.onchange = () => { D.narrator.speed = nsp.value ? Number(nsp.value) : undefined; ch(); };
+  const nv = $('#narv'); if (nv) nv.onchange = () => { D.narrator = nv.value ? { voiceId: nv.value, voice: nv.selectedOptions[0].textContent, speed: D.narrator?.speed } : null; ch(); redraw(); };
   const za = $('#zipall'); if (za) za.onclick = () => scZip('', '');
   SC.pl = SC.pl || { eps: 1, scenes: 0, len: 'medium', narrator: false };
   $('#pldet').ontoggle = (e) => { SC.planOpen = e.target.open; };
@@ -928,7 +940,7 @@ function drawScriptEp() {
         <button type="button" class="btn sm" data-lai="${li}" title="ให้ AI เขียนบทตอบ" style="flex:0 0 auto;padding:0 10px">✨AI</button></div>
       ${L.tone || SC.showTone ? `<input type="text" maxlength="60" data-ltn="${li}" value="${esc(L.tone || '')}" placeholder="อารมณ์ เช่น กระซิบ โกรธ ตกใจ (หรือแท็ก [whispers])" style="font-size:13px">` : ''}
       ${L.err && !(L.audio && !L.stale) ? `<span style="font-size:12px;color:#c33">⚠️ ${esc(L.err)}</span>` : ''}
-      ${L.audio ? `<audio controls preload="none" src="${scAudioUrl(L)}" style="width:100%;height:36px"></audio>` : ''}
+      ${L.audio ? `<div style="display:flex;gap:6px;align-items:center"><audio controls preload="none" src="${scAudioUrl(L)}" style="flex:1;min-width:0;height:36px"></audio>${spSel(`data-lsp="${li}"`, L.speed, `⏩ ${scSpeed({ ...L, speed: 0 })}x`)}</div>` : ''}
       <div style="display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap"><button type="button" class="btn ${L.ok ? '' : 'ghost'} sm" data-lok="${li}">${L.ok ? '✔️ อนุมัติแล้ว' : 'อนุมัติ'}</button>${SCV?.enabled && L.ok ? `<button type="button" class="btn ghost sm" data-lgen="${li}">${L.audio ? '🔁 สร้างเสียงใหม่' : '🔊 สร้างเสียง'}</button>` : ''}<button type="button" class="btn ghost sm" data-lcp="${li}">📋 คัดลอก</button><button type="button" class="btn ${L.done ? '' : 'ghost'} sm" data-ldone="${li}">${L.done ? '✅ สร้างแล้ว' : 'สร้างแล้ว?'}</button><button type="button" class="btn ghost sm" data-lup="${li}" ${li ? '' : 'disabled'} aria-label="เลื่อนขึ้น">⬆</button><button type="button" class="btn ghost sm" data-ldel="${li}" aria-label="ลบ">✕</button></div>
     </div>` : '')).join('')}
     </section>
@@ -956,6 +968,7 @@ function drawScriptEp() {
   app.querySelectorAll('[data-lc]').forEach((e) => e.onchange = () => { B.lines[Number(e.dataset.lc)].c = e.value; ch(); });
   app.querySelectorAll('[data-lx]').forEach((e) => e.oninput = () => { const L = B.lines[Number(e.dataset.lx)]; L.text = e.value; if (L.audio) L.stale = true; ch(); });
   app.querySelectorAll('[data-ltn]').forEach((e) => e.oninput = () => { const L = B.lines[Number(e.dataset.ltn)]; L.tone = e.value; if (L.audio) L.stale = true; ch(); });
+  app.querySelectorAll('[data-lsp]').forEach((e) => e.onchange = () => { const L = B.lines[Number(e.dataset.lsp)]; L.speed = e.value ? Number(e.value) : undefined; ch(); redraw(); });
   app.querySelectorAll('[data-lok]').forEach((b) => b.onclick = () => { const L = B.lines[Number(b.dataset.lok)]; if (!L.ok && !L.c) return toast('เลือกตัวละครก่อนอนุมัติ'); L.ok = !L.ok; ch(); redraw(); });
   app.querySelectorAll('[data-lgen]').forEach((b) => b.onclick = () => { const L = B.lines[Number(b.dataset.lgen)]; if (L.audio) L.stale = true; scGen([L], redraw); });
   $('#okb').onclick = () => { const n = B.lines.filter((l) => l.text && l.c && !l.ok).length; B.lines.forEach((l) => { if (l.text && l.c) l.ok = true; }); ch(); redraw(); toast(`อนุมัติเพิ่ม ${n} บรรทัด`); };

@@ -258,6 +258,8 @@ app.set('trust proxy', true);
 app.disable('x-powered-by');
 // ทุกคำขอ API มีบริบทต้นทุน (ผู้ใช้/เส้นทาง) — ใช้ผูกค่า AI ที่เกิดระหว่างคำขอ
 app.use((req, _res, next) => withCost({ src: `api ${req.method} ${req.path.replace(/\/\d+/g, '/:id').slice(0, 60)}` }, next));
+// คลังพรอมต์/บทละคร: บทยาวได้ (รับถึง 2MB เฉพาะเส้นทางนี้)
+app.use('/api/plib/items', express.json({ limit: '2mb' }));
 app.use(express.json({ limit: '200kb', verify: (req, _res, buf) => { if (req.url.startsWith('/line/')) req.rawBody = buf; } }));
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');

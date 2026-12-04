@@ -1,5 +1,5 @@
 // คลังพรอมต์ (Prompt Studio): โฟลเดอร์ต่อเรื่อง → รายการตามหมวด (ฉาก/ตัวละคร/…) · เปิดกลับมาใช้ซ้ำได้
-export const PLIB_KINDS = ['story', 'scene', 'char', 'vehicle', 'tool', 'weapon', 'household'];
+export const PLIB_KINDS = ['script', 'story', 'scene', 'char', 'vehicle', 'tool', 'weapon', 'household'];
 const clean = (v, n) => String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
 
 export function registerPromptLib(app, { q, auth, wrap }) {
@@ -50,13 +50,25 @@ export function registerPromptLib(app, { q, auth, wrap }) {
       fid = ex ? ex.id : (await q('INSERT INTO prompt_folders(user_id, name) VALUES($1,$2) RETURNING id', [req.uid, name])).rows[0].id;
     } else if (!(await own(req.uid, fid))) return res.status(404).json({ error: 'ไม่พบโฟลเดอร์' });
     const data = b.data && typeof b.data === 'object' ? b.data : {};
-    if (JSON.stringify(data).length > 200000) return res.status(400).json({ error: 'ข้อมูลใหญ่เกินไป' });
+    if (JSON.stringify(data).length > (kind === 'script' ? 1500000 : 200000)) return res.status(400).json({ error: 'ข้อมูลใหญ่เกินไป' });
     const n = (await q('SELECT count(*)::int n FROM prompt_items WHERE user_id=$1', [req.uid])).rows[0].n;
     if (n >= 2000) return res.status(400).json({ error: 'คลังเต็มแล้ว ลบรายการที่ไม่ใช้ก่อน' });
     const { rows } = await q('INSERT INTO prompt_items(user_id, folder_id, kind, title, data) VALUES($1,$2,$3,$4,$5) RETURNING id',
       [req.uid, fid, kind, clean(b.title, 120) || 'ไม่มีชื่อ', data]);
     await q('UPDATE prompt_folders SET updated_at=now() WHERE id=$1', [fid]);
     res.json({ id: rows[0].id, folderId: fid });
+  }));
+  // แก้รายการที่บันทึกไว้ (บทละครบันทึกอัตโนมัติระหว่างพิมพ์)
+  app.patch('/api/plib/items/:id', auth, wrap(async (req, res) => {
+    const b = req.body || {};
+    const cur = (await q('SELECT id, kind, folder_id FROM prompt_items WHERE id=$1 AND user_id=$2', [req.params.id, req.uid])).rows[0];
+    if (!cur) return res.status(404).json({ error: 'ไม่พบรายการ' });
+    const data = b.data && typeof b.data === 'object' ? b.data : null;
+    if (data && JSON.stringify(data).length > (cur.kind === 'script' ? 1500000 : 200000)) return res.status(400).json({ error: 'ข้อมูลใหญ่เกินไป' });
+    const title = b.title != null ? clean(b.title, 120) || 'ไม่มีชื่อ' : null;
+    await q('UPDATE prompt_items SET data=COALESCE($3, data), title=COALESCE($4, title) WHERE id=$1 AND user_id=$2', [cur.id, req.uid, data, title]);
+    await q('UPDATE prompt_folders SET updated_at=now() WHERE id=$1', [cur.folder_id]);
+    res.json({ ok: true });
   }));
   app.get('/api/plib/items/:id', auth, wrap(async (req, res) => {
     const { rows } = await q('SELECT id, folder_id, kind, title, data, created_at FROM prompt_items WHERE id=$1 AND user_id=$2', [req.params.id, req.uid]);

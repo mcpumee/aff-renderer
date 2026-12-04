@@ -443,9 +443,9 @@ function psItems(r) {
   }
   return [['JSON', JSON.stringify(r, null, 2)]];
 }
-const PS_TABS = (cur) => `<div class="chips">${[['scene', '🎬 สร้างฉาก', '#prompts'], ['char', '🧑 พรอมต์ตัวละคร', '#prompts?tab=char'], ['story', '📝 เขียนเรื่อง', '#prompts?tab=story'], ['lib', '📁 โฟลเดอร์', '#prompts?tab=lib']].map(([k, l, h]) => (cur === k ? `<button type="button" class="chip" aria-pressed="true">${l}</button>` : `<a class="chip" href="${h}" style="text-decoration:none;color:inherit">${l}</a>`)).join('')}</div>`;
+const PS_TABS = (cur) => `<div class="chips">${[['scene', '🎬 สร้างฉาก', '#prompts'], ['char', '🧑 พรอมต์ตัวละคร', '#prompts?tab=char'], ['story', '📝 เขียนเรื่อง', '#prompts?tab=story'], ['script', '🎙️ บทละคร', '#prompts?tab=script'], ['lib', '📁 โฟลเดอร์', '#prompts?tab=lib']].map(([k, l, h]) => (cur === k ? `<button type="button" class="chip" aria-pressed="true">${l}</button>` : `<a class="chip" href="${h}" style="text-decoration:none;color:inherit">${l}</a>`)).join('')}</div>`;
 // ---------- คลังพรอมต์: โฟลเดอร์ (เช่น ชื่อละคร) → หมวด ฉาก / ตัวละคร / (อนาคต) ----------
-const PLIB_K = [['story', '📝 เรื่อง', 1], ['scene', '🎬 ฉาก', 1], ['char', '🧑 ตัวละคร', 1], ['vehicle', '🚗 ยานพาหนะ', 0], ['tool', '🔧 เครื่องมือ', 0], ['weapon', '🗡️ อาวุธ', 0], ['household', '🛋️ ของใช้ในบ้าน', 0]];
+const PLIB_K = [['script', '🎙️ บทละคร', 1], ['story', '📝 เรื่อง', 1], ['scene', '🎬 ฉาก', 1], ['char', '🧑 ตัวละคร', 1], ['vehicle', '🚗 ยานพาหนะ', 0], ['tool', '🔧 เครื่องมือ', 0], ['weapon', '🗡️ อาวุธ', 0], ['household', '🛋️ ของใช้ในบ้าน', 0]];
 let PLIB_LAST = 0;
 async function plibSave(kind, title, data) {
   let folders = [];
@@ -473,6 +473,7 @@ async function plibSave(kind, title, data) {
   };
 }
 function plibOpen(it) {
+  if (it.kind === 'script') { go(`prompts?tab=script&id=${it.id}`); return; }
   if (it.kind === 'story') { const d = it.data || {}; ST = { ...ST, ...(d.input || {}), aspect: d.settings?.aspect || '', duration: d.settings?.duration || 0, shots: d.settings?.shots || 0, res: d, folderId: it.folder_id }; go('prompts?tab=story'); setTimeout(() => $('#stres')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 300); return; }
   if (it.kind === 'scene') { PS.res = it.data; PS.rtab = 'prompts'; PS.mode = it.data?.scene_metadata?.mode === 'write' ? 'write' : PS.mode; go('prompts'); setTimeout(() => $('#pscall')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 150); return; }
   if (it.kind === 'char') {
@@ -585,6 +586,127 @@ const stItems = (r) => [
   ...(r.negative ? [['Negative prompt', r.negative]] : []),
   ...(r.full_story_prompt ? [['Full story prompt', r.full_story_prompt]] : []),
 ];
+// ---------- บทละคร (สำหรับพากย์ใน ElevenLabs): ตัวละคร+เสียง → EP → ฉาก → ฉากย่อย(ภาพ) → บทพูด ----------
+const sid = () => Math.random().toString(36).slice(2, 9);
+const scNewSub = (n) => ({ id: sid(), title: `ภาพ ${n}`, note: '', lines: [] });
+const scNewScene = (n) => ({ id: sid(), title: `ฉาก ${n}`, subs: [scNewSub(1)] });
+const scNewEp = (n) => ({ id: sid(), title: `EP ${n}`, scenes: [scNewScene(1)] });
+let SC = null; // { id, title, folderId, data, ep, filter, hideDone, t, status }
+async function scriptList() {
+  if (SC) { if (SC.status === 'saving') await scSave(true); SC = null; }
+  let folders = [];
+  try { folders = (await api('api/plib')).folders; } catch {}
+  if (!ST.folderId && folders[0]) ST.folderId = String(folders[0].id);
+  let items = [];
+  if (ST.folderId) { try { items = (await api(`api/plib/folders/${encodeURIComponent(ST.folderId)}/items?kind=script`)).items; } catch {} }
+  app.innerHTML = `${topbar('Prompt Studio', 'home')}<main>${PS_TABS('script')}
+    <section class="card"><b>🎙️ บทละคร (บทพูดสำหรับพากย์)</b><span class="muted">ตั้งตัวละคร + ชื่อเสียง ElevenLabs → เขียนบทแยกตาม EP / ฉาก / ภาพ · มีปุ่มคัดลอกบท และติ๊ก "สร้างแล้ว" · บันทึกอัตโนมัติ · ฟรี</span></section>
+    <label class="f" for="scf">โฟลเดอร์เรื่อง<select id="scf">${folders.length ? folders.map((f) => `<option value="${f.id}"${String(f.id) === String(ST.folderId) ? ' selected' : ''}>${esc(f.name)}</option>`).join('') : '<option value="">ยังไม่มีโฟลเดอร์</option>'}</select></label>
+    <div class="grid2"><input id="scn" type="text" maxlength="120" placeholder="ชื่อบท เช่น ละคร รักๆ ซีซั่น 1"><button type="button" class="btn" id="scnew">+ สร้างบทใหม่</button></div>
+    ${!folders.length ? '<span class="muted" style="font-size:13px">ยังไม่มีโฟลเดอร์ · พิมพ์ชื่อบทแล้วกดสร้าง ระบบสร้างโฟลเดอร์ชื่อเดียวกันให้</span>' : ''}
+    ${items.length ? `<div class="list">${items.map((it) => `<a href="#prompts?tab=script&id=${it.id}"><span><b>🎙️ ${esc(it.title)}</b><br><span class="muted">${new Date(it.created_at).toLocaleDateString('th-TH', { dateStyle: 'medium' })}</span></span><span aria-hidden="true">›</span></a>`).join('')}</div>` : (folders.length ? '<section class="card"><span class="muted">ยังไม่มีบทในโฟลเดอร์นี้</span></section>' : '')}
+  </main>${nav('profile')}`;
+  $('#scf').onchange = (e) => { ST.folderId = e.target.value; scriptList(); };
+  $('#scnew').onclick = async (e) => {
+    const t = $('#scn').value.trim(); if (!t) return toast('ตั้งชื่อบทก่อน');
+    e.currentTarget.disabled = true;
+    try {
+      const x = await api('api/plib/items', { method: 'POST', body: { kind: 'script', title: t, folderId: Number(ST.folderId) || 0, folderName: ST.folderId ? '' : t, data: { cast: [], eps: [scNewEp(1)] } } });
+      ST.folderId = String(x.folderId); go(`prompts?tab=script&id=${x.id}`);
+    } catch (x) { e.currentTarget.disabled = false; toast(x.message); }
+  };
+}
+function scSave(now) {
+  if (!SC) return; clearTimeout(SC.t); SC.status = 'saving'; scStatus();
+  const run = async () => { const me = SC; try { await api(`api/plib/items/${me.id}`, { method: 'PATCH', body: { title: me.title, data: me.data } }); if (SC === me) { SC.status = 'saved'; scStatus(); } } catch (e) { if (SC === me) { SC.status = 'error'; scStatus(); } toast(`บันทึกบทไม่สำเร็จ: ${e.message}`); } };
+  if (now) return run(); SC.t = setTimeout(run, 700);
+}
+function scStatus() { const el = $('#scst'); if (el && SC) el.textContent = { saving: '⏳ กำลังบันทึก…', saved: '✓ บันทึกแล้ว', error: '⚠️ ยังไม่ได้บันทึก' }[SC.status] || ''; }
+window.addEventListener('hashchange', () => { if (SC && SC.status === 'saving') scSave(true); });
+async function scriptEdit(id) {
+  if (!SC || String(SC.id) !== String(id)) {
+    const it = await api(`api/plib/items/${encodeURIComponent(id)}`);
+    const d = it.data || {};
+    SC = { id: it.id, title: it.title, folderId: it.folder_id, data: { cast: Array.isArray(d.cast) ? d.cast : [], eps: Array.isArray(d.eps) && d.eps.length ? d.eps : [scNewEp(1)] }, ep: 0, filter: '', hideDone: false, status: 'saved', castOpen: !(Array.isArray(d.cast) && d.cast.length) };
+  }
+  drawScript();
+}
+function drawScript() {
+  const D = SC.data; if (SC.ep >= D.eps.length) SC.ep = D.eps.length - 1;
+  const E = D.eps[SC.ep]; const y = window.scrollY;
+  const castName = (c) => D.cast.find((x) => x.id === c)?.name || '—';
+  const all = E.scenes.flatMap((s) => s.subs.flatMap((b) => b.lines));
+  const done = all.filter((l) => l.done).length;
+  const show = (l) => (!SC.filter || l.c === SC.filter) && !(SC.hideDone && l.done);
+  const code = (si, bi, li) => `${SC.ep + 1}-${si + 1}-${bi + 1}-${String(li + 1).padStart(2, '0')}`;
+  const del = (attr, label = '✕') => `<button type="button" class="btn ghost sm" ${attr} aria-label="ลบ">${label}</button>`;
+  app.innerHTML = `${topbar('🎙️ บทละคร', 'prompts?tab=script')}<main>${PS_TABS('script')}
+    <div class="row between" style="gap:8px"><input id="sctt" type="text" maxlength="120" value="${esc(SC.title)}" style="flex:1;font-weight:700"><span id="scst" class="muted" style="font-size:12px;white-space:nowrap"></span></div>
+    <details class="card" id="scdet" ${SC.castOpen ? 'open' : ''} style="gap:8px"><summary style="cursor:pointer"><b>🧑 ตัวละคร & เสียงพากย์ (${D.cast.length})</b></summary>
+      ${D.cast.map((c, i) => `<div class="card" style="padding:10px;gap:6px;background:var(--s2)">
+        <div style="display:flex;gap:6px"><input type="text" maxlength="40" data-cc="${i}" data-k="name" value="${esc(c.name)}" placeholder="ชื่อตัวละคร" style="flex:1"><button type="button" class="btn ghost sm" data-ccdel="${i}" aria-label="ลบตัวละคร">✕</button></div>
+        <input type="text" maxlength="80" data-cc="${i}" data-k="voice" value="${esc(c.voice || '')}" placeholder="ชื่อเสียงใน ElevenLabs เช่น Rachel / ชื่อเสียงที่โคลน">
+        <input type="text" maxlength="300" data-cc="${i}" data-k="detail" value="${esc(c.detail || '')}" placeholder="รายละเอียด เช่น อายุ 25 เสียงนุ่ม พูดช้า ติดสำเนียงใต้"></div>`).join('')}
+      <button type="button" class="btn dark sm" id="ccadd">+ เพิ่มตัวละคร</button></details>
+    <div class="chips">${D.eps.map((e, i) => `<button type="button" class="chip" data-ep="${i}" aria-pressed="${i === SC.ep}">${esc(e.title)}</button>`).join('')}<button type="button" class="chip" id="epadd">+ EP</button></div>
+    <div style="display:flex;gap:6px;align-items:center"><input type="text" maxlength="60" id="eptt" value="${esc(E.title)}" style="flex:1"><button type="button" class="btn ghost sm" id="epdel">ลบ EP</button></div>
+    <div class="row between" style="flex-wrap:wrap;gap:6px"><span class="muted" style="font-size:13px">สร้างเสียงแล้ว ${done}/${all.length} บท</span><button type="button" class="chip" id="schide" aria-pressed="${SC.hideDone}">ซ่อนที่สร้างแล้ว</button></div>
+    ${D.cast.length ? `<div class="chips"><button type="button" class="chip" data-flt="" aria-pressed="${!SC.filter}">ทุกคน</button>${D.cast.map((c) => `<button type="button" class="chip" data-flt="${c.id}" aria-pressed="${SC.filter === c.id}">${esc(c.name || '—')}</button>`).join('')}</div>` : ''}
+    ${SC.filter ? (() => { const c = D.cast.find((x) => x.id === SC.filter); return c ? `<section class="card" style="gap:4px;padding:10px"><b>🎙️ ${esc(c.name)}</b><span class="muted" style="font-size:13px">เสียง: ${esc(c.voice || 'ยังไม่ใส่')}${c.detail ? ` · ${esc(c.detail)}` : ''}</span><button type="button" class="btn dark sm" id="sccpc">📋 คัดลอกบททั้งหมดของ ${esc(c.name)} ใน EP นี้</button></section>` : ''; })() : ''}
+    ${E.scenes.map((S, si) => `<section class="card" style="gap:10px">
+      <div style="display:flex;gap:6px;align-items:center"><span>🎬</span><input type="text" maxlength="80" data-st="${si}" value="${esc(S.title)}" style="flex:1;font-weight:700">${del(`data-sdel="${si}"`, 'ลบฉาก')}</div>
+      ${S.subs.map((B, bi) => `<div class="card" style="padding:10px;gap:8px;background:var(--s2)">
+        <div style="display:flex;gap:6px;align-items:center"><span>🖼️</span><input type="text" maxlength="60" data-bt="${si}.${bi}" value="${esc(B.title)}" style="flex:1;font-weight:600">${del(`data-bdel="${si}.${bi}"`)}</div>
+        <input type="text" maxlength="300" data-bn="${si}.${bi}" value="${esc(B.note || '')}" placeholder="ภาพนี้คืออะไร เช่น image1 / ช็อต 2 มุมกว้างหน้าตลาด">
+        ${B.lines.map((L, li) => show(L) ? `<div style="border-left:3px solid ${L.done ? 'var(--ok, #3a3)' : 'var(--line, #ccc)'};padding-left:8px;display:flex;flex-direction:column;gap:6px;${L.done ? 'opacity:.6' : ''}">
+          <div style="display:flex;gap:6px;align-items:center"><span class="muted" style="font-size:11px;font-family:ui-monospace,monospace">${code(si, bi, li)}</span>
+            <select data-lc="${si}.${bi}.${li}" style="flex:1"><option value="">— ผู้พูด —</option><option value="_nar"${L.c === '_nar' ? ' selected' : ''}>บรรยาย</option>${D.cast.map((c) => `<option value="${c.id}"${L.c === c.id ? ' selected' : ''}>${esc(c.name || '—')}</option>`).join('')}</select>
+            ${del(`data-ldel="${si}.${bi}.${li}"`)}</div>
+          <input type="text" maxlength="120" data-lt="${si}.${bi}.${li}" value="${esc(L.tone || '')}" placeholder="อารมณ์/วิธีพูด เช่น กระซิบ ตกใจ (ไม่บังคับ)">
+          <textarea rows="2" maxlength="2000" data-lx="${si}.${bi}.${li}" placeholder="บทพูด">${esc(L.text || '')}</textarea>
+          <div class="grid2"><button type="button" class="btn dark sm" data-lcp="${si}.${bi}.${li}">📋 คัดลอกบท</button><button type="button" class="btn ${L.done ? '' : 'ghost'} sm" data-ldone="${si}.${bi}.${li}">${L.done ? '✅ สร้างแล้ว' : 'สร้างแล้ว?'}</button></div></div>` : '').join('')}
+        <div class="grid2"><button type="button" class="btn ghost sm" data-ladd="${si}.${bi}">+ บทพูด</button><button type="button" class="btn ghost sm" data-bcp="${si}.${bi}">📋 คัดลอกทั้งภาพ</button></div>
+      </div>`).join('')}
+      <button type="button" class="btn ghost sm" data-badd="${si}">+ ฉากย่อย (ภาพ)</button>
+    </section>`).join('')}
+    <button type="button" class="btn dark" id="sadd">+ เพิ่มฉาก</button>
+  </main>${nav('profile')}`;
+  window.scrollTo(0, y); scStatus();
+  const P = (v) => v.split('.').map(Number);
+  const line = (v) => { const [a, b, c] = P(v); return E.scenes[a].subs[b].lines[c]; };
+  const redraw = () => drawScript();
+  const ch = () => scSave();
+  const sure = (b, msg) => { if (b.dataset.sure === '1') return true; b.dataset.orig = b.textContent; b.dataset.sure = '1'; b.textContent = msg || 'ยืนยัน?'; setTimeout(() => { if (b.isConnected) { b.dataset.sure = ''; b.textContent = b.dataset.orig || b.textContent; } }, 3000); return false; };
+  $('#scdet').ontoggle = (e) => { SC.castOpen = e.target.open; };
+  $('#sctt').oninput = (e) => { SC.title = e.target.value; ch(); };
+  app.querySelectorAll('[data-cc]').forEach((e) => e.oninput = () => { D.cast[Number(e.dataset.cc)][e.dataset.k] = e.value; ch(); });
+  app.querySelectorAll('[data-cc][data-k="name"]').forEach((e) => e.onchange = redraw);
+  app.querySelectorAll('[data-ccdel]').forEach((b) => b.onclick = () => { const c = D.cast[Number(b.dataset.ccdel)]; const used = D.eps.some((e) => e.scenes.some((s) => s.subs.some((x) => x.lines.some((l) => l.c === c.id)))); if (used && !sure(b, 'มีบทใช้อยู่ แตะอีกครั้งเพื่อลบ')) return; D.cast.splice(Number(b.dataset.ccdel), 1); if (SC.filter === c.id) SC.filter = ''; ch(); redraw(); });
+  $('#ccadd').onclick = () => { D.cast.push({ id: sid(), name: '', voice: '', detail: '' }); ch(); redraw(); setTimeout(() => app.querySelector(`[data-cc="${D.cast.length - 1}"][data-k="name"]`)?.focus(), 30); };
+  app.querySelectorAll('[data-ep]').forEach((b) => b.onclick = () => { SC.ep = Number(b.dataset.ep); window.scrollTo(0, 0); redraw(); });
+  $('#epadd').onclick = () => { D.eps.push(scNewEp(D.eps.length + 1)); SC.ep = D.eps.length - 1; ch(); redraw(); };
+  $('#eptt').oninput = (e) => { E.title = e.target.value; ch(); };
+  $('#eptt').onchange = redraw;
+  $('#epdel').onclick = (e) => { if (D.eps.length === 1) return toast('ต้องมีอย่างน้อย 1 EP'); if (!sure(e.currentTarget, `แตะอีกครั้ง: ลบ ${E.title} ทั้งหมด`)) return; D.eps.splice(SC.ep, 1); SC.ep = Math.max(0, SC.ep - 1); ch(); redraw(); };
+  $('#schide').onclick = () => { SC.hideDone = !SC.hideDone; redraw(); };
+  app.querySelectorAll('[data-flt]').forEach((b) => b.onclick = () => { SC.filter = b.dataset.flt; redraw(); });
+  const cpc = $('#sccpc'); if (cpc) cpc.onclick = () => copyTxt(E.scenes.flatMap((s, si) => s.subs.flatMap((b, bi) => b.lines.map((l, li) => (l.c === SC.filter && l.text ? `[${code(si, bi, li)}] ${l.text}` : '')))).filter(Boolean).join('\n\n'));
+  app.querySelectorAll('[data-st]').forEach((e) => e.oninput = () => { E.scenes[Number(e.dataset.st)].title = e.value; ch(); });
+  app.querySelectorAll('[data-sdel]').forEach((b) => b.onclick = () => { const si = Number(b.dataset.sdel); const has = E.scenes[si].subs.some((x) => x.lines.length); if (has && !sure(b, 'แตะอีกครั้งเพื่อลบฉาก')) return; E.scenes.splice(si, 1); ch(); redraw(); });
+  $('#sadd').onclick = () => { E.scenes.push(scNewScene(E.scenes.length + 1)); ch(); redraw(); };
+  app.querySelectorAll('[data-bt]').forEach((e) => e.oninput = () => { const [a, b] = P(e.dataset.bt); E.scenes[a].subs[b].title = e.value; ch(); });
+  app.querySelectorAll('[data-bn]').forEach((e) => e.oninput = () => { const [a, b] = P(e.dataset.bn); E.scenes[a].subs[b].note = e.value; ch(); });
+  app.querySelectorAll('[data-bdel]').forEach((b) => b.onclick = () => { const [a, c] = P(b.dataset.bdel); if (E.scenes[a].subs[c].lines.length && !sure(b, 'ลบ?')) return; E.scenes[a].subs.splice(c, 1); ch(); redraw(); });
+  app.querySelectorAll('[data-badd]').forEach((b) => b.onclick = () => { const s = E.scenes[Number(b.dataset.badd)]; s.subs.push(scNewSub(s.subs.length + 1)); ch(); redraw(); });
+  app.querySelectorAll('[data-bcp]').forEach((b) => b.onclick = () => { const [a, c] = P(b.dataset.bcp); copyTxt(E.scenes[a].subs[c].lines.filter((l) => l.text).map((l) => `${l.c === '_nar' ? 'บรรยาย' : castName(l.c)}${l.tone ? ` (${l.tone})` : ''}: ${l.text}`).join('\n')); });
+  app.querySelectorAll('[data-ladd]').forEach((b) => b.onclick = () => { const [a, c] = P(b.dataset.ladd); const ls = E.scenes[a].subs[c].lines; const prev = ls[ls.length - 1]; ls.push({ id: sid(), c: SC.filter || (prev ? (D.cast.find((x) => x.id !== prev.c && prev.c !== '_nar')?.id || prev.c) : D.cast[0]?.id || ''), tone: '', text: '', done: false }); ch(); redraw(); setTimeout(() => app.querySelector(`[data-lx="${a}.${c}.${ls.length - 1}"]`)?.focus(), 30); });
+  app.querySelectorAll('[data-ldel]').forEach((b) => b.onclick = () => { const [a, c, d] = P(b.dataset.ldel); const L = E.scenes[a].subs[c].lines[d]; if (L.text && !sure(b, 'ลบ?')) return; E.scenes[a].subs[c].lines.splice(d, 1); ch(); redraw(); });
+  app.querySelectorAll('[data-lc]').forEach((e) => e.onchange = () => { line(e.dataset.lc).c = e.value; ch(); });
+  app.querySelectorAll('[data-lt]').forEach((e) => e.oninput = () => { line(e.dataset.lt).tone = e.value; ch(); });
+  app.querySelectorAll('[data-lx]').forEach((e) => e.oninput = () => { line(e.dataset.lx).text = e.value; ch(); });
+  app.querySelectorAll('[data-lcp]').forEach((b) => b.onclick = () => { const t = line(b.dataset.lcp).text || ''; if (!t.trim()) return toast('ยังไม่มีบทพูด'); copyTxt(t); });
+  app.querySelectorAll('[data-ldone]').forEach((b) => b.onclick = () => { const L = line(b.dataset.ldone); L.done = !L.done; ch(); redraw(); });
+}
 async function plibView(q) {
   const fid = q.get('f'); const kind = PLIB_K.some(([k, , on]) => k === q.get('k') && on) ? q.get('k') : 'scene';
   if (!fid) {
@@ -592,7 +714,7 @@ async function plibView(q) {
     app.innerHTML = `${topbar('Prompt Studio', 'home')}<main>${PS_TABS('lib')}
       <section class="card"><b>โฟลเดอร์ของฉัน</b><span class="muted">เก็บฉากและตัวละครแยกตามเรื่อง เปิดกลับมาใช้ซ้ำได้ทุกเมื่อ · บันทึกได้จากปุ่ม 📁 หลังสร้างพรอมต์</span></section>
       <div class="grid2"><input id="nfn" type="text" maxlength="60" placeholder="ชื่อโฟลเดอร์ เช่น ละคร รักๆ"><button type="button" class="btn" id="nfb">+ สร้างโฟลเดอร์</button></div>
-      ${folders.length ? `<div class="list">${folders.map((f) => { const c = f.counts || {}; return `<a href="#prompts?tab=lib&f=${f.id}"><span><b>📁 ${esc(f.name)}</b><br><span class="muted">ฉาก ${c.scene || 0} · ตัวละคร ${c.char || 0}</span></span><span aria-hidden="true">›</span></a>`; }).join('')}</div>`
+      ${folders.length ? `<div class="list">${folders.map((f) => { const c = f.counts || {}; return `<a href="#prompts?tab=lib&f=${f.id}"><span><b>📁 ${esc(f.name)}</b><br><span class="muted">บท ${c.script || 0} · เรื่อง ${c.story || 0} · ฉาก ${c.scene || 0} · ตัวละคร ${c.char || 0}</span></span><span aria-hidden="true">›</span></a>`; }).join('')}</div>`
         : '<section class="card"><b>ยังไม่มีโฟลเดอร์</b><span class="muted">สร้างโฟลเดอร์แรกด้านบน หรือกดบันทึกหลังสร้างพรอมต์</span></section>'}
     </main>${nav('profile')}`;
     $('#nfb').onclick = async () => { const n = $('#nfn').value.trim(); if (!n) return toast('พิมพ์ชื่อโฟลเดอร์'); try { const f = await api('api/plib/folders', { method: 'POST', body: { name: n } }); go(`prompts?tab=lib&f=${f.id}`); } catch (e) { toast(e.message); } };
@@ -634,6 +756,7 @@ function promptsView(qs) {
   const q = new URLSearchParams(qs || ''); PS.tab = q.get('tab') || 'scene';
   if (PS.tab === 'lib') return plibView(q).catch((e) => toast(e.message));
   if (PS.tab === 'story') return storyView().catch((e) => toast(e.message));
+  if (PS.tab === 'script') return (q.get('id') ? scriptEdit(q.get('id')) : scriptList()).catch((e) => toast(e.message));
   if (PS.tab === 'char') { PS_TOCHAR = true; PS.tab = 'scene'; return go('avatars?from=prompts'); }
   const r = PS.res;
   const chips = (k, opts) => `<div class="chips">${opts.map(([v, l]) => `<button type="button" class="chip" data-ps="${k}" data-v="${v}" aria-pressed="${PS[k] === v}">${l}</button>`).join('')}</div>`;

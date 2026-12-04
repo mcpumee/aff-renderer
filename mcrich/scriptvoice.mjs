@@ -59,7 +59,27 @@ export function registerScriptVoice(app, { q, auth, wrap, log, DATA_DIR }) {
     else { r = await el('/v1/voices'); if (!r.ok) return res.status(502).json({ error: `ElevenLabs ${r.status}` }); voices = (await r.json()).voices || []; }
     let sub = null;
     try { const s = await el('/v1/user/subscription'); if (s.ok) { const j = await s.json(); sub = { used: j.character_count, limit: j.character_limit, reset: j.next_character_count_reset_unix }; } } catch {}
-    res.json({ voices: voices.map((v) => ({ id: v.voice_id, name: v.name, category: v.category || '', lang: v.labels?.language || '', preview: /^https:\/\//.test(v.preview_url || '') ? v.preview_url : '' })).sort((a, b) => a.name.localeCompare(b.name)), sub });
+    res.json({ voices: voices.map((v) => ({ id: v.voice_id, name: v.name, category: v.category || '', lang: v.labels?.language || '', preview: /^https:\/\//.test(v.preview_url || '') ? v.preview_url : '',
+      th: v.category === 'cloned' || v.labels?.language === 'th' || (v.verified_languages || []).some((l) => l?.language === 'th') || /[\u0E00-\u0E7F]/.test(`${v.name} ${v.description || ''}`) || /thai/i.test(`${v.labels?.accent || ''} ${v.name}`) })).sort((a, b) => a.name.localeCompare(b.name)), sub });
+  }));
+  // คลังเสียงไทย (Voice Library): ค้นเสียงภาษาไทย แล้วเพิ่มเข้า "เสียงของฉัน" เพื่อใช้กับตัวละคร
+  app.get('/api/script-voice/library', auth, admin(async (req, res) => {
+    const qs = new URLSearchParams({ language: 'th', page_size: '40', page: String(Math.max(0, Math.min(20, Number(req.query.page) || 0))) });
+    if (['male', 'female'].includes(req.query.gender)) qs.set('gender', req.query.gender);
+    if (req.query.search) qs.set('search', clean(req.query.search, 60));
+    const r = await el(`/v1/shared-voices?${qs}`);
+    if (!r.ok) return res.status(502).json({ error: `ElevenLabs ${r.status}` });
+    const j = await r.json();
+    res.json({ more: !!j.has_more, voices: (j.voices || []).map((v) => ({ owner: v.public_owner_id, id: v.voice_id, name: clean(v.name, 60), gender: v.gender || '', age: v.age || '', accent: v.accent || '', desc: clean(v.description, 160), use: v.use_case || '', preview: /^https:\/\//.test(v.preview_url || '') ? v.preview_url : '' })) });
+  }));
+  app.post('/api/script-voice/library/add', auth, admin(async (req, res) => {
+    const b = req.body || {};
+    const owner = clean(b.owner, 100), id = clean(b.id, 60), name = clean(b.name, 60) || 'Thai voice';
+    if (!/^[\w-]{6,100}$/.test(owner) || !/^[\w-]{6,60}$/.test(id)) return res.status(400).json({ error: 'ข้อมูลเสียงไม่ถูกต้อง' });
+    const r = await el(`/v1/voices/add/${encodeURIComponent(owner)}/${encodeURIComponent(id)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ new_name: name }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { const m = j.detail?.message || j.detail?.status || ''; return res.status(502).json({ error: `เพิ่มเสียงไม่สำเร็จ (ElevenLabs ${r.status}${m ? `: ${String(m).slice(0, 120)}` : ''})` }); }
+    res.json({ voiceId: j.voice_id || id });
   }));
   // ลองเสียงไทย: สร้างประโยคตัวอย่างสั้นๆ ครั้งเดียวต่อเสียง แล้วเก็บไว้ฟังซ้ำ (ไม่เสียเครดิตซ้ำ)
   const SAMPLE = 'สวัสดีค่ะ นี่คือเสียงตัวอย่างภาษาไทย ฟังแล้วชอบไหมคะ';

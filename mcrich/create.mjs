@@ -1436,6 +1436,39 @@ Return ONLY JSON: {"title":"","logline":"","shots":[{"shot":1,"summary":"one sho
     res.json({ result: out, left: LIM - used - 1 });
   }));
 
+  // ---------- บทละคร: ปุ่ม AI เติมบทพูดถัดไปของตัวละคร (สั้น ≤ 80 ตัวอักษร ตามนิสัย) ----------
+  const LINE_USE = new Map();
+  app.post('/api/prompts/script-line', auth, wrap(async (req, res) => {
+    if (!KEY()) return res.status(503).json({ error: 'ระบบ AI กำลังตั้งค่า' });
+    const b = req.body || {};
+    const sp = { name: clean(b.speaker?.name, 40), detail: clean(b.speaker?.detail, 300) };
+    if (!sp.name) return res.status(400).json({ error: 'เลือกตัวละครก่อน' });
+    const day = thaiToday(), u = LINE_USE.get(req.uid), used = u && u.day === day ? u.n : 0;
+    const LIM = Number(process.env.SCRIPT_LINE_PER_DAY) || 300;
+    if (used >= LIM) return res.status(429).json({ error: `วันนี้ใช้ AI ช่วยเขียนบทครบ ${LIM} ครั้งแล้ว` });
+    const cast = (Array.isArray(b.cast) ? b.cast : []).slice(0, 12).map((c) => `- ${clean(c?.name, 40)}: ${clean(c?.detail, 300) || '(ไม่ระบุนิสัย)'}`).join('\n');
+    const prev = (Array.isArray(b.prev) ? b.prev : []).slice(-16).map((l) => `${clean(l?.who, 40) || '?'}: ${clean(l?.text, 300)}`).filter((x) => !x.endsWith(': ')).join('\n');
+    const scene = clean(b.scene, 200), draft = clean(b.draft, 200);
+    LINE_USE.set(req.uid, { day, n: used + 1 });
+    const prompt = `คุณคือนักเขียนบทละคร เขียน "บทพูดถัดไป" ของตัวละคร ${sp.name} เพียง 1 ประโยค
+นิสัย/รายละเอียดของ ${sp.name}: ${sp.detail || '(ไม่ระบุ เดาจากบทสนทนา)'}
+ตัวละครทั้งหมด:
+${cast || '-'}
+${scene ? `ฉาก: ${scene}\n` : ''}บทสนทนาก่อนหน้า (ล่าสุดอยู่ล่างสุด):
+${prev || '(ยังไม่มี — เป็นประโยคเปิดฉาก)'}
+${draft ? `ร่างที่ผู้เขียนพิมพ์ไว้ (ใช้เป็นแนวทาง ปรับให้ดีขึ้น): ${draft}\n` : ''}กติกา: ตอบโต้ประโยคล่าสุดให้เป็นธรรมชาติและตรงนิสัยของ ${sp.name} · ใช้ภาษาเดียวกับบทสนทนา (ปกติภาษาไทยพูด) · ยาวไม่เกิน 80 ตัวอักษร · ห้ามใส่ชื่อผู้พูด เครื่องหมายคำพูด หรือคำอธิบายท่าทาง · ตอบเป็นบทพูดอย่างเดียว`;
+    let t = '';
+    try {
+      const j = await gpost(`${API()}/v1beta/models/${TEXT_MODEL}:generateContent`, { contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0.9, maxOutputTokens: 2048 } }, 45000);
+      t = findText(j.candidates?.[0]?.content || j);
+    } catch (e) { LINE_USE.set(req.uid, { day, n: used }); log('script line fail', String(e.message).slice(0, 160)); return res.status(502).json({ error: 'AI ตอบไม่สำเร็จ ลองใหม่อีกครั้ง' }); }
+    t = String(t || '').split('\n').map((x) => x.trim()).filter(Boolean)[0] || '';
+    t = t.replace(new RegExp(`^${sp.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*[:：]\\s*`), '').replace(/^["“”'‘’「」]+|["“”'‘’「」]+$/g, '').trim();
+    if ([...t].length > 80) { const cut = [...t].slice(0, 80).join(''); const sp2 = Math.max(cut.lastIndexOf(' '), cut.lastIndexOf('…')); t = sp2 > 40 ? cut.slice(0, sp2) : cut; }
+    if (!t) { LINE_USE.set(req.uid, { day, n: used }); return res.status(502).json({ error: 'AI ตอบว่างเปล่า ลองใหม่อีกครั้ง' }); }
+    res.json({ text: t, left: LIM - used - 1 });
+  }));
+
   // ---------- งานอ้างอิง: ลูกค้าอัปโหลดภาพตัวอย่าง → AI อ่าน แนวงาน/ขนาด/ชื่อสินค้า/ราคา/ข้อความ → กรอกขั้น 3 ให้ ----------
   const REF_USE = new Map();
   app.post('/api/create/reference', auth, digestUp.single('src'), wrap(async (req, res) => {

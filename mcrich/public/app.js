@@ -623,89 +623,131 @@ function scSave(now) {
 }
 function scStatus() { const el = $('#scst'); if (el && SC) el.textContent = { saving: '⏳ กำลังบันทึก…', saved: '✓ บันทึกแล้ว', error: '⚠️ ยังไม่ได้บันทึก' }[SC.status] || ''; }
 window.addEventListener('hashchange', () => { if (SC && SC.status === 'saving') scSave(true); });
-async function scriptEdit(id) {
+async function scriptEdit(id, ep) {
   if (!SC || String(SC.id) !== String(id)) {
     const it = await api(`api/plib/items/${encodeURIComponent(id)}`);
     const d = it.data || {};
-    SC = { id: it.id, title: it.title, folderId: it.folder_id, data: { cast: Array.isArray(d.cast) ? d.cast : [], eps: Array.isArray(d.eps) && d.eps.length ? d.eps : [scNewEp(1)] }, ep: 0, filter: '', hideDone: false, status: 'saved', castOpen: !(Array.isArray(d.cast) && d.cast.length) };
+    SC = { id: it.id, title: it.title, folderId: it.folder_id, data: { cast: Array.isArray(d.cast) ? d.cast : [], eps: Array.isArray(d.eps) && d.eps.length ? d.eps : [scNewEp(1)] }, ep: 0, sc: 0, sub: 0, filter: '', hideDone: false, status: 'saved', open: {} };
   }
-  drawScript();
+  if (ep != null && ep !== '') { const n = Number(ep); if (SC.ep !== n) { SC.sc = 0; SC.sub = 0; } SC.ep = Math.max(0, Math.min(SC.data.eps.length - 1, n)); return drawScriptEp(); }
+  drawScriptHome();
 }
-function drawScript() {
-  const D = SC.data; if (SC.ep >= D.eps.length) SC.ep = D.eps.length - 1;
-  const E = D.eps[SC.ep]; const y = window.scrollY;
-  const castName = (c) => D.cast.find((x) => x.id === c)?.name || '—';
-  const all = E.scenes.flatMap((s) => s.subs.flatMap((b) => b.lines));
-  const done = all.filter((l) => l.done).length;
-  const show = (l) => (!SC.filter || l.c === SC.filter) && !(SC.hideDone && l.done);
-  const code = (si, bi, li) => `${SC.ep + 1}-${si + 1}-${bi + 1}-${String(li + 1).padStart(2, '0')}`;
-  const del = (attr, label = '✕') => `<button type="button" class="btn ghost sm" ${attr} aria-label="ลบ">${label}</button>`;
-  app.innerHTML = `${topbar('🎙️ บทละคร', 'prompts?tab=script')}<main>${PS_TABS('script')}
-    <div class="row between" style="gap:8px"><input id="sctt" type="text" maxlength="120" value="${esc(SC.title)}" style="flex:1;font-weight:700"><span id="scst" class="muted" style="font-size:12px;white-space:nowrap"></span></div>
-    <details class="card" id="scdet" ${SC.castOpen ? 'open' : ''} style="gap:8px"><summary style="cursor:pointer"><b>🧑 ตัวละคร & เสียงพากย์ (${D.cast.length})</b></summary>
-      ${D.cast.map((c, i) => `<div class="card" style="padding:10px;gap:6px;background:var(--s2)">
-        <div style="display:flex;gap:6px"><input type="text" maxlength="40" data-cc="${i}" data-k="name" value="${esc(c.name)}" placeholder="ชื่อตัวละคร" style="flex:1"><button type="button" class="btn ghost sm" data-ccdel="${i}" aria-label="ลบตัวละคร">✕</button></div>
-        <input type="text" maxlength="80" data-cc="${i}" data-k="voice" value="${esc(c.voice || '')}" placeholder="ชื่อเสียงใน ElevenLabs เช่น Rachel / ชื่อเสียงที่โคลน">
-        <input type="text" maxlength="300" data-cc="${i}" data-k="detail" value="${esc(c.detail || '')}" placeholder="รายละเอียด เช่น อายุ 25 เสียงนุ่ม พูดช้า ติดสำเนียงใต้"></div>`).join('')}
-      <button type="button" class="btn dark sm" id="ccadd">+ เพิ่มตัวละคร</button></details>
-    <div class="chips">${D.eps.map((e, i) => `<button type="button" class="chip" data-ep="${i}" aria-pressed="${i === SC.ep}">${esc(e.title)}</button>`).join('')}<button type="button" class="chip" id="epadd">+ EP</button></div>
-    <div style="display:flex;gap:6px;align-items:center"><input type="text" maxlength="60" id="eptt" value="${esc(E.title)}" style="flex:1"><button type="button" class="btn ghost sm" id="epdel">ลบ EP</button></div>
-    <div class="row between" style="flex-wrap:wrap;gap:6px"><span class="muted" style="font-size:13px">สร้างเสียงแล้ว ${done}/${all.length} บท</span><button type="button" class="chip" id="schide" aria-pressed="${SC.hideDone}">ซ่อนที่สร้างแล้ว</button></div>
-    ${D.cast.length ? `<div class="chips"><button type="button" class="chip" data-flt="" aria-pressed="${!SC.filter}">ทุกคน</button>${D.cast.map((c) => `<button type="button" class="chip" data-flt="${c.id}" aria-pressed="${SC.filter === c.id}">${esc(c.name || '—')}</button>`).join('')}</div>` : ''}
-    ${SC.filter ? (() => { const c = D.cast.find((x) => x.id === SC.filter); return c ? `<section class="card" style="gap:4px;padding:10px"><b>🎙️ ${esc(c.name)}</b><span class="muted" style="font-size:13px">เสียง: ${esc(c.voice || 'ยังไม่ใส่')}${c.detail ? ` · ${esc(c.detail)}` : ''}</span><button type="button" class="btn dark sm" id="sccpc">📋 คัดลอกบททั้งหมดของ ${esc(c.name)} ใน EP นี้</button></section>` : ''; })() : ''}
-    ${E.scenes.map((S, si) => `<section class="card" style="gap:10px">
-      <div style="display:flex;gap:6px;align-items:center"><span>🎬</span><input type="text" maxlength="80" data-st="${si}" value="${esc(S.title)}" style="flex:1;font-weight:700">${del(`data-sdel="${si}"`, 'ลบฉาก')}</div>
-      ${S.subs.map((B, bi) => `<div class="card" style="padding:10px;gap:8px;background:var(--s2)">
-        <div style="display:flex;gap:6px;align-items:center"><span>🖼️</span><input type="text" maxlength="60" data-bt="${si}.${bi}" value="${esc(B.title)}" style="flex:1;font-weight:600">${del(`data-bdel="${si}.${bi}"`)}</div>
-        <input type="text" maxlength="300" data-bn="${si}.${bi}" value="${esc(B.note || '')}" placeholder="ภาพนี้คืออะไร เช่น image1 / ช็อต 2 มุมกว้างหน้าตลาด">
-        ${B.lines.map((L, li) => show(L) ? `<div style="border-left:3px solid ${L.done ? 'var(--ok, #3a3)' : 'var(--line, #ccc)'};padding-left:8px;display:flex;flex-direction:column;gap:6px;${L.done ? 'opacity:.6' : ''}">
-          <div style="display:flex;gap:6px;align-items:center"><span class="muted" style="font-size:11px;font-family:ui-monospace,monospace">${code(si, bi, li)}</span>
-            <select data-lc="${si}.${bi}.${li}" style="flex:1"><option value="">— ผู้พูด —</option><option value="_nar"${L.c === '_nar' ? ' selected' : ''}>บรรยาย</option>${D.cast.map((c) => `<option value="${c.id}"${L.c === c.id ? ' selected' : ''}>${esc(c.name || '—')}</option>`).join('')}</select>
-            ${del(`data-ldel="${si}.${bi}.${li}"`)}</div>
-          <input type="text" maxlength="120" data-lt="${si}.${bi}.${li}" value="${esc(L.tone || '')}" placeholder="อารมณ์/วิธีพูด เช่น กระซิบ ตกใจ (ไม่บังคับ)">
-          <textarea rows="2" maxlength="2000" data-lx="${si}.${bi}.${li}" placeholder="บทพูด">${esc(L.text || '')}</textarea>
-          <div class="grid2"><button type="button" class="btn dark sm" data-lcp="${si}.${bi}.${li}">📋 คัดลอกบท</button><button type="button" class="btn ${L.done ? '' : 'ghost'} sm" data-ldone="${si}.${bi}.${li}">${L.done ? '✅ สร้างแล้ว' : 'สร้างแล้ว?'}</button></div></div>` : '').join('')}
-        <div class="grid2"><button type="button" class="btn ghost sm" data-ladd="${si}.${bi}">+ บทพูด</button><button type="button" class="btn ghost sm" data-bcp="${si}.${bi}">📋 คัดลอกทั้งภาพ</button></div>
-      </div>`).join('')}
-      <button type="button" class="btn ghost sm" data-badd="${si}">+ ฉากย่อย (ภาพ)</button>
-    </section>`).join('')}
-    <button type="button" class="btn dark" id="sadd">+ เพิ่มฉาก</button>
+const scMove = (arr, i) => { if (i > 0) [arr[i - 1], arr[i]] = [arr[i], arr[i - 1]]; };
+const scSure = (b, msg) => { if (b.dataset.sure === '1') return true; b.dataset.orig = b.textContent; b.dataset.sure = '1'; b.textContent = msg || 'ยืนยัน?'; setTimeout(() => { if (b.isConnected) { b.dataset.sure = ''; b.textContent = b.dataset.orig; } }, 3000); return false; };
+const scHead = (back) => `${topbar('🎙️ บทละคร', back)}<main>${PS_TABS('script')}
+  <div style="display:flex;gap:6px;align-items:center"><input id="sctt" type="text" maxlength="120" value="${esc(SC.title)}" style="flex:1;font-weight:700"><button type="button" class="btn sm" id="scsave">💾 บันทึก</button></div>
+  <span id="scst" class="muted" style="font-size:12px;text-align:right"></span>`;
+function scBindHead() {
+  $('#sctt').oninput = (e) => { SC.title = e.target.value; scSave(); };
+  $('#scsave').onclick = async () => { await scSave(true); if (SC.status === 'saved') toast('บันทึกแล้ว'); };
+  scStatus();
+}
+function drawScriptHome() {
+  const D = SC.data; const y = window.scrollY;
+  const cnt = (e) => { const ls = e.scenes.flatMap((s) => s.subs.flatMap((b) => b.lines)); return [ls.length, ls.filter((l) => l.done).length]; };
+  app.innerHTML = `${scHead('prompts?tab=script')}
+    <section class="card" style="gap:8px"><div class="row between"><b>🧑 ตัวละคร & เสียงพากย์ (${D.cast.length})</b><button type="button" class="btn dark sm" id="ccadd">+ เพิ่ม</button></div>
+      ${D.cast.length ? '' : '<span class="muted" style="font-size:13px">เพิ่มตัวละครก่อน แล้วใส่ชื่อเสียง ElevenLabs กับนิสัย (AI ใช้นิสัยนี้ช่วยเขียนบท)</span>'}
+      ${D.cast.map((c, i) => `<details class="card" data-cco="${c.id}" ${SC.open[c.id] ? 'open' : ''} style="padding:10px;gap:6px;background:var(--s2)">
+        <summary style="cursor:pointer;display:flex;justify-content:space-between;gap:6px"><span><b data-ccn="${i}">${esc(c.name || 'ตัวละครใหม่')}</b> <span class="muted" style="font-size:12px" data-ccv="${i}">🎙️ ${esc(c.voice || 'ยังไม่ใส่เสียง')}</span></span><span aria-hidden="true">▾</span></summary>
+        <input type="text" maxlength="40" data-cc="${i}" data-k="name" value="${esc(c.name)}" placeholder="ชื่อตัวละคร เช่น Ann">
+        <input type="text" maxlength="80" data-cc="${i}" data-k="voice" value="${esc(c.voice || '')}" placeholder="ชื่อเสียงใน ElevenLabs">
+        <textarea rows="2" maxlength="300" data-cc="${i}" data-k="detail" placeholder="บทบาท/นิสัย เช่น นางเอก อายุ 25 ใจดีแต่ปากแข็ง พูดสุภาพ">${esc(c.detail || '')}</textarea>
+        <div class="grid2"><button type="button" class="btn ghost sm" data-ccup="${i}" ${i ? '' : 'disabled'}>⬆ เลื่อนขึ้น</button><button type="button" class="btn ghost sm" data-ccdel="${i}">ลบตัวละคร</button></div></details>`).join('')}
+    </section>
+    <div class="row between"><h2>ตอน (EP)</h2><button type="button" class="btn dark sm" id="epadd">+ EP</button></div>
+    <div class="list">${D.eps.map((e, i) => { const [n, d] = cnt(e); return `<div style="display:flex;gap:6px;align-items:center"><a href="#prompts?tab=script&id=${SC.id}&ep=${i}" style="flex:1"><span><b>${esc(e.title)}</b><br><span class="muted">${e.scenes.length} ฉาก · บท ${n} · สร้างเสียงแล้ว ${d}</span></span><span aria-hidden="true">›</span></a><button type="button" class="btn ghost sm" data-epup="${i}" ${i ? '' : 'disabled'} aria-label="เลื่อนขึ้น">⬆</button><button type="button" class="btn ghost sm" data-epdel="${i}" aria-label="ลบ">✕</button></div>`; }).join('')}</div>
   </main>${nav('profile')}`;
-  window.scrollTo(0, y); scStatus();
-  const P = (v) => v.split('.').map(Number);
-  const line = (v) => { const [a, b, c] = P(v); return E.scenes[a].subs[b].lines[c]; };
-  const redraw = () => drawScript();
-  const ch = () => scSave();
-  const sure = (b, msg) => { if (b.dataset.sure === '1') return true; b.dataset.orig = b.textContent; b.dataset.sure = '1'; b.textContent = msg || 'ยืนยัน?'; setTimeout(() => { if (b.isConnected) { b.dataset.sure = ''; b.textContent = b.dataset.orig || b.textContent; } }, 3000); return false; };
-  $('#scdet').ontoggle = (e) => { SC.castOpen = e.target.open; };
-  $('#sctt').oninput = (e) => { SC.title = e.target.value; ch(); };
-  app.querySelectorAll('[data-cc]').forEach((e) => e.oninput = () => { D.cast[Number(e.dataset.cc)][e.dataset.k] = e.value; ch(); });
-  app.querySelectorAll('[data-cc][data-k="name"]').forEach((e) => e.onchange = redraw);
-  app.querySelectorAll('[data-ccdel]').forEach((b) => b.onclick = () => { const c = D.cast[Number(b.dataset.ccdel)]; const used = D.eps.some((e) => e.scenes.some((s) => s.subs.some((x) => x.lines.some((l) => l.c === c.id)))); if (used && !sure(b, 'มีบทใช้อยู่ แตะอีกครั้งเพื่อลบ')) return; D.cast.splice(Number(b.dataset.ccdel), 1); if (SC.filter === c.id) SC.filter = ''; ch(); redraw(); });
-  $('#ccadd').onclick = () => { D.cast.push({ id: sid(), name: '', voice: '', detail: '' }); ch(); redraw(); setTimeout(() => app.querySelector(`[data-cc="${D.cast.length - 1}"][data-k="name"]`)?.focus(), 30); };
-  app.querySelectorAll('[data-ep]').forEach((b) => b.onclick = () => { SC.ep = Number(b.dataset.ep); window.scrollTo(0, 0); redraw(); });
-  $('#epadd').onclick = () => { D.eps.push(scNewEp(D.eps.length + 1)); SC.ep = D.eps.length - 1; ch(); redraw(); };
+  window.scrollTo(0, y); scBindHead();
+  const redraw = () => drawScriptHome(); const ch = () => scSave();
+  app.querySelectorAll('[data-cco]').forEach((d) => d.ontoggle = () => { SC.open[d.dataset.cco] = d.open; });
+  app.querySelectorAll('[data-cc]').forEach((e) => e.oninput = () => { const i = e.dataset.cc; D.cast[Number(i)][e.dataset.k] = e.value; ch();
+    if (e.dataset.k === 'name') { const t = app.querySelector(`[data-ccn="${i}"]`); if (t) t.textContent = e.value || 'ตัวละครใหม่'; }
+    if (e.dataset.k === 'voice') { const t = app.querySelector(`[data-ccv="${i}"]`); if (t) t.textContent = `🎙️ ${e.value || 'ยังไม่ใส่เสียง'}`; } });
+  $('#ccadd').onclick = () => { const c = { id: sid(), name: '', voice: '', detail: '' }; D.cast.push(c); SC.open[c.id] = true; ch(); redraw(); setTimeout(() => app.querySelector(`[data-cc="${D.cast.length - 1}"][data-k="name"]`)?.focus(), 30); };
+  app.querySelectorAll('[data-ccup]').forEach((b) => b.onclick = () => { scMove(D.cast, Number(b.dataset.ccup)); ch(); redraw(); });
+  app.querySelectorAll('[data-ccdel]').forEach((b) => b.onclick = () => { const c = D.cast[Number(b.dataset.ccdel)]; const used = D.eps.some((e) => e.scenes.some((s) => s.subs.some((x) => x.lines.some((l) => l.c === c.id)))); if (!scSure(b, used ? 'มีบทใช้อยู่ แตะอีกครั้ง' : 'แตะอีกครั้งเพื่อลบ')) return; D.cast.splice(Number(b.dataset.ccdel), 1); if (SC.filter === c.id) SC.filter = ''; ch(); redraw(); });
+  $('#epadd').onclick = () => { D.eps.push(scNewEp(D.eps.length + 1)); ch(); go(`prompts?tab=script&id=${SC.id}&ep=${D.eps.length - 1}`); };
+  app.querySelectorAll('[data-epup]').forEach((b) => b.onclick = () => { scMove(D.eps, Number(b.dataset.epup)); ch(); redraw(); });
+  app.querySelectorAll('[data-epdel]').forEach((b) => b.onclick = () => { if (D.eps.length === 1) return toast('ต้องมีอย่างน้อย 1 EP'); if (!scSure(b, 'ลบ?')) return; D.eps.splice(Number(b.dataset.epdel), 1); ch(); redraw(); });
+}
+function drawScriptEp() {
+  const D = SC.data; const E = D.eps[SC.ep];
+  if (!E.scenes.length) E.scenes.push(scNewScene(1));
+  if (SC.sc >= E.scenes.length) SC.sc = E.scenes.length - 1;
+  const S = E.scenes[SC.sc]; if (!S.subs.length) S.subs.push(scNewSub(1));
+  if (SC.sub >= S.subs.length) SC.sub = S.subs.length - 1;
+  const B = S.subs[SC.sub]; const y = window.scrollY;
+  const castName = (c) => (c === '_nar' ? 'บรรยาย' : D.cast.find((x) => x.id === c)?.name || '?');
+  const allE = E.scenes.flatMap((s) => s.subs.flatMap((b) => b.lines));
+  const show = (l) => (!SC.filter || l.c === SC.filter) && !(SC.hideDone && l.done);
+  const code = (li) => `${SC.ep + 1}-${SC.sc + 1}-${SC.sub + 1}-${String(li + 1).padStart(2, '0')}`;
+  const nSub = (s) => s.subs.reduce((a, b) => a + b.lines.length, 0);
+  app.innerHTML = `${scHead(`prompts?tab=script&id=${SC.id}`)}
+    <div style="display:flex;gap:6px;align-items:center"><span>📺</span><input type="text" maxlength="60" id="eptt" value="${esc(E.title)}" style="flex:1;font-weight:700"><span class="muted" style="font-size:12px;white-space:nowrap">เสียงแล้ว ${allE.filter((l) => l.done).length}/${allE.length}</span></div>
+    <section class="card" style="gap:8px"><b>🎬 ฉาก</b>
+      <div class="chips">${E.scenes.map((x, i) => `<button type="button" class="chip" data-scs="${i}" aria-pressed="${i === SC.sc}">${esc(x.title)}${nSub(x) ? ` (${nSub(x)})` : ''}</button>`).join('')}<button type="button" class="chip" id="sadd">+ ฉาก</button></div>
+      <div style="display:flex;gap:6px;align-items:center"><input type="text" maxlength="80" id="stt" value="${esc(S.title)}" style="flex:1"><button type="button" class="btn ghost sm" id="sup" ${SC.sc ? '' : 'disabled'} aria-label="เลื่อนขึ้น">⬆</button><button type="button" class="btn ghost sm" id="sdel">ลบฉาก</button></div>
+    </section>
+    <section class="card" style="gap:8px"><b>🖼️ ฉากย่อย (ภาพ)</b>
+      <div class="chips">${S.subs.map((x, i) => `<button type="button" class="chip" data-sbs="${i}" aria-pressed="${i === SC.sub}">${esc(x.title)}${x.lines.length ? ` (${x.lines.length})` : ''}</button>`).join('')}<button type="button" class="chip" id="badd">+ ภาพ</button></div>
+      <div style="display:flex;gap:6px;align-items:center"><input type="text" maxlength="60" id="btt" value="${esc(B.title)}" style="flex:1"><button type="button" class="btn ghost sm" id="bup" ${SC.sub ? '' : 'disabled'} aria-label="เลื่อนขึ้น">⬆</button><button type="button" class="btn ghost sm" id="bdel">ลบภาพ</button></div>
+      <input type="text" maxlength="300" id="bnt" value="${esc(B.note || '')}" placeholder="ภาพนี้คืออะไร เช่น image1 / มุมกว้างหน้าตลาด">
+    </section>
+    <div class="row between" style="flex-wrap:wrap;gap:6px"><div class="chips"><button type="button" class="chip" data-flt="" aria-pressed="${!SC.filter}">ทุกคน</button>${D.cast.map((c) => `<button type="button" class="chip" data-flt="${c.id}" aria-pressed="${SC.filter === c.id}">${esc(c.name || '—')}</button>`).join('')}</div><button type="button" class="chip" id="schide" aria-pressed="${SC.hideDone}">ซ่อนที่สร้างแล้ว</button></div>
+    ${SC.filter ? `<button type="button" class="btn dark sm" id="sccpc">📋 คัดลอกบททั้งหมดของ ${esc(castName(SC.filter))} ใน ${esc(E.title)}</button>` : ''}
+    <section style="display:flex;flex-direction:column;gap:10px">
+    ${B.lines.map((L, li) => (show(L) ? `<div class="card" style="padding:10px;gap:6px;${L.done ? 'opacity:.6;' : ''}border-left:4px solid ${L.done ? '#3a3' : 'transparent'}">
+      <span class="muted" style="font-size:11px;font-family:ui-monospace,monospace">${code(li)}${L.done ? ' · ✅ สร้างเสียงแล้ว' : ''}</span>
+      <div style="display:flex;gap:6px;align-items:stretch">
+        <select data-lc="${li}" style="flex:0 0 30%;min-width:0"><option value="">ตัวละคร</option><option value="_nar"${L.c === '_nar' ? ' selected' : ''}>บรรยาย</option>${D.cast.map((c) => `<option value="${c.id}"${L.c === c.id ? ' selected' : ''}>${esc(c.name || '—')}</option>`).join('')}</select>
+        <textarea rows="2" maxlength="2000" data-lx="${li}" placeholder="พิมพ์บทพูด" style="flex:1;min-width:0">${esc(L.text || '')}</textarea>
+        <button type="button" class="btn sm" data-lai="${li}" title="ให้ AI เขียนบทตอบ" style="flex:0 0 auto;padding:0 10px">✨AI</button></div>
+      <div style="display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap"><button type="button" class="btn ghost sm" data-lcp="${li}">📋 คัดลอก</button><button type="button" class="btn ${L.done ? '' : 'ghost'} sm" data-ldone="${li}">${L.done ? '✅ สร้างแล้ว' : 'สร้างแล้ว?'}</button><button type="button" class="btn ghost sm" data-lup="${li}" ${li ? '' : 'disabled'} aria-label="เลื่อนขึ้น">⬆</button><button type="button" class="btn ghost sm" data-ldel="${li}" aria-label="ลบ">✕</button></div>
+    </div>` : '')).join('')}
+    </section>
+    <div class="grid2"><button type="button" class="btn" id="ladd">+ บทพูด</button><button type="button" class="btn dark" id="bcp">📋 คัดลอกทั้งภาพ</button></div>
+  </main>${nav('profile')}`;
+  window.scrollTo(0, y); scBindHead();
+  const redraw = () => drawScriptEp(); const ch = () => scSave();
   $('#eptt').oninput = (e) => { E.title = e.target.value; ch(); };
-  $('#eptt').onchange = redraw;
-  $('#epdel').onclick = (e) => { if (D.eps.length === 1) return toast('ต้องมีอย่างน้อย 1 EP'); if (!sure(e.currentTarget, `แตะอีกครั้ง: ลบ ${E.title} ทั้งหมด`)) return; D.eps.splice(SC.ep, 1); SC.ep = Math.max(0, SC.ep - 1); ch(); redraw(); };
-  $('#schide').onclick = () => { SC.hideDone = !SC.hideDone; redraw(); };
+  app.querySelectorAll('[data-scs]').forEach((b) => b.onclick = () => { SC.sc = Number(b.dataset.scs); SC.sub = 0; redraw(); });
+  $('#sadd').onclick = () => { E.scenes.push(scNewScene(E.scenes.length + 1)); SC.sc = E.scenes.length - 1; SC.sub = 0; ch(); redraw(); };
+  $('#stt').oninput = (e) => { S.title = e.target.value; ch(); const c = app.querySelector(`[data-scs="${SC.sc}"]`); if (c) c.textContent = e.target.value; };
+  $('#sup').onclick = () => { scMove(E.scenes, SC.sc); SC.sc--; ch(); redraw(); };
+  $('#sdel').onclick = (e) => { if (E.scenes.length === 1 && !nSub(S)) return toast('ต้องมีอย่างน้อย 1 ฉาก'); if (!scSure(e.currentTarget, 'แตะอีกครั้ง: ลบฉากนี้')) return; E.scenes.splice(SC.sc, 1); SC.sc = Math.max(0, SC.sc - 1); SC.sub = 0; ch(); redraw(); };
+  app.querySelectorAll('[data-sbs]').forEach((b) => b.onclick = () => { SC.sub = Number(b.dataset.sbs); redraw(); });
+  $('#badd').onclick = () => { S.subs.push(scNewSub(S.subs.length + 1)); SC.sub = S.subs.length - 1; ch(); redraw(); };
+  $('#btt').oninput = (e) => { B.title = e.target.value; ch(); const c = app.querySelector(`[data-sbs="${SC.sub}"]`); if (c) c.textContent = e.target.value; };
+  $('#bnt').oninput = (e) => { B.note = e.target.value; ch(); };
+  $('#bup').onclick = () => { scMove(S.subs, SC.sub); SC.sub--; ch(); redraw(); };
+  $('#bdel').onclick = (e) => { if (!scSure(e.currentTarget, 'แตะอีกครั้ง: ลบภาพนี้')) return; S.subs.splice(SC.sub, 1); SC.sub = Math.max(0, SC.sub - 1); ch(); redraw(); };
   app.querySelectorAll('[data-flt]').forEach((b) => b.onclick = () => { SC.filter = b.dataset.flt; redraw(); });
-  const cpc = $('#sccpc'); if (cpc) cpc.onclick = () => copyTxt(E.scenes.flatMap((s, si) => s.subs.flatMap((b, bi) => b.lines.map((l, li) => (l.c === SC.filter && l.text ? `[${code(si, bi, li)}] ${l.text}` : '')))).filter(Boolean).join('\n\n'));
-  app.querySelectorAll('[data-st]').forEach((e) => e.oninput = () => { E.scenes[Number(e.dataset.st)].title = e.value; ch(); });
-  app.querySelectorAll('[data-sdel]').forEach((b) => b.onclick = () => { const si = Number(b.dataset.sdel); const has = E.scenes[si].subs.some((x) => x.lines.length); if (has && !sure(b, 'แตะอีกครั้งเพื่อลบฉาก')) return; E.scenes.splice(si, 1); ch(); redraw(); });
-  $('#sadd').onclick = () => { E.scenes.push(scNewScene(E.scenes.length + 1)); ch(); redraw(); };
-  app.querySelectorAll('[data-bt]').forEach((e) => e.oninput = () => { const [a, b] = P(e.dataset.bt); E.scenes[a].subs[b].title = e.value; ch(); });
-  app.querySelectorAll('[data-bn]').forEach((e) => e.oninput = () => { const [a, b] = P(e.dataset.bn); E.scenes[a].subs[b].note = e.value; ch(); });
-  app.querySelectorAll('[data-bdel]').forEach((b) => b.onclick = () => { const [a, c] = P(b.dataset.bdel); if (E.scenes[a].subs[c].lines.length && !sure(b, 'ลบ?')) return; E.scenes[a].subs.splice(c, 1); ch(); redraw(); });
-  app.querySelectorAll('[data-badd]').forEach((b) => b.onclick = () => { const s = E.scenes[Number(b.dataset.badd)]; s.subs.push(scNewSub(s.subs.length + 1)); ch(); redraw(); });
-  app.querySelectorAll('[data-bcp]').forEach((b) => b.onclick = () => { const [a, c] = P(b.dataset.bcp); copyTxt(E.scenes[a].subs[c].lines.filter((l) => l.text).map((l) => `${l.c === '_nar' ? 'บรรยาย' : castName(l.c)}${l.tone ? ` (${l.tone})` : ''}: ${l.text}`).join('\n')); });
-  app.querySelectorAll('[data-ladd]').forEach((b) => b.onclick = () => { const [a, c] = P(b.dataset.ladd); const ls = E.scenes[a].subs[c].lines; const prev = ls[ls.length - 1]; ls.push({ id: sid(), c: SC.filter || (prev ? (D.cast.find((x) => x.id !== prev.c && prev.c !== '_nar')?.id || prev.c) : D.cast[0]?.id || ''), tone: '', text: '', done: false }); ch(); redraw(); setTimeout(() => app.querySelector(`[data-lx="${a}.${c}.${ls.length - 1}"]`)?.focus(), 30); });
-  app.querySelectorAll('[data-ldel]').forEach((b) => b.onclick = () => { const [a, c, d] = P(b.dataset.ldel); const L = E.scenes[a].subs[c].lines[d]; if (L.text && !sure(b, 'ลบ?')) return; E.scenes[a].subs[c].lines.splice(d, 1); ch(); redraw(); });
-  app.querySelectorAll('[data-lc]').forEach((e) => e.onchange = () => { line(e.dataset.lc).c = e.value; ch(); });
-  app.querySelectorAll('[data-lt]').forEach((e) => e.oninput = () => { line(e.dataset.lt).tone = e.value; ch(); });
-  app.querySelectorAll('[data-lx]').forEach((e) => e.oninput = () => { line(e.dataset.lx).text = e.value; ch(); });
-  app.querySelectorAll('[data-lcp]').forEach((b) => b.onclick = () => { const t = line(b.dataset.lcp).text || ''; if (!t.trim()) return toast('ยังไม่มีบทพูด'); copyTxt(t); });
-  app.querySelectorAll('[data-ldone]').forEach((b) => b.onclick = () => { const L = line(b.dataset.ldone); L.done = !L.done; ch(); redraw(); });
+  $('#schide').onclick = () => { SC.hideDone = !SC.hideDone; redraw(); };
+  const cpc = $('#sccpc'); if (cpc) cpc.onclick = () => copyTxt(E.scenes.flatMap((s, si) => s.subs.flatMap((b, bi) => b.lines.map((l, li) => (l.c === SC.filter && l.text ? `[${SC.ep + 1}-${si + 1}-${bi + 1}-${String(li + 1).padStart(2, '0')}] ${l.text}` : '')))).filter(Boolean).join('\n\n'));
+  $('#ladd').onclick = () => { const prev = B.lines[B.lines.length - 1]; const other = prev && D.cast.find((x) => x.id !== prev.c); B.lines.push({ id: sid(), c: SC.filter || (prev ? (other?.id || prev.c) : ''), tone: '', text: '', done: false }); ch(); redraw(); setTimeout(() => app.querySelector(`[data-lx="${B.lines.length - 1}"]`)?.focus(), 30); };
+  $('#bcp').onclick = () => copyTxt(B.lines.filter((l) => l.text).map((l) => `${castName(l.c)}: ${l.text}`).join('\n'));
+  app.querySelectorAll('[data-lc]').forEach((e) => e.onchange = () => { B.lines[Number(e.dataset.lc)].c = e.value; ch(); });
+  app.querySelectorAll('[data-lx]').forEach((e) => e.oninput = () => { B.lines[Number(e.dataset.lx)].text = e.value; ch(); });
+  app.querySelectorAll('[data-lcp]').forEach((b) => b.onclick = () => { const t = B.lines[Number(b.dataset.lcp)].text || ''; if (!t.trim()) return toast('ยังไม่มีบทพูด'); copyTxt(t); });
+  app.querySelectorAll('[data-ldone]').forEach((b) => b.onclick = () => { const L = B.lines[Number(b.dataset.ldone)]; L.done = !L.done; ch(); redraw(); });
+  app.querySelectorAll('[data-lup]').forEach((b) => b.onclick = () => { scMove(B.lines, Number(b.dataset.lup)); ch(); redraw(); });
+  app.querySelectorAll('[data-ldel]').forEach((b) => b.onclick = () => { const L = B.lines[Number(b.dataset.ldel)]; if (L.text && !scSure(b, 'ลบ?')) return; B.lines.splice(Number(b.dataset.ldel), 1); ch(); redraw(); });
+  app.querySelectorAll('[data-lai]').forEach((b) => b.onclick = async () => {
+    const li = Number(b.dataset.lai); const L = B.lines[li];
+    if (!L.c) return toast('เลือกตัวละครในช่องแรกก่อน');
+    const who = L.c === '_nar' ? { name: 'ผู้บรรยาย', detail: 'เสียงบรรยายเรื่อง เล่าเหตุการณ์สั้นๆ' } : D.cast.find((x) => x.id === L.c) || {};
+    if (!who.name) return toast('ตัวละครนี้ยังไม่มีชื่อ');
+    // บทก่อนหน้า: ทุกภาพก่อนหน้าในฉากนี้ + บรรทัดก่อนหน้าในภาพนี้
+    const prev = [...S.subs.slice(0, SC.sub).flatMap((x) => x.lines), ...B.lines.slice(0, li)].filter((l) => l.text).map((l) => ({ who: castName(l.c), text: l.text }));
+    b.disabled = true; b.textContent = '…';
+    try {
+      const x = await api('api/prompts/script-line', { method: 'POST', body: { speaker: { name: who.name, detail: who.detail }, cast: D.cast.map((c) => ({ name: c.name, detail: c.detail })), prev, scene: [S.title, B.note].filter(Boolean).join(' · '), draft: L.text } });
+      L.text = x.text; ch();
+      const ta = app.querySelector(`[data-lx="${li}"]`); if (ta) ta.value = x.text;
+    } catch (e) { toast(e.message); }
+    b.disabled = false; b.textContent = '✨AI';
+  });
 }
 async function plibView(q) {
   const fid = q.get('f'); const kind = PLIB_K.some(([k, , on]) => k === q.get('k') && on) ? q.get('k') : 'scene';
@@ -756,7 +798,7 @@ function promptsView(qs) {
   const q = new URLSearchParams(qs || ''); PS.tab = q.get('tab') || 'scene';
   if (PS.tab === 'lib') return plibView(q).catch((e) => toast(e.message));
   if (PS.tab === 'story') return storyView().catch((e) => toast(e.message));
-  if (PS.tab === 'script') return (q.get('id') ? scriptEdit(q.get('id')) : scriptList()).catch((e) => toast(e.message));
+  if (PS.tab === 'script') return (q.get('id') ? scriptEdit(q.get('id'), q.get('ep')) : scriptList()).catch((e) => toast(e.message));
   if (PS.tab === 'char') { PS_TOCHAR = true; PS.tab = 'scene'; return go('avatars?from=prompts'); }
   const r = PS.res;
   const chips = (k, opts) => `<div class="chips">${opts.map(([v, l]) => `<button type="button" class="chip" data-ps="${k}" data-v="${v}" aria-pressed="${PS[k] === v}">${l}</button>`).join('')}</div>`;

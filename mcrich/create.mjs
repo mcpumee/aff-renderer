@@ -1484,9 +1484,26 @@ ${draft ? `ร่างที่ผู้เขียนพิมพ์ไว้
     const scenes = Math.max(0, Math.min(8, Number(b.scenes) || 0));
     const len = ['short', 'medium', 'long'].includes(b.len) ? b.len : 'medium';
     const narr = !!b.narrator;
+    // ต่อเรื่องเดิม: พล็อตก่อนหน้า + โครง EP เดิม + บทล่าสุด
+    const pv = b.prev && typeof b.prev === 'object' ? b.prev : null;
+    const startEp = Math.max(1, Math.min(500, Number(pv?.startEp) || 1));
+    let recap = '';
+    if (pv) {
+      const plots = (Array.isArray(pv.plots) ? pv.plots : []).slice(-6).map((t, i) => `พล็อตช่วงที่ ${i + 1}: ${clean(t, 1200)}`).filter((x) => x.length > 20);
+      const eps = (Array.isArray(pv.eps) ? pv.eps : []).slice(-15).map((e) => `- ${clean(e?.title, 60)}: ${(Array.isArray(e?.scenes) ? e.scenes : []).slice(0, 8).map((x) => clean(x, 60)).join(' / ')}`);
+      const last = (Array.isArray(pv.lastLines) ? pv.lastLines : []).slice(-20).map((l) => `${clean(l?.who, 40)}: ${clean(l?.text, 200)}`);
+      if (plots.length || eps.length || last.length) recap = `เรื่องนี้เป็น "ภาคต่อ" ของ EP ที่ทำไปแล้ว ต้องต่อเนื่องกัน (ตัวละครเดิม นิสัยเดิม ความสัมพันธ์และเหตุการณ์ที่เกิดไปแล้วต้องจำได้ ห้ามขัดแย้งกับของเดิม ไม่ต้องเล่าซ้ำ):
+${plots.join('\n')}
+EP ที่ทำไปแล้ว:
+${eps.join('\n') || '-'}
+บทพูดช่วงท้ายสุดของ EP ล่าสุด:
+${last.join('\n') || '-'}
+เริ่ม EP ใหม่ที่ EP ${startEp} (ตั้งชื่อ title เป็น "EP ${startEp} ชื่อตอน" แล้วเรียงต่อไป)
+`;
+    }
     PLAN_USE.set(req.uid, { day, n: used + 1 });
     const prompt = `คุณคือผู้กำกับและนักเขียนบทละครไทย แตกพล็อตเป็น Storyboard สำหรับทำคลิปละคร (ภาพ AI + เสียงพากย์ ElevenLabs)
-พล็อต:
+${recap}พล็อต${recap ? 'ช่วงใหม่ (ต่อจากด้านบน)' : ''}:
 ${plot}
 ตัวละคร (ใช้ชื่อตามนี้เป๊ะๆ ห้ามแปลงชื่อ):
 ${cast.length ? cast.map((c) => `- ${c.name}: ${c.detail || '-'}`).join('\n') : '- (ยังไม่กำหนด ให้สร้างตัวละครเท่าที่จำเป็น ไม่เกิน 4 ตัว)'}

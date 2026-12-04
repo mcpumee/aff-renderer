@@ -677,20 +677,24 @@ async function scGen(lines, redraw) {
   api('api/script-voice/voices').then((v) => { if (SCV) SCV.sub = v.sub; }).catch(() => {});
 }
 // พล็อต → Storyboard: รวมเข้าบท (ตัวละครชื่อซ้ำใช้ของเดิม)
-function scMergePlan(plan) {
-  const D = SC.data;
+function scMergePlan(plan, plotText) {
+  const D = SC.data; D.plots = D.plots || [];
   const findC = (n) => D.cast.find((c) => (c.name || '').trim().toLowerCase() === String(n || '').trim().toLowerCase());
   for (const c of plan.cast || []) if (!findC(c.name)) D.cast.push({ id: sid(), name: c.name, voice: '', detail: c.detail || '' });
   const blank = D.eps.length === 1 && !D.eps[0].scenes.some((x) => x.subs.some((b) => b.lines.length));
   if (blank) D.eps = [];
+  const ids = [];
   for (const E of plan.eps) {
-    D.eps.push({ id: sid(), title: E.title, scenes: E.scenes.map((S) => ({ id: sid(), title: S.title, subs: S.subs.map((B) => ({ id: sid(), title: B.title, note: B.note, lines: B.lines.map((L) => {
+    const n = D.eps.length + 1; const id = sid(); ids.push(id);
+    const name = String(E.title || '').replace(/^\s*EP\s*\d+\s*[:：.\-–]?\s*/i, '').trim();
+    D.eps.push({ id, title: `EP ${n}${name ? ` ${name}` : ''}`, scenes: E.scenes.map((S) => ({ id: sid(), title: S.title, subs: S.subs.map((B) => ({ id: sid(), title: B.title, note: B.note, lines: B.lines.map((L) => {
       let c = '';
       if (/^(บรรยาย|ผู้บรรยาย|narrator)$/i.test(L.speaker)) c = '_nar';
       else if (L.speaker) { let x = findC(L.speaker); if (!x) { x = { id: sid(), name: L.speaker, voice: '', detail: '' }; D.cast.push(x); } c = x.id; }
       return { id: sid(), c, tone: L.tone, text: L.text, done: false, ok: false };
     }) })) })) });
   }
+  D.plots.push({ id: sid(), text: plotText, eps: ids, at: Date.now() });
   return plan.eps.length;
 }
 async function scriptEdit(id, ep) {
@@ -698,7 +702,7 @@ async function scriptEdit(id, ep) {
   if (!SC || String(SC.id) !== String(id)) {
     const it = await api(`api/plib/items/${encodeURIComponent(id)}`);
     const d = it.data || {};
-    SC = { id: it.id, title: it.title, folderId: it.folder_id, data: { cast: Array.isArray(d.cast) ? d.cast : [], eps: Array.isArray(d.eps) && d.eps.length ? d.eps : [scNewEp(1)], ...(d.narrator ? { narrator: d.narrator } : {}) }, undo: [], redo: [], base: null, ep: 0, sc: 0, sub: 0, filter: '', hideDone: false, status: 'saved', open: {} };
+    SC = { id: it.id, title: it.title, folderId: it.folder_id, data: { cast: Array.isArray(d.cast) ? d.cast : [], eps: Array.isArray(d.eps) && d.eps.length ? d.eps : [scNewEp(1)], ...(d.narrator ? { narrator: d.narrator } : {}), plots: Array.isArray(d.plots) ? d.plots : [] }, undo: [], redo: [], base: null, ep: 0, sc: 0, sub: 0, filter: '', hideDone: false, status: 'saved', open: {} };
     SC.base = JSON.stringify(SC.data);
   }
   if (ep != null && ep !== '') { const n = Number(ep); if (SC.ep !== n) { SC.sc = 0; SC.sub = 0; } SC.ep = Math.max(0, Math.min(SC.data.eps.length - 1, n)); return drawScriptEp(); }
@@ -734,15 +738,18 @@ function drawScriptHome() {
       <label class="f" for="narv" style="font-size:13px">เสียงผู้บรรยาย<select id="narv"><option value="">— ไม่มี —</option>${(SCV.voices || []).map((v) => `<option value="${v.id}"${D.narrator?.voiceId === v.id ? ' selected' : ''}>${esc(v.name)}</option>`).join('')}</select></label>
       <button type="button" class="btn dark sm" id="zipall">⬇️ ดาวน์โหลดเสียงทั้งเรื่อง (ZIP)</button>
       <span class="muted" style="font-size:12px">ไฟล์เสียงเก็บ ${SCV.keepDays || 30} วันแล้วลบเอง</span></section>` : ''}
-    <details class="card" id="pldet" ${SC.planOpen ? 'open' : ''} style="gap:8px"><summary style="cursor:pointer"><b>✨ สร้าง Storyboard จากพล็อต (AI)</b></summary>
-      <textarea id="plplot" rows="6" maxlength="4000" placeholder="เล่าพล็อตย่อ เช่น Ann พนักงานออฟฟิศกลับดึก เจอ Tom รุ่นพี่ที่แอบชอบ…">${esc(SC.plot || '')}</textarea>
-      <span class="muted" style="font-size:12px">ใช้ตัวละครและนิสัยด้านบน (ไม่มีก็ได้ AI สร้างให้)</span>
+    ${(() => { const P = D.plots || []; const epNo = (id) => D.eps.findIndex((e) => e.id === id) + 1; const hasStory = D.eps.some((e) => e.scenes.some((x) => x.subs.some((b) => b.lines.length)));
+      return `<details class="card" id="pldet" ${SC.planOpen ? 'open' : ''} style="gap:8px"><summary style="cursor:pointer"><b>📚 พล็อตเรื่อง → Storyboard (AI)${P.length ? ` · ${P.length} พล็อต` : ''}</b></summary>
+      ${P.map((x, k) => { const ns = x.eps.map(epNo).filter((n) => n > 0); return `<details class="card" style="padding:10px;gap:6px;background:var(--s2)"><summary style="cursor:pointer"><b>พล็อต ${k + 1}</b> <span class="muted" style="font-size:12px">${ns.length ? `EP ${Math.min(...ns)}${ns.length > 1 ? `–${Math.max(...ns)}` : ''}` : 'EP ถูกลบแล้ว'}</span></summary><textarea rows="4" maxlength="4000" data-plx="${k}">${esc(x.text || '')}</textarea><span class="muted" style="font-size:12px">แก้ข้อความได้ (ใช้เป็นความจำให้ AI ตอนเขียนพล็อตถัดไป)</span></details>`; }).join('')}
+      <b style="font-size:14px">${P.length || hasStory ? `+ พล็อต ${P.length + 1} (ต่อเนื่องจากเรื่องเดิม · เริ่ม EP ${D.eps.length + (hasStory ? 1 : 0) || 1})` : 'พล็อตแรก'}</b>
+      <textarea id="plplot" rows="6" maxlength="4000" placeholder="${P.length || hasStory ? 'เล่าว่าเรื่องจะไปต่ออย่างไร เช่น Ann เริ่มสงสัยว่า Tom ปิดบังอะไรบางอย่าง…' : 'เล่าพล็อตย่อ เช่น Ann พนักงานออฟฟิศกลับดึก เจอ Tom รุ่นพี่ที่แอบชอบ…'}">${esc(SC.plot || '')}</textarea>
+      <span class="muted" style="font-size:12px">${P.length || hasStory ? 'AI จะอ่านพล็อตเดิม + EP ที่ทำไปแล้ว + บทท้ายสุด เพื่อให้ต่อเนื่อง ตัวละครและนิสัยเดิม' : 'ใช้ตัวละครและนิสัยด้านบน (ไม่มีก็ได้ AI สร้างให้)'}</span>
       <div class="row between" style="gap:6px;flex-wrap:wrap"><span style="font-size:13px">จำนวน EP</span><div class="chips">${[1, 2, 3, 4, 5].map((n) => `<button type="button" class="chip" data-ple="${n}" aria-pressed="${(SC.pl?.eps || 1) === n}">${n}</button>`).join('')}</div></div>
       <div class="row between" style="gap:6px;flex-wrap:wrap"><span style="font-size:13px">ฉากต่อ EP</span><div class="chips">${[[0, 'AI เลือก'], [2, '2'], [3, '3'], [4, '4'], [6, '6']].map(([n, l]) => `<button type="button" class="chip" data-pls="${n}" aria-pressed="${(SC.pl?.scenes || 0) === n}">${l}</button>`).join('')}</div></div>
       <div class="row between" style="gap:6px;flex-wrap:wrap"><span style="font-size:13px">ความยาวบท</span><div class="chips">${[['short', 'สั้น'], ['medium', 'กลาง'], ['long', 'ยาว']].map(([v, l]) => `<button type="button" class="chip" data-pll="${v}" aria-pressed="${(SC.pl?.len || 'medium') === v}">${l}</button>`).join('')}</div></div>
       <button type="button" class="chip" id="plnar" aria-pressed="${!!SC.pl?.narrator}">มีผู้บรรยาย</button>
-      <button type="button" class="btn" id="plgo">${SC.planBusy ? 'AI กำลังเขียน Storyboard… (30–90 วิ)' : 'สร้าง Storyboard'}</button>
-      <span class="muted" style="font-size:12px">ผลจะถูกเพิ่มเป็น EP ใหม่ บททุกบรรทัดเป็น "ร่าง" รอพี่ตรวจและกดอนุมัติ</span></details>
+      <button type="button" class="btn" id="plgo">${SC.planBusy ? 'AI กำลังเขียน Storyboard… (30–90 วิ)' : (P.length || hasStory ? 'สร้าง EP ต่อ' : 'สร้าง Storyboard')}</button>
+      <span class="muted" style="font-size:12px">ผลจะถูกเพิ่มเป็น EP ใหม่ต่อท้าย บททุกบรรทัดเป็น "ร่าง" รอพี่ตรวจและกดอนุมัติ</span></details>`; })()}
     <div class="row between"><h2>ตอน (EP)</h2><button type="button" class="btn dark sm" id="epadd">+ EP</button></div>
     <div class="list">${D.eps.map((e, i) => { const [n, d] = cnt(e); return `<div style="display:flex;gap:6px;align-items:center"><a href="#prompts?tab=script&id=${SC.id}&ep=${i}" style="flex:1"><span><b>${esc(e.title)}</b><br><span class="muted">${e.scenes.length} ฉาก · บท ${n} · สร้างเสียงแล้ว ${d}</span></span><span aria-hidden="true">›</span></a><button type="button" class="btn ghost sm" data-epup="${i}" ${i ? '' : 'disabled'} aria-label="เลื่อนขึ้น">⬆</button><button type="button" class="btn ghost sm" data-epdel="${i}" aria-label="ลบ">✕</button></div>`; }).join('')}</div>
   </main>${nav('profile')}`;
@@ -762,6 +769,7 @@ function drawScriptHome() {
   SC.pl = SC.pl || { eps: 1, scenes: 0, len: 'medium', narrator: false };
   $('#pldet').ontoggle = (e) => { SC.planOpen = e.target.open; };
   $('#plplot').oninput = (e) => { SC.plot = e.target.value; };
+  app.querySelectorAll('[data-plx]').forEach((e) => e.oninput = () => { D.plots[Number(e.dataset.plx)].text = e.value; ch(); });
   app.querySelectorAll('[data-ple]').forEach((b) => b.onclick = () => { SC.pl.eps = Number(b.dataset.ple); redraw(); });
   app.querySelectorAll('[data-pls]').forEach((b) => b.onclick = () => { SC.pl.scenes = Number(b.dataset.pls); redraw(); });
   app.querySelectorAll('[data-pll]').forEach((b) => b.onclick = () => { SC.pl.len = b.dataset.pll; redraw(); });
@@ -771,9 +779,14 @@ function drawScriptHome() {
     SC.planBusy = true; e.currentTarget.disabled = true; e.currentTarget.textContent = 'AI กำลังเขียน Storyboard… (30–90 วิ)';
     const me = SC;
     try {
-      const x = await api('api/prompts/script-plan', { method: 'POST', body: { plot: SC.plot, cast: D.cast.map((c) => ({ name: c.name, detail: c.detail })), ...SC.pl } });
+      const hasStory = D.eps.some((e) => e.scenes.some((y) => y.subs.some((b) => b.lines.length)));
+      const lastE = [...D.eps].reverse().find((e) => e.scenes.some((y) => y.subs.some((b) => b.lines.length)));
+      const nm = (c) => (c === '_nar' ? 'บรรยาย' : D.cast.find((y) => y.id === c)?.name || '?');
+      const prev = hasStory || (D.plots || []).length ? { plots: (D.plots || []).map((y) => y.text), eps: D.eps.map((e) => ({ title: e.title, scenes: e.scenes.map((y) => y.title) })),
+        lastLines: lastE ? lastE.scenes.flatMap((y) => y.subs.flatMap((b) => b.lines)).filter((l) => l.text).slice(-20).map((l) => ({ who: nm(l.c), text: l.text })) : [], startEp: D.eps.length + 1 } : null;
+      const x = await api('api/prompts/script-plan', { method: 'POST', body: { plot: SC.plot, cast: D.cast.map((c) => ({ name: c.name, detail: c.detail })), ...SC.pl, prev } });
       if (SC !== me) return;
-      const n = scMergePlan(x.plan); SC.planOpen = false; await scSave(true);
+      const n = scMergePlan(x.plan, SC.plot); SC.plot = ''; SC.planOpen = false; await scSave(true);
       toast(`เพิ่ม ${n} EP แล้ว · เปิดแต่ละ EP เพื่อตรวจและกดอนุมัติ`);
     } catch (x) { toast(x.message); }
     me.planBusy = false; if (SC === me && location.hash.includes(`id=${me.id}`) && !location.hash.includes('&ep=')) drawScriptHome();

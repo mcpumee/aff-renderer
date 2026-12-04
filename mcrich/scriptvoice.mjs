@@ -59,7 +59,28 @@ export function registerScriptVoice(app, { q, auth, wrap, log, DATA_DIR }) {
     else { r = await el('/v1/voices'); if (!r.ok) return res.status(502).json({ error: `ElevenLabs ${r.status}` }); voices = (await r.json()).voices || []; }
     let sub = null;
     try { const s = await el('/v1/user/subscription'); if (s.ok) { const j = await s.json(); sub = { used: j.character_count, limit: j.character_limit, reset: j.next_character_count_reset_unix }; } } catch {}
-    res.json({ voices: voices.map((v) => ({ id: v.voice_id, name: v.name, category: v.category || '', lang: v.labels?.language || '' })).sort((a, b) => a.name.localeCompare(b.name)), sub });
+    res.json({ voices: voices.map((v) => ({ id: v.voice_id, name: v.name, category: v.category || '', lang: v.labels?.language || '', preview: /^https:\/\//.test(v.preview_url || '') ? v.preview_url : '' })).sort((a, b) => a.name.localeCompare(b.name)), sub });
+  }));
+  // ลองเสียงไทย: สร้างประโยคตัวอย่างสั้นๆ ครั้งเดียวต่อเสียง แล้วเก็บไว้ฟังซ้ำ (ไม่เสียเครดิตซ้ำ)
+  const SAMPLE = 'สวัสดีค่ะ นี่คือเสียงตัวอย่างภาษาไทย ฟังแล้วชอบไหมคะ';
+  const sampleFile = (id) => path.join(DIR, '_samples', `${id}.mp3`);
+  app.post('/api/script-voice/sample', auth, admin(async (req, res) => {
+    const id = clean(req.body?.voiceId, 60);
+    if (!/^[\w-]{6,60}$/.test(id)) return res.status(400).json({ error: 'เลือกเสียงก่อน' });
+    const f = sampleFile(id);
+    if (!fs.existsSync(f)) {
+      const r = await el(`/v1/text-to-speech/${encodeURIComponent(id)}?output_format=mp3_44100_128`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'audio/mpeg' }, timeout: 120000, body: JSON.stringify({ text: SAMPLE, model_id: MODEL(), language_code: 'th' }) });
+      if (!r.ok) return res.status(502).json({ error: `ElevenLabs ${r.status}` });
+      const buf = Buffer.from(await r.arrayBuffer());
+      if (buf.length < 500) return res.status(502).json({ error: 'ElevenLabs ส่งเสียงว่างกลับมา' });
+      fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, buf);
+    }
+    res.json({ url: `api/script-voice/sample/${id}.mp3?v=${Math.round(fs.statSync(f).mtimeMs)}` });
+  }));
+  app.get('/api/script-voice/sample/:f', auth, admin(async (req, res) => {
+    const m = /^([\w-]{6,60})\.mp3$/.exec(req.params.f || ''); const f = m && sampleFile(m[1]);
+    if (!f || !fs.existsSync(f)) return res.status(404).json({ error: 'ยังไม่มีเสียงตัวอย่าง' });
+    res.setHeader('content-type', 'audio/mpeg'); fs.createReadStream(f).pipe(res);
   }));
   // สร้างเสียง 1 บรรทัด
   app.post('/api/script-voice/tts', auth, admin(async (req, res) => {
@@ -115,11 +136,11 @@ export function registerScriptVoice(app, { q, auth, wrap, log, DATA_DIR }) {
         if (scSel != null && si !== scSel) return;
         txt.push(`--- ฉาก${p2(si + 1)} ${S.title || ''} ---`);
         (S.subs || []).forEach((B, bi) => {
-          txt.push(`[ภาพ${p2(bi + 1)}] ${B.title || ''}${B.note ? ` · ${B.note}` : ''}`);
+          txt.push(`[ฉากย่อย${p2(bi + 1)}] ${B.title || ''}`);
           (B.lines || []).forEach((L, li) => {
             const who = L.c === '_nar' ? 'บรรยาย' : cast.get(L.c)?.name || 'ไม่ระบุ';
             const name = `${p2(li + 1)}_${safe(who, 30)}.mp3`;
-            const rel = `${root}/EP${p2(ei + 1)}/ฉาก${p2(si + 1)}/ภาพ${p2(bi + 1)}/${name}`;
+            const rel = `${root}/EP${p2(ei + 1)}/ฉาก${p2(si + 1)}/ฉากย่อย${p2(bi + 1)}/${name}`;
             const p = L.audio?.f && fileOf(it.id, L.audio.f);
             const has = p && fs.existsSync(p);
             if (has) files.push({ name: rel, data: fs.readFileSync(p) }); else if (L.text) missing++;

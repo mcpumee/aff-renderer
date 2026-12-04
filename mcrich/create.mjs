@@ -1502,7 +1502,7 @@ ${last.join('\n') || '-'}
 `;
     }
     PLAN_USE.set(req.uid, { day, n: used + 1 });
-    const prompt = `คุณคือผู้กำกับและนักเขียนบทละครไทย แตกพล็อตเป็น Storyboard สำหรับทำคลิปละคร (ภาพ AI + เสียงพากย์ ElevenLabs)
+    const prompt = `คุณคือผู้กำกับและนักเขียนบทละครไทย แตกพล็อตเป็น Storyboard สำหรับทำคลิปละคร (เสียงพากย์ ElevenLabs)
 ${recap}พล็อต${recap ? 'ช่วงใหม่ (ต่อจากด้านบน)' : ''}:
 ${plot}
 ตัวละคร (ใช้ชื่อตามนี้เป๊ะๆ ห้ามแปลงชื่อ):
@@ -1510,12 +1510,12 @@ ${cast.length ? cast.map((c) => `- ${c.name}: ${c.detail || '-'}`).join('\n') : 
 จำนวน EP: ${eps} · ฉากต่อ EP: ${scenes || '3-5 ตามความเหมาะสม'} · ความยาวบท: ${{ short: 'สั้น ภาพละ 1-3 บรรทัด', medium: 'กลาง ภาพละ 2-5 บรรทัด', long: 'ยาว ภาพละ 4-8 บรรทัด' }[len]}
 ${narr ? 'มีผู้บรรยายได้ (speaker = "บรรยาย")' : 'ไม่มีผู้บรรยาย ใช้บทพูดตัวละครเท่านั้น'}
 กติกา:
-- แต่ละฉากแบ่งเป็น "ภาพ" (ช็อต) 2-4 ภาพ · note ของภาพ = คำอธิบายภาพภาษาอังกฤษสั้นๆ (subject, action, location, camera) ใช้ทำภาพ AI
+- แต่ละฉากแบ่งเป็น "ฉากย่อย" (ช่วงเหตุการณ์ต่อเนื่อง) 2-4 ช่วง · title ของฉากย่อย = สรุปเหตุการณ์สั้นๆ ภาษาไทย
 - บทพูดภาษาไทยพูดธรรมชาติ ตรงนิสัยตัวละคร แต่ละบรรทัดไม่เกิน 120 ตัวอักษร
 - tone = อารมณ์การพูดภาษาไทยสั้นๆ (เช่น กระซิบ โกรธ เศร้า ตกใจ หัวเราะ) หรือว่าง
 - EP มีจุดหักมุม/ค้างให้อยากดูต่อ
 ตอบเป็น JSON เท่านั้น:
-{"cast":[{"name":"","detail":""}],"eps":[{"title":"EP 1 ชื่อตอน","scenes":[{"title":"ฉาก 1 สถานที่/เหตุการณ์","subs":[{"title":"ภาพ 1","note":"English shot description","lines":[{"speaker":"ชื่อตัวละคร","tone":"","text":""}]}]}]}]}`;
+{"cast":[{"name":"","detail":""}],"eps":[{"title":"EP 1 ชื่อตอน","scenes":[{"title":"ฉาก 1 สถานที่/เหตุการณ์","subs":[{"title":"ฉากย่อย 1 สรุปเหตุการณ์","lines":[{"speaker":"ชื่อตัวละคร","tone":"","text":""}]}]}]}]}`;
     let o;
     try {
       const j = await gpost(`${API()}/v1beta/models/${TEXT_MODEL}:generateContent`, { contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { responseMimeType: 'application/json', temperature: 0.8 } }, 150000);
@@ -1525,7 +1525,7 @@ ${narr ? 'มีผู้บรรยายได้ (speaker = "บรรยา
     const out = {
       cast: A(o.cast).slice(0, 12).map((c) => ({ name: clean(c?.name, 40), detail: clean(c?.detail, 300) })).filter((c) => c.name),
       eps: A(o.eps).slice(0, 5).map((E, ei) => ({ title: clean(E?.title, 60) || `EP ${ei + 1}`, scenes: A(E?.scenes).slice(0, 10).map((S, si) => ({ title: clean(S?.title, 80) || `ฉาก ${si + 1}`,
-        subs: A(S?.subs).slice(0, 8).map((B, bi) => ({ title: clean(B?.title, 60) || `ภาพ ${bi + 1}`, note: clean(B?.note, 300),
+        subs: A(S?.subs).slice(0, 8).map((B, bi) => ({ title: clean(B?.title, 60) || `ฉากย่อย ${bi + 1}`, note: '',
           lines: A(B?.lines).slice(0, 12).map((L) => ({ speaker: clean(L?.speaker, 40), tone: clean(L?.tone, 60), text: clean(L?.text, 300) })).filter((L) => L.text) })) })) })),
     };
     if (!out.eps.length) { PLAN_USE.set(req.uid, { day, n: used }); return res.status(502).json({ error: 'AI ตอบไม่ครบ ลองใหม่อีกครั้ง' }); }

@@ -191,7 +191,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama }) {
   const POSE_RE = /^([a-z0-9-]{1,20})_(front|3q|side-l|side-r|back)_(full|half|close)_([a-z][a-z0-9]{0,15})(?:-([a-z0-9-]{1,12}))?_\d{1,3}\.(png|jpe?g|webp)$/;
   app.post('/api/comfy/import-poses', auth, admin(async (req, res) => {
     if (!drama?.importPose) return res.status(500).json({ error: 'ระบบคลังตัวละครยังไม่พร้อม' });
-    const r = await cf(`/view?${new URLSearchParams({ filename: 'index.json', subfolder: 'char', type: 'input' })}`);
+    let r; try { r = await cf(`/view?${new URLSearchParams({ filename: 'index.json', subfolder: 'char', type: 'input' })}`); } catch (e) { return res.status(400).json({ error: e.message }); }
     if (!r.ok) return res.status(404).json({ error: 'ไม่พบ input/char/index.json บน pod · รัน mcs index ใน terminal ก่อน' });
     let idx; try { idx = JSON.parse(await r.text()); } catch { return res.status(400).json({ error: 'index.json อ่านไม่ได้' }); }
     const n = { ok: 0, dup: 0, skip: 0, err: 0 }; const bad = [];

@@ -17,21 +17,21 @@ mkdir -p "$TOOLS/bin"
 get() { curl -fsSL "$RAW/$1" -o "$2.new" && mv "$2.new" "$2"; }
 
 # 1) rclone (เชื่อม Google Drive)
-if [ -x "$TOOLS/bin/rclone" ]; then echo "✓ rclone มีแล้ว ($("$TOOLS/bin/rclone" version | head -1))"
+if [ -s "$TOOLS/bin/rclone" ]; then echo "✓ rclone มีแล้ว"
 else
   echo '⬇️  ติดตั้ง rclone…'
   T=$(mktemp -d); curl -fsSL https://downloads.rclone.org/rclone-current-linux-amd64.zip -o "$T/r.zip"
   python3 - "$T/r.zip" "$TOOLS/bin/rclone" <<'PY'
-import zipfile, sys, shutil, os
+import zipfile, sys, shutil
 z = zipfile.ZipFile(sys.argv[1]); n = next(x for x in z.namelist() if x.endswith('/rclone'))
 with z.open(n) as s, open(sys.argv[2], 'wb') as d: shutil.copyfileobj(s, d)
-os.chmod(sys.argv[2], 0o755)
 PY
-  rm -rf "$T"; echo "✓ $("$TOOLS/bin/rclone" version | head -1)"
+  rm -rf "$T"; echo '✓ rclone'
 fi
 
 # 2) mcs + jad
-get mcs "$TOOLS/bin/mcs"; get jad "$TOOLS/bin/jad"; chmod +x "$TOOLS/bin/mcs" "$TOOLS/bin/jad"; echo '✓ mcs, jad'
+get mcs "$TOOLS/bin/mcs"; get jad "$TOOLS/bin/jad"; get pod-setup.sh "$TOOLS/pod-setup.sh"; echo '✓ mcs, jad'
+# Global volume ตั้งสิทธิ์รันไฟล์ไม่ได้ (chmod ใช้ไม่ได้) → ทุก pod คัดลอก rclone + สร้างคำสั่ง mcs/jad ไว้ที่ /usr/local/bin ด้วย pod-setup.sh
 
 # 3) คู่มือของผู้ช่วย AI (CLAUDE.md ในโฟลเดอร์ comfy) — มีไฟล์ของพี่อยู่แล้วจะไม่ทับ
 if [ ! -f "$COMFY/CLAUDE.md" ] || grep -q 'mcs-helper' "$COMFY/CLAUDE.md"; then get CLAUDE.md "$COMFY/CLAUDE.md"; echo '✓ comfy/CLAUDE.md'
@@ -41,12 +41,14 @@ else get CLAUDE.md "$COMFY/CLAUDE.mcs.md"; echo "⚠️  มี comfy/CLAUDE.md 
 mkdir -p "$COMFY/input/char" "$COMFY/input/series" "$COMFY/input/loc" "$COMFY/input/prop"
 
 # 5) ให้คำสั่ง mcs / jad ใช้ได้ทันทีทุก pod: ต่อท้าย relink.sh 1 บรรทัด (สำรองไฟล์เดิมก่อน)
-LINE='ln -sf /workspace-global/tools/bin/mcs /usr/local/bin/mcs; ln -sf /workspace-global/tools/bin/jad /usr/local/bin/jad  # mcs-helper'
+LINE='bash /workspace-global/tools/pod-setup.sh  # mcs-helper'
+OLDLINE='ln -sf /workspace-global/tools/bin/mcs'
 if [ -f "$COMFY/relink.sh" ]; then
+  if grep -q "$OLDLINE" "$COMFY/relink.sh"; then cp "$COMFY/relink.sh" "$COMFY/relink.sh.bak-$STAMP"; grep -v "$OLDLINE" "$COMFY/relink.sh.bak-$STAMP" > "$COMFY/relink.sh"; fi
   if grep -q 'mcs-helper' "$COMFY/relink.sh"; then echo '✓ relink.sh มีบรรทัด mcs อยู่แล้ว'
   else cp "$COMFY/relink.sh" "$COMFY/relink.sh.bak-$STAMP"; printf '\n%s\n' "$LINE" >> "$COMFY/relink.sh"; echo "✓ เพิ่ม 1 บรรทัดท้าย relink.sh (สำรองเดิม: relink.sh.bak-$STAMP)"; fi
 else echo "⚠️  ไม่พบ comfy/relink.sh · ทุก pod ใหม่ให้รัน: $LINE"; fi
-eval "${LINE%%#*}"
+bash "$TOOLS/pod-setup.sh"
 
 echo
 if [ -s "$TOOLS/rclone.conf" ]; then echo '✅ เสร็จ · Drive เชื่อมไว้แล้ว · ลอง: mcs ls'

@@ -7,15 +7,20 @@ VOL=${VOL:-/workspace-global}
 COMFY=${COMFY:-$VOL/comfy}
 TOOLS=${TOOLS:-$VOL/tools}
 command -v rclone >/dev/null 2>&1 || bash "$TOOLS/pod-setup.sh" >/dev/null
-RC="rclone --config $TOOLS/rclone.conf"
+# Global volume ตั้ง chmod / เวลาไฟล์ไม่ได้ → ใช้ config บนดิสก์ pod ระหว่างรัน แล้วคัดลอกกลับ (token อาจถูกต่ออายุ)
+CONF_VOL=$TOOLS/rclone.conf; CONF=/root/.config/rclone/mcs.conf
+mkdir -p "$(dirname "$CONF")"; [ -s "$CONF_VOL" ] && cat "$CONF_VOL" > "$CONF"
+save_conf() { [ -s "$CONF" ] && ! cmp -s "$CONF" "$CONF_VOL" && cat "$CONF" > "$CONF_VOL"; return 0; }
+trap save_conf EXIT
+RC="rclone --config $CONF"
 REMOTE=${MCS_REMOTE:-gdrive:McRich-Studio}
 IN=$COMFY/input; OUT=$COMFY/output
-FLAGS=(--drive-skip-shortcuts --transfers 8 --checkers 16 -P)
+FLAGS=(--drive-skip-shortcuts --transfers 8 --checkers 16 --local-no-set-modtime --inplace --stats-one-line -P)
 
 say() { printf '%s\n' "$*"; }
 die() { say "❌ $*"; exit 1; }
 two() { local n=${1#[sSeE]}; n=$((10#$n)); printf '%02d' "$n"; }
-need_login() { [ -s "$TOOLS/rclone.conf" ] && grep -q '^\[gdrive\]' "$TOOLS/rclone.conf" || die 'ยังไม่ได้เชื่อม Google Drive · รัน: mcs login'; }
+need_login() { [ -s "$CONF" ] && grep -q '^\[gdrive\]' "$CONF" || die 'ยังไม่ได้เชื่อม Google Drive · รัน: mcs login'; }
 epdir() { # <code> <season> <ep> → series/code/s01/e03
   [ $# -ge 3 ] || die 'ใส่ให้ครบ: <รหัสเรื่อง> <season> <ep> เช่น: rig 1 3'
   local code; code=$(printf '%s' "$1" | tr 'A-Z' 'a-z' | tr -cd 'a-z0-9')
@@ -50,7 +55,7 @@ cmd_login() {
   read -r -p 'วางข้อความ token ที่นี่ แล้วกด Enter: ' TOKEN
   case "$TOKEN" in \{*access_token*\}) ;; *) die 'ไม่ใช่ token (ต้องขึ้นต้นด้วย { และมี access_token)';; esac
   $RC config create gdrive drive scope=drive token="$TOKEN" --non-interactive >/dev/null
-  chmod 600 "$TOOLS/rclone.conf" 2>/dev/null || true
+  save_conf
   $RC lsd gdrive: --max-depth 1 >/dev/null || die 'เชื่อมไม่สำเร็จ ลอง mcs login ใหม่'
   if $RC lsd "$REMOTE" >/dev/null 2>&1; then say "✅ เชื่อมแล้ว · พบโฟลเดอร์ ${REMOTE#gdrive:}"; else say "✅ เชื่อมแล้ว · ยังไม่พบ ${REMOTE#gdrive:} (ให้ Mc Rich ซิงก์ก่อน)"; fi
 }

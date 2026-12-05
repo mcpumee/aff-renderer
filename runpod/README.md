@@ -9,7 +9,7 @@ bash /workspace-global/comfy/relink.sh
 curl -fsSL https://raw.githubusercontent.com/mcpumee/aff-renderer/main/runpod/install.sh | bash
 mcs login
 ```
-`mcs login` ต้องใช้คอม Windows 1 ครั้ง: โหลด rclone (Windows) → `rclone authorize "drive"` → ล็อกอิน Google → คัดลอก token มาวาง
+`mcs login` ถาม Client ID / secret ของ Google Cloud project `rclone-runpod` (ใช้ได้ถาวร) แล้วใช้คอม Windows 1 ครั้ง: `rclone.exe authorize "drive" "<client id>" "<client secret>"` → ล็อกอิน → คัดลอก token มาวาง
 
 สิ่งที่ตัวติดตั้งแก้: เพิ่ม `tools/` (rclone, mcs, jad) · `comfy/CLAUDE.md` (ไม่ทับถ้ามีของเดิม) · โฟลเดอร์ `input/char|series|loc|prop` · ต่อท้าย `relink.sh` 1 บรรทัด (สำรองไฟล์เดิมเป็น `relink.sh.bak-วันเวลา`)
 

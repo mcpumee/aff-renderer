@@ -45,19 +45,25 @@ EOF
 cmd_login() {
   mkdir -p "$TOOLS"
   say 'เชื่อม Google Drive (บัญชีเดียวกับ Mc Rich: wachirawit.pumee@gmail.com)'
+  say 'ใช้ client ของพี่เอง (Google Cloud project: rclone-runpod) — ใช้ได้ถาวร ไม่หมดอายุแบบ client กลางของ rclone'
   say ''
-  say 'บนคอม Windows:'
-  say '  1) โหลด rclone: https://rclone.org/downloads/ → Windows (amd64) → แตกไฟล์ zip'
-  say '  2) เปิด cmd ในโฟลเดอร์นั้น แล้วพิมพ์:  rclone authorize "drive"'
-  say '  3) เบราว์เซอร์จะเปิด → ล็อกอิน Google → อนุญาต'
-  say '  4) ใน cmd จะมีข้อความ {"access_token":...} → คัดลอกทั้งบรรทัด (ตั้งแต่ { ถึง })'
+  read -r -p 'Client ID (ลงท้าย .apps.googleusercontent.com): ' CID
+  case "$CID" in *.apps.googleusercontent.com) ;; *) die 'Client ID ไม่ถูกต้อง';; esac
+  read -r -s -p 'Client secret (พิมพ์/วางแล้วจะไม่แสดง): ' CSEC; echo
+  [ -n "$CSEC" ] || die 'ยังไม่ได้ใส่ Client secret'
   say ''
-  read -r -p 'วางข้อความ token ที่นี่ แล้วกด Enter: ' TOKEN
+  say 'บนคอม Windows (โฟลเดอร์ที่มี rclone.exe) พิมพ์คำสั่งนี้ โดยใส่ client ID / secret ของพี่แทน <...>:'
+  say '  rclone.exe authorize "drive" "<client id>" "<client secret>"'
+  say 'เบราว์เซอร์เปิด → ล็อกอิน → ถ้าขึ้น "Google hasn’t verified this app" กด Advanced → Go to rclone-runpod → อนุญาต'
+  say 'แล้วคัดลอกบรรทัด {"access_token":...} มาวางที่นี่'
+  say ''
+  read -r -p 'วางข้อความ token แล้วกด Enter: ' TOKEN
   case "$TOKEN" in \{*access_token*\}) ;; *) die 'ไม่ใช่ token (ต้องขึ้นต้นด้วย { และมี access_token)';; esac
-  $RC config create gdrive drive scope=drive token="$TOKEN" --non-interactive >/dev/null
+  rclone --config "$CONF" config delete gdrive >/dev/null 2>&1 || true
+  $RC config create gdrive drive scope=drive client_id="$CID" client_secret="$CSEC" token="$TOKEN" --non-interactive >/dev/null
   save_conf
   $RC lsd gdrive: --max-depth 1 >/dev/null || die 'เชื่อมไม่สำเร็จ ลอง mcs login ใหม่'
-  if $RC lsd "$REMOTE" >/dev/null 2>&1; then say "✅ เชื่อมแล้ว · พบโฟลเดอร์ ${REMOTE#gdrive:}"; else say "✅ เชื่อมแล้ว · ยังไม่พบ ${REMOTE#gdrive:} (ให้ Mc Rich ซิงก์ก่อน)"; fi
+  if $RC lsd "$REMOTE" >/dev/null 2>&1; then say "✅ เชื่อมแล้ว (client ของพี่เอง) · พบโฟลเดอร์ ${REMOTE#gdrive:}"; else say "✅ เชื่อมแล้ว · ยังไม่พบ ${REMOTE#gdrive:} (ให้ Mc Rich ซิงก์ก่อน)"; fi
 }
 
 cmd_ls() {

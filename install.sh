@@ -108,6 +108,13 @@ if [ "${SET_MCRICH_VOICE:-}" = "1" ] && [ -r /dev/tty ]; then
   echo ">> เสียงพากย์พรีเมียม ElevenLabs (แพ็กเสียเงินเท่านั้น · กด Enter ข้าม = ใช้เสียง Gemini อย่างเดียว)"
   askkey "   ElevenLabs API key (ตัวอักษรจะไม่แสดง): " 1; [ -n "$REPLY" ] && ELKEY=$REPLY
 fi
+# ---- ComfyUI บน RunPod (ส่งงานจาก Mc Rich · ใส่เฉพาะถ้า ComfyUI ตั้งรหัสผ่านไว้ · กด Enter ข้าม) ----
+CFPASS=$(envget COMFYUI_PASSWORD); CFUSER=$(envget COMFYUI_USER)
+if [ "${SET_MCRICH_COMFY:-}" = "1" ] && [ -r /dev/tty ]; then
+  echo ">> ComfyUI บน RunPod (Pod ID ตั้งในแอปได้ · ตรงนี้ใส่เฉพาะรหัสผ่าน ถ้ามี)"
+  askkey "   ชื่อผู้ใช้ ComfyUI (Enter = admin): " 0; [ -n "$REPLY" ] && CFUSER=$REPLY
+  askkey "   รหัสผ่าน ComfyUI (ตัวอักษรจะไม่แสดง · Enter ข้าม): " 1; [ -n "$REPLY" ] && CFPASS=$REPLY
+fi
 # ---- YouTube Data API (คลิปมาแรงหน้าแรก · ไม่ใส่ก็ได้ ใช้กระแสจาก Google Trends + คลิปที่แอดมินเลือก) ----
 YTKEY=$(envget YOUTUBE_API_KEY)
 if [ "${SET_MCRICH_YT:-}" = "1" ] && [ -r /dev/tty ]; then
@@ -182,6 +189,8 @@ GEMINI_CHAT_KEY=${GCHAT}
 OPENROUTER_API_KEY=${ORKEY}
 LEONARDO_API_KEY=${LEOKEY}
 ELEVENLABS_API_KEY=${ELKEY}
+COMFYUI_PASSWORD=${CFPASS}
+COMFYUI_USER=${CFUSER}
 LINEOA_SECRET=${OASEC}
 LINEOA_TOKEN=${OATOK}
 LINEOA_ID=${OAID}

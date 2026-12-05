@@ -15,6 +15,7 @@ import { registerSocial } from './social.mjs';
 import { registerFilm } from './film.mjs';
 import { registerPromptLib } from './promptlib.mjs';
 import { registerScriptVoice } from './scriptvoice.mjs';
+import { registerComfy } from './comfy.mjs';
 import { registerFlow } from './flow.mjs';
 import { probe as probeVideo } from './video.mjs';
 import { registerChat } from './chat.mjs';
@@ -420,6 +421,7 @@ const social = registerSocial(app, { q, auth, wrap, log, DATA_DIR, rand, PUBLIC_
 const films = registerFilm(app, { q, auth, wrap, log });
 registerPromptLib(app, { q, auth, wrap });
 registerScriptVoice(app, { q, auth, wrap, log, DATA_DIR });
+registerComfy(app, { q, auth, wrap, log, DATA_DIR });
 registerFlow(app, { q, auth, wrap, log, notify: (uid, t) => chat.notifyLine(uid, t) });
 const create = registerCreate(app, { q, pool, auth, wrap, log, DATA_DIR, me, rand, pubUrl: social.pubUrl, films, hooks: extras.hooks });
 const auto = registerAuto(app, { q, auth, wrap, log, DATA_DIR, rand, create, videoPrice: VIDEO_PRICE, notify: (uid, t) => chat.notifyLine(uid, t) });

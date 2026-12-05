@@ -443,7 +443,7 @@ function psItems(r) {
   }
   return [['JSON', JSON.stringify(r, null, 2)]];
 }
-const PS_TABS = (cur) => `<div class="chips">${[['scene', '🎬 สร้างฉาก', '#prompts'], ['char', '🧑 พรอมต์ตัวละคร', '#prompts?tab=char'], ['story', '📝 เขียนเรื่อง', '#prompts?tab=story'], ['script', '🎙️ บทละคร', '#prompts?tab=script'], ['lib', '📁 โฟลเดอร์', '#prompts?tab=lib']].map(([k, l, h]) => (cur === k ? `<button type="button" class="chip" aria-pressed="true">${l}</button>` : `<a class="chip" href="${h}" style="text-decoration:none;color:inherit">${l}</a>`)).join('')}</div>`;
+const PS_TABS = (cur) => `<div class="chips">${[['scene', '🎬 สร้างฉาก', '#prompts'], ['char', '🧑 พรอมต์ตัวละคร', '#prompts?tab=char'], ['story', '📝 เขียนเรื่อง', '#prompts?tab=story'], ['script', '🎙️ บทละคร', '#prompts?tab=script'], ...(SCV?.admin ? [['comfy', '🖥️ ComfyUI', '#prompts?tab=comfy']] : []), ['lib', '📁 โฟลเดอร์', '#prompts?tab=lib']].map(([k, l, h]) => (cur === k ? `<button type="button" class="chip" aria-pressed="true">${l}</button>` : `<a class="chip" href="${h}" style="text-decoration:none;color:inherit">${l}</a>`)).join('')}</div>`;
 // ---------- คลังพรอมต์: โฟลเดอร์ (เช่น ชื่อละคร) → หมวด ฉาก / ตัวละคร / (อนาคต) ----------
 const PLIB_K = [['script', '🎙️ บทละคร', 1], ['story', '📝 เรื่อง', 1], ['scene', '🎬 ฉาก', 1], ['char', '🧑 ตัวละคร', 1], ['vehicle', '🚗 ยานพาหนะ', 0], ['tool', '🔧 เครื่องมือ', 0], ['weapon', '🗡️ อาวุธ', 0], ['household', '🛋️ ของใช้ในบ้าน', 0]];
 let PLIB_LAST = 0;
@@ -732,6 +732,22 @@ function scMergePlan(plan, plotText, at = null, replaceK = null) {
   scRenumber();
   return plan.eps.length;
 }
+// สถานะคลิปพูดของบรรทัดในฉากย่อยที่เปิดอยู่ (เช็กทุก 6 วิ ขณะยังไม่เสร็จ)
+function scClipPoll(B, redraw) {
+  clearTimeout(SC.clipT);
+  const ids = B.lines.map((l) => l.clip?.job).filter(Boolean);
+  if (!ids.length || !SCV?.admin) return;
+  SC.clips = SC.clips || {};
+  const need = ids.filter((id) => !SC.clips[id] || ['queued', 'running'].includes(SC.clips[id].status));
+  if (!need.length) return;
+  SC.clipT = setTimeout(async () => {
+    if (!location.hash.includes('&ep=')) return;
+    try { const x = await api(`api/comfy/jobs?ids=${need.join(',')}`); let changed = false; for (const j of x.items) { const o = SC.clips[j.id]; if (!o || o.status !== j.status) changed = true; SC.clips[j.id] = j; }
+      const busy = document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || [...document.querySelectorAll('#app video, #app audio')].some((m) => !m.paused);
+      if (changed && !busy) redraw(); else scClipPoll(B, redraw);
+    } catch { scClipPoll(B, redraw); }
+  }, SC.clips && need.every((id) => SC.clips[id]) ? 6000 : 300);
+}
 async function scriptEdit(id, ep) {
   await scVoiceInit();
   if (!SC || String(SC.id) !== String(id)) {
@@ -767,6 +783,7 @@ function drawScriptHome() {
         <input type="text" maxlength="40" data-cc="${i}" data-k="name" value="${esc(c.name)}" placeholder="ชื่อตัวละคร เช่น Ann">
         ${SCV?.enabled && SCV.voices?.length ? `<div style="display:flex;gap:6px"><select data-ccvs="${i}" style="flex:1;min-width:0"><option value="">— เลือกเสียง —</option>${scVoiceList(c.voiceId).map((v) => `<option value="${v.id}"${c.voiceId === v.id ? ' selected' : ''}>${esc(scVName(v))}</option>`).join('')}</select></div>
         <div class="grid2"><button type="button" class="btn ghost sm" data-vpre="${i}">▶ ฟังตัวอย่าง</button><button type="button" class="btn ghost sm" data-vth="${i}">▶ ลองเสียงไทย</button></div>` : `<input type="text" maxlength="80" data-cc="${i}" data-k="voice" value="${esc(c.voice || '')}" placeholder="ชื่อเสียงใน ElevenLabs">`}
+        ${SCV?.admin ? `<div style="display:flex;gap:8px;align-items:center">${c.imgAt ? `<img src="api/comfy/cast-image/${SC.id}/${c.id}?v=${c.imgAt}" alt="" style="width:56px;height:56px;object-fit:cover;border-radius:10px">` : '<span style="width:56px;height:56px;border-radius:10px;background:var(--s3, #8883);display:grid;place-items:center">🧑</span>'}<label class="btn ghost sm" style="cursor:pointer">${c.imgAt ? 'เปลี่ยนภาพตัวละคร' : '🖼️ ใส่ภาพตัวละคร (ใช้ทำคลิปพูด)'}<input type="file" accept="image/*" data-ccimg="${i}" hidden></label></div>` : ''}
         ${SCV?.enabled ? `<label class="f" style="font-size:13px">⏩ ความเร็วเสียง${spSel(`data-ccsp="${i}"`, c.speed, 'ตามทั้งเรื่อง')}</label>` : ''}
         <textarea rows="2" maxlength="300" data-cc="${i}" data-k="detail" placeholder="บทบาท/นิสัย เช่น นางเอก อายุ 25 ใจดีแต่ปากแข็ง พูดสุภาพ">${esc(c.detail || '')}</textarea>
         <div class="grid2"><button type="button" class="btn ghost sm" data-ccup="${i}" ${i ? '' : 'disabled'}>⬆ เลื่อนขึ้น</button><button type="button" class="btn ghost sm" data-ccdel="${i}">ลบตัวละคร</button></div></details>`).join('')}
@@ -854,6 +871,9 @@ function drawScriptHome() {
   app.querySelectorAll('[data-lba]').forEach((b) => b.onclick = async () => { const v = SCL.list[Number(b.dataset.lba)]; b.disabled = true; b.textContent = '…';
     try { await api('api/script-voice/library/add', { method: 'POST', body: { owner: v.owner, id: v.id, name: v.name } }); SCV = null; await scVoiceInit(); toast(`เพิ่มเสียง ${v.name} แล้ว · เลือกได้ในดรอปดาวน์ตัวละคร`); redraw(); }
     catch (e) { toast(e.message); b.disabled = false; b.textContent = '+ เพิ่ม'; } });
+  app.querySelectorAll('[data-ccimg]').forEach((e) => e.onchange = async () => { const f = e.files[0]; if (!f) return; const c = D.cast[Number(e.dataset.ccimg)];
+    const fd = new FormData(); fd.append('img', f); fd.append('itemId', SC.id); fd.append('castId', c.id);
+    try { const x = await api('api/comfy/cast-image', { method: 'POST', body: fd }); c.imgAt = x.at; ch(); redraw(); toast('ใส่ภาพตัวละครแล้ว'); } catch (x) { toast(x.message); } });
   app.querySelectorAll('[data-stsp]').forEach((b) => b.onclick = () => { D.speed = Number(b.dataset.stsp); ch(); redraw(); });
   app.querySelectorAll('[data-ccsp]').forEach((e) => e.onchange = () => { D.cast[Number(e.dataset.ccsp)].speed = e.value ? Number(e.value) : undefined; ch(); });
   const nsp = $('#narsp'); if (nsp) nsp.onchange = () => { D.narrator.speed = nsp.value ? Number(nsp.value) : undefined; ch(); };
@@ -941,7 +961,8 @@ function drawScriptEp() {
       ${L.tone || SC.showTone ? `<input type="text" maxlength="60" data-ltn="${li}" value="${esc(L.tone || '')}" placeholder="อารมณ์ เช่น กระซิบ โกรธ ตกใจ (หรือแท็ก [whispers])" style="font-size:13px">` : ''}
       ${L.err && !(L.audio && !L.stale) ? `<span style="font-size:12px;color:#c33">⚠️ ${esc(L.err)}</span>` : ''}
       ${L.audio ? `<div style="display:flex;gap:6px;align-items:center"><audio controls preload="none" src="${scAudioUrl(L)}" style="flex:1;min-width:0;height:36px"></audio>${spSel(`data-lsp="${li}"`, L.speed, `⏩ ${scSpeed({ ...L, speed: 0 })}x`)}</div>` : ''}
-      <div style="display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap"><button type="button" class="btn ${L.ok ? '' : 'ghost'} sm" data-lok="${li}">${L.ok ? '✔️ อนุมัติแล้ว' : 'อนุมัติ'}</button>${SCV?.enabled && L.ok ? `<button type="button" class="btn ghost sm" data-lgen="${li}">${L.audio ? '🔁 สร้างเสียงใหม่' : '🔊 สร้างเสียง'}</button>` : ''}<button type="button" class="btn ghost sm" data-lcp="${li}">📋 คัดลอก</button><button type="button" class="btn ${L.done ? '' : 'ghost'} sm" data-ldone="${li}">${L.done ? '✅ สร้างแล้ว' : 'สร้างแล้ว?'}</button><button type="button" class="btn ghost sm" data-lup="${li}" ${li ? '' : 'disabled'} aria-label="เลื่อนขึ้น">⬆</button><button type="button" class="btn ghost sm" data-ldel="${li}" aria-label="ลบ">✕</button></div>
+      ${L.clip ? (() => { const j = SC.clips?.[L.clip.job]; return j ? `<div style="display:flex;flex-direction:column;gap:4px"><span style="font-size:12px">🎬 คลิปพูด: ${cfStatus(j)}${j.error ? ` · <span style="color:#c33">${esc(j.error)}</span>` : ''}</span>${j.status === 'done' ? cfMedia(j) : ''}</div>` : '<span class="muted" style="font-size:12px">🎬 คลิปพูด: กำลังโหลดสถานะ…</span>'; })() : ''}
+      <div style="display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap">${SCV?.admin && L.audio && L.c && L.c !== '_nar' ? `<button type="button" class="btn ghost sm" data-lclip="${li}">${L.clip ? '🎬 ทำคลิปใหม่' : '🎬 ทำคลิปพูด'}</button>` : ''}<button type="button" class="btn ${L.ok ? '' : 'ghost'} sm" data-lok="${li}">${L.ok ? '✔️ อนุมัติแล้ว' : 'อนุมัติ'}</button>${SCV?.enabled && L.ok ? `<button type="button" class="btn ghost sm" data-lgen="${li}">${L.audio ? '🔁 สร้างเสียงใหม่' : '🔊 สร้างเสียง'}</button>` : ''}<button type="button" class="btn ghost sm" data-lcp="${li}">📋 คัดลอก</button><button type="button" class="btn ${L.done ? '' : 'ghost'} sm" data-ldone="${li}">${L.done ? '✅ สร้างแล้ว' : 'สร้างแล้ว?'}</button><button type="button" class="btn ghost sm" data-lup="${li}" ${li ? '' : 'disabled'} aria-label="เลื่อนขึ้น">⬆</button><button type="button" class="btn ghost sm" data-ldel="${li}" aria-label="ลบ">✕</button></div>
     </div>` : '')).join('')}
     </section>
     <div class="grid2"><button type="button" class="btn" id="ladd">+ บทพูด</button><button type="button" class="btn dark" id="bcp">📋 คัดลอกทั้งฉากย่อย</button></div>
@@ -968,6 +989,12 @@ function drawScriptEp() {
   app.querySelectorAll('[data-lc]').forEach((e) => e.onchange = () => { B.lines[Number(e.dataset.lc)].c = e.value; ch(); });
   app.querySelectorAll('[data-lx]').forEach((e) => e.oninput = () => { const L = B.lines[Number(e.dataset.lx)]; L.text = e.value; if (L.audio) L.stale = true; ch(); });
   app.querySelectorAll('[data-ltn]').forEach((e) => e.oninput = () => { const L = B.lines[Number(e.dataset.ltn)]; L.tone = e.value; if (L.audio) L.stale = true; ch(); });
+  app.querySelectorAll('[data-lclip]').forEach((b) => b.onclick = async () => { const L = B.lines[Number(b.dataset.lclip)];
+    b.disabled = true; b.textContent = 'กำลังส่งงาน…';
+    try { await scSave(true); const x = await api('api/comfy/run-line', { method: 'POST', body: { itemId: SC.id, lineId: L.id } }); L.clip = { job: x.job.id, at: Date.now() }; SC.clips = SC.clips || {}; SC.clips[x.job.id] = x.job; ch(); toast('ส่งงานเข้า ComfyUI แล้ว · คลิปจะขึ้นที่บรรทัดนี้เมื่อเสร็จ'); }
+    catch (e) { toast(e.message); }
+    redraw(); });
+  scClipPoll(B, redraw);
   app.querySelectorAll('[data-lsp]').forEach((e) => e.onchange = () => { const L = B.lines[Number(e.dataset.lsp)]; L.speed = e.value ? Number(e.value) : undefined; ch(); redraw(); });
   app.querySelectorAll('[data-lok]').forEach((b) => b.onclick = () => { const L = B.lines[Number(b.dataset.lok)]; if (!L.ok && !L.c) return toast('เลือกตัวละครก่อนอนุมัติ'); L.ok = !L.ok; ch(); redraw(); });
   app.querySelectorAll('[data-lgen]').forEach((b) => b.onclick = () => { const L = B.lines[Number(b.dataset.lgen)]; if (L.audio) L.stale = true; scGen([L], redraw); });
@@ -996,6 +1023,88 @@ function drawScriptEp() {
     } catch (e) { toast(e.message); }
     b.disabled = false; b.textContent = '✨AI';
   });
+}
+// ---------- ComfyUI บน RunPod (แอดมิน) ----------
+let CF = { sel: '', jobs: [], test: null, t: 0 };
+const cfKind = { image: '🖼️ ภาพ', audio: '🔊 เสียง', video: '🎞️ วิดีโอ', text: '✏️ ข้อความ', seed: '🎲 seed', number: '🔢 ตัวเลข' };
+const cfOut = (j, o) => `api/comfy/out/${j.id}/${o.f}`;
+const cfStatus = (j) => ({ queued: `⏳ รอคิว${j.queue ? ` (ลำดับ ${j.queue})` : ''}`, running: '⚙️ กำลังรัน', done: '✅ เสร็จ', error: '❌ ไม่สำเร็จ' }[j.status] || j.status);
+function cfMedia(j) {
+  return (j.outputs || []).map((o) => `<div style="display:flex;flex-direction:column;gap:4px">${o.kind === 'video' ? (/\.gif$/i.test(o.f) ? `<img src="${cfOut(j, o)}" alt="" style="width:100%;border-radius:10px">` : `<video controls playsinline preload="metadata" src="${cfOut(j, o)}" style="width:100%;border-radius:10px;background:#000"></video>`) : o.kind === 'audio' ? `<audio controls preload="none" src="${cfOut(j, o)}" style="width:100%"></audio>` : `<img src="${cfOut(j, o)}" alt="" style="width:100%;border-radius:10px">`}<a class="btn ghost sm" href="${cfOut(j, o)}?dl=1" download="${esc(o.src || o.f)}" style="text-decoration:none">⬇️ ดาวน์โหลด ${esc(o.src || o.f)}</a></div>`).join('');
+}
+async function comfyView() {
+  await scVoiceInit();
+  if (!SCV?.admin) { app.innerHTML = `${topbar('Prompt Studio', 'home')}<main>${PS_TABS('comfy')}<section class="card"><b>เฉพาะแอดมิน</b></section></main>${nav('profile')}`; return; }
+  const [c, w, j] = await Promise.all([api('api/comfy/config'), api('api/comfy/workflows'), api('api/comfy/jobs')]);
+  CF.cfg = c; CF.wfs = w.items; CF.jobs = j.items; if (!CF.wfs.some((x) => x.id === CF.sel)) CF.sel = CF.wfs[0]?.id || '';
+  drawComfy();
+}
+function drawComfy() {
+  const c = CF.cfg, W = CF.wfs.find((x) => x.id === CF.sel);
+  app.innerHTML = `${topbar('Prompt Studio', 'home')}<main>${PS_TABS('comfy')}
+    <section class="card" style="gap:8px"><b>🔌 เชื่อมต่อ ComfyUI (RunPod)</b>
+      <div style="display:flex;gap:6px"><input id="cfbase" type="text" maxlength="200" value="${esc(c.base)}" placeholder="Pod ID เช่น abc123xyz หรือ URL เต็ม" style="flex:1;min-width:0"><button type="button" class="btn sm" id="cfsave">บันทึก</button></div>
+      <span class="muted" style="font-size:12px">${c.url ? `ที่อยู่: ${esc(c.url)}` : 'ใส่ Pod ID จากหน้า My Pods (เปลี่ยนเครื่องก็แก้ตรงนี้)'} · รหัสผ่าน: ${c.hasPass ? 'ตั้งไว้แล้ว' : 'ไม่มี'}</span>
+      <button type="button" class="btn dark sm" id="cftest">ทดสอบการเชื่อมต่อ</button>
+      ${CF.test ? `<span style="font-size:13px;${CF.test.ok ? '' : 'color:#c33'}">${CF.test.ok ? `✅ ต่อได้ · ${esc(CF.test.gpu || 'GPU')}${CF.test.vram ? ` ${CF.test.vram}GB (ว่าง ${CF.test.vramFree}GB)` : ''} · ComfyUI ${esc(CF.test.version || '')}${CF.test.queue ? ` · คิว: รัน ${CF.test.queue.running} รอ ${CF.test.queue.pending}` : ''}` : `❌ ${esc(CF.test.error)}`}</span>` : ''}
+    </section>
+    <section class="card" style="gap:8px"><b>🧩 Workflow (${CF.wfs.length})</b>
+      <span class="muted" style="font-size:12px">ใน ComfyUI เปิด workflow ที่รันได้แล้ว → เมนู Workflow → <b>Export (API)</b> → อัปโหลดไฟล์ .json ที่นี่ ระบบหาช่องใส่ภาพ/เสียง/ข้อความให้เอง</span>
+      <div style="display:flex;gap:6px"><input id="cfwn" type="text" maxlength="60" placeholder="ชื่อ เช่น InfiniteTalk พูดคนเดียว" style="flex:1;min-width:0"><label class="btn sm" for="cfwf" style="cursor:pointer">📁 เลือกไฟล์</label><input id="cfwf" type="file" accept=".json,application/json" hidden></div>
+      ${CF.wfs.map((x) => `<div class="card" style="padding:10px;gap:6px;background:var(--s2)${x.id === CF.sel ? ';outline:2px solid var(--accent, #c8f031)' : ''}">
+        <div class="row between" style="gap:6px"><b style="font-size:14px">${esc(x.name)}${c.lipsync === x.id ? ' ⭐' : ''}</b><span class="muted" style="font-size:12px">${x.inputs.length} ช่อง</span></div>
+        <span class="muted" style="font-size:12px">${[...new Set(x.inputs.map((i) => cfKind[i.kind]))].join(' · ') || 'ไม่มีช่องให้กรอก (รันตามไฟล์)'}</span>
+        <div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn sm" data-cfsel="${x.id}">▶ ใช้ส่งงาน</button><button type="button" class="btn ghost sm" data-cflip="${x.id}">${c.lipsync === x.id ? '⭐ คลิปพูด (ค่าเริ่มต้น)' : 'ตั้งเป็น workflow คลิปพูด'}</button><button type="button" class="btn ghost sm" data-cfdel="${x.id}">ลบ</button></div></div>`).join('')}
+    </section>
+    ${W ? `<section class="card" style="gap:8px" id="cfform"><b>🚀 ส่งงาน: ${esc(W.name)}</b>
+      ${W.inputs.map((i, k) => `<label class="f" style="font-size:13px">${cfKind[i.kind]} · ${esc(i.title)} <span class="muted">(${esc(i.input)})</span>
+        ${['image', 'audio', 'video'].includes(i.kind) ? `<input type="file" data-cfi="${k}" accept="${i.kind}/*"><span class="muted" style="font-size:11px">ไม่เลือก = ใช้ไฟล์เดิมใน workflow (${esc(String(i.def))})</span>`
+          : i.kind === 'text' ? `<textarea rows="3" data-cfi="${k}">${esc(i.def)}</textarea>`
+          : i.kind === 'seed' ? `<input type="text" data-cfi="${k}" value="random" placeholder="random หรือเลข">`
+          : `<input type="number" step="any" data-cfi="${k}" value="${esc(i.def)}">`}</label>`).join('')}
+      <input type="text" id="cflab" maxlength="80" placeholder="ชื่องาน (ไม่บังคับ)">
+      <button type="button" class="btn" id="cfrun">ส่งงานเข้า ComfyUI</button></section>` : ''}
+    <section class="card" style="gap:8px" id="cfjobs">${cfJobsHtml()}</section>
+  </main>${nav('profile')}`;
+  cfBindJobs();
+  const sure = (b, m) => { if (b.dataset.sure === '1') return true; b.dataset.sure = '1'; b.textContent = m; return false; };
+  $('#cfsave').onclick = async () => { try { const x = await api('api/comfy/config', { method: 'PUT', body: { base: $('#cfbase').value } }); CF.cfg.base = $('#cfbase').value.trim(); CF.cfg.url = x.url; toast('บันทึกแล้ว'); CF.test = null; drawComfy(); } catch (e) { toast(e.message); } };
+  CF_REST(W, c, sure);
+}
+function cfJobsHtml() {
+  return `<div class="row between"><b>📦 งานล่าสุด</b><button type="button" class="btn ghost sm" id="cfref">รีเฟรช</button></div>
+      ${CF.jobs.length ? CF.jobs.map((j) => `<div class="card" style="padding:10px;gap:6px;background:var(--s2)"><div class="row between" style="gap:6px;flex-wrap:wrap"><b style="font-size:14px">${esc(j.label || j.wfName)}</b><span style="font-size:12px">${cfStatus(j)}</span></div>
+        <span class="muted" style="font-size:12px">${esc(j.wfName)} · ${new Date(j.at).toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' })}${j.done ? ` · ใช้ ${Math.max(1, Math.round((j.done - j.at) / 1000))} วิ` : ''}</span>
+        ${j.error ? `<span style="font-size:12px;color:#c33">${esc(j.error)}</span>` : ''}${cfMedia(j)}
+        <button type="button" class="btn ghost sm" data-cfjdel="${j.id}" style="align-self:flex-end">${j.status === 'queued' || j.status === 'running' ? 'ยกเลิก' : 'ลบ'}</button></div>`).join('') : '<span class="muted" style="font-size:13px">ยังไม่มีงาน</span>'}`;
+}
+function cfBindJobs() {
+  const sure = (b, m) => { if (b.dataset.sure === '1') return true; b.dataset.sure = '1'; b.textContent = m; return false; };
+  $('#cfref').onclick = () => cfPoll(true);
+  app.querySelectorAll('[data-cfjdel]').forEach((b) => b.onclick = async () => { if (!sure(b, 'แตะอีกครั้ง')) return; try { await api(`api/comfy/jobs/${b.dataset.cfjdel}`, { method: 'DELETE' }); CF.jobs = CF.jobs.filter((j) => j.id !== b.dataset.cfjdel); cfRenderJobs(); } catch (e) { toast(e.message); } });
+  clearTimeout(CF.t); if (CF.jobs.some((j) => j.status === 'queued' || j.status === 'running')) CF.t = setTimeout(() => cfPoll(), 5000);
+}
+function cfRenderJobs() { const el = $('#cfjobs'); if (!el) return; el.innerHTML = cfJobsHtml(); cfBindJobs(); }
+function CF_REST(W, c, sure) {
+  $('#cftest').onclick = async (e) => { e.currentTarget.disabled = true; e.currentTarget.textContent = 'กำลังทดสอบ…'; try { CF.test = await api('api/comfy/test'); } catch (x) { CF.test = { ok: false, error: x.message }; } drawComfy(); };
+  $('#cfwf').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; const fd = new FormData(); fd.append('file', f); fd.append('name', $('#cfwn').value || f.name.replace(/\.json$/i, ''));
+    try { const x = await api('api/comfy/workflows', { method: 'POST', body: fd }); toast(`เพิ่ม workflow แล้ว · พบ ${x.inputs.length} ช่อง`); CF.sel = x.id; await comfyView(); } catch (x) { toast(x.message); } };
+  app.querySelectorAll('[data-cfsel]').forEach((b) => b.onclick = () => { CF.sel = b.dataset.cfsel; drawComfy(); setTimeout(() => $('#cfform')?.scrollIntoView({ behavior: 'smooth' }), 50); });
+  app.querySelectorAll('[data-cflip]').forEach((b) => b.onclick = async () => { const id = c.lipsync === b.dataset.cflip ? '' : b.dataset.cflip; try { await api('api/comfy/config', { method: 'PUT', body: { lipsync: id } }); c.lipsync = id; drawComfy(); toast(id ? 'ตั้งเป็น workflow คลิปพูดแล้ว (ใช้กับปุ่ม 🎬 ในบทละคร)' : 'ยกเลิกแล้ว'); } catch (e) { toast(e.message); } });
+  app.querySelectorAll('[data-cfdel]').forEach((b) => b.onclick = async () => { if (!sure(b, 'แตะอีกครั้งเพื่อลบ')) return; try { await api(`api/comfy/workflows/${b.dataset.cfdel}`, { method: 'DELETE' }); await comfyView(); } catch (e) { toast(e.message); } });
+  const run = $('#cfrun'); if (run) run.onclick = async () => {
+    const fd = new FormData(); fd.append('wf', W.id); fd.append('label', $('#cflab').value); const vals = {};
+    app.querySelectorAll('[data-cfi]').forEach((el) => { const i = W.inputs[Number(el.dataset.cfi)]; if (el.type === 'file') { if (el.files[0]) fd.append(`f:${i.key}`, el.files[0]); } else vals[i.key] = el.value; });
+    fd.append('values', JSON.stringify(vals)); run.disabled = true; run.textContent = 'กำลังส่งงาน… (อัปโหลดไฟล์)';
+    try { const x = await api('api/comfy/run', { method: 'POST', body: fd }); CF.jobs.unshift(x.job); toast('ส่งงานแล้ว · รอผลด้านล่าง'); } catch (e) { toast(e.message); }
+    run.disabled = false; run.textContent = 'ส่งงานเข้า ComfyUI'; cfRenderJobs();
+  };
+}
+async function cfPoll(force) {
+  if (!location.hash.startsWith('#prompts?tab=comfy')) return;
+  if (!force && [...document.querySelectorAll('#cfjobs video, #cfjobs audio')].some((m) => !m.paused)) { CF.t = setTimeout(() => cfPoll(), 5000); return; }
+  try { CF.jobs = (await api('api/comfy/jobs')).items; } catch {}
+  cfRenderJobs();
 }
 async function plibView(q) {
   const fid = q.get('f'); const kind = PLIB_K.some(([k, , on]) => k === q.get('k') && on) ? q.get('k') : 'scene';
@@ -1046,6 +1155,7 @@ function promptsView(qs) {
   const q = new URLSearchParams(qs || ''); PS.tab = q.get('tab') || 'scene';
   if (PS.tab === 'lib') return plibView(q).catch((e) => toast(e.message));
   if (PS.tab === 'story') return storyView().catch((e) => toast(e.message));
+  if (PS.tab === 'comfy') return comfyView().catch((e) => toast(e.message));
   if (PS.tab === 'script') return (q.get('id') ? scriptEdit(q.get('id'), q.get('ep')) : scriptList()).catch((e) => toast(e.message));
   if (PS.tab === 'char') { PS_TOCHAR = true; PS.tab = 'scene'; return go('avatars?from=prompts'); }
   const r = PS.res;

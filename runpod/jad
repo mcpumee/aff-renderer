@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# jad — เปิดผู้ช่วย AI (Claude Code) ในโฟลเดอร์ ComfyUI · ล็อกอินครั้งเดียว เก็บไว้บน Global volume
+set -euo pipefail
+VOL=${VOL:-/workspace-global}; COMFY=$VOL/comfy; TOOLS=$VOL/tools; HOMEV=$TOOLS/claude-home
+mkdir -p "$HOMEV/.claude"
+# ให้การล็อกอิน/ประวัติอยู่บน volume (ดิสก์ของ pod ถูกล้างทุกครั้งที่สร้าง pod ใหม่)
+[ -L "$HOME/.claude" ] || { [ -d "$HOME/.claude" ] && cp -an "$HOME/.claude/." "$HOMEV/.claude/" 2>/dev/null; rm -rf "$HOME/.claude"; ln -s "$HOMEV/.claude" "$HOME/.claude"; }
+[ -L "$HOME/.claude.json" ] || { [ -f "$HOME/.claude.json" ] && [ ! -f "$HOMEV/.claude.json" ] && cp "$HOME/.claude.json" "$HOMEV/.claude.json"; rm -f "$HOME/.claude.json"; [ -f "$HOMEV/.claude.json" ] || echo '{}' > "$HOMEV/.claude.json"; ln -s "$HOMEV/.claude.json" "$HOME/.claude.json"; }
+export PATH="$HOME/.local/bin:$TOOLS/bin:$PATH"
+if ! command -v claude >/dev/null 2>&1; then
+  echo '⬇️  ติดตั้ง Claude Code (ครั้งแรกของ pod นี้ ~30 วิ)…'
+  curl -fsSL https://claude.ai/install.sh | bash >/dev/null
+fi
+cd "$COMFY"
+echo '🤖 ผู้ช่วยจัดไฟล์ · พิมพ์สั่งเป็นภาษาไทยได้เลย เช่น "จัดไฟล์ใหม่ใน output" · ออก: /exit'
+exec claude "$@"

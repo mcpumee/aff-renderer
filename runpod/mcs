@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# mcs — ผู้ช่วยจัดไฟล์ ComfyUI บน Runpod (ใช้ชื่อไฟล์ชุดเดียวกับ Mc Rich / Google Drive)
+#   ดึงงานจาก Drive ลง input · เช็กความครบของ EP · ส่งผลลัพธ์กลับ Drive
+#   ไม่ลบ ไม่ย้ายไฟล์ใน output ของพี่ (คัดลอกอย่างเดียว)
+set -euo pipefail
+VOL=${VOL:-/workspace-global}
+COMFY=${COMFY:-$VOL/comfy}
+TOOLS=${TOOLS:-$VOL/tools}
+RC="$TOOLS/bin/rclone --config $TOOLS/rclone.conf"
+REMOTE=${MCS_REMOTE:-gdrive:McRich-Studio}
+IN=$COMFY/input; OUT=$COMFY/output
+FLAGS=(--drive-skip-shortcuts --transfers 8 --checkers 16 -P)
+
+say() { printf '%s\n' "$*"; }
+die() { say "❌ $*"; exit 1; }
+two() { local n=${1#[sSeE]}; n=$((10#$n)); printf '%02d' "$n"; }
+need_login() { [ -s "$TOOLS/rclone.conf" ] && grep -q '^\[gdrive\]' "$TOOLS/rclone.conf" || die 'ยังไม่ได้เชื่อม Google Drive · รัน: mcs login'; }
+epdir() { # <code> <season> <ep> → series/code/s01/e03
+  [ $# -ge 3 ] || die 'ใส่ให้ครบ: <รหัสเรื่อง> <season> <ep> เช่น: rig 1 3'
+  local code; code=$(printf '%s' "$1" | tr 'A-Z' 'a-z' | tr -cd 'a-z0-9')
+  [ -n "$code" ] || die 'รหัสเรื่องไม่ถูกต้อง'
+  printf 'series/%s/s%s/e%s' "$code" "$(two "$2")" "$(two "$3")"
+}
+
+cmd_help() { cat <<'EOF'
+mcs — จัดไฟล์ ComfyUI ↔ Google Drive (McRich-Studio)
+
+  mcs login                 เชื่อม Google Drive (ทำครั้งเดียว ใช้ได้ทุก pod)
+  mcs ls [รหัสเรื่อง]        ดูเรื่อง/EP ที่มีใน Drive
+  mcs pull rig 1 3          ดึง EP3 Season1 ของเรื่อง rig + ภาพตัวละครที่ใช้ ลง input/
+  mcs check rig 1 3         เช็กทุกบรรทัด: มีเสียง / ภาพท่า / คลิป ครบไหม
+  mcs push [rig 1 3]        ส่งผลลัพธ์ใน output/series (และท่าใหม่ใน input/char) ขึ้น Drive
+  mcs new                   ไฟล์ใหม่ใน output ที่ยังไม่ได้จัด (นอก series/)
+  mcs mark                  จำว่าจัดไฟล์ใหม่ถึงตรงนี้แล้ว
+  jad                       เปิดผู้ช่วย AI (Claude) ช่วยดูภาพแล้วตั้งชื่อ/จัดหมวด
+EOF
+}
+
+cmd_login() {
+  mkdir -p "$TOOLS"
+  say 'เชื่อม Google Drive (บัญชีเดียวกับ Mc Rich: wachirawit.pumee@gmail.com)'
+  say ''
+  say 'บนคอม Windows:'
+  say '  1) โหลด rclone: https://rclone.org/downloads/ → Windows (amd64) → แตกไฟล์ zip'
+  say '  2) เปิด cmd ในโฟลเดอร์นั้น แล้วพิมพ์:  rclone authorize "drive"'
+  say '  3) เบราว์เซอร์จะเปิด → ล็อกอิน Google → อนุญาต'
+  say '  4) ใน cmd จะมีข้อความ {"access_token":...} → คัดลอกทั้งบรรทัด (ตั้งแต่ { ถึง })'
+  say ''
+  read -r -p 'วางข้อความ token ที่นี่ แล้วกด Enter: ' TOKEN
+  case "$TOKEN" in \{*access_token*\}) ;; *) die 'ไม่ใช่ token (ต้องขึ้นต้นด้วย { และมี access_token)';; esac
+  $RC config create gdrive drive scope=drive token="$TOKEN" --non-interactive >/dev/null
+  chmod 600 "$TOOLS/rclone.conf"
+  $RC lsd gdrive: --max-depth 1 >/dev/null || die 'เชื่อมไม่สำเร็จ ลอง mcs login ใหม่'
+  if $RC lsd "$REMOTE" >/dev/null 2>&1; then say "✅ เชื่อมแล้ว · พบโฟลเดอร์ ${REMOTE#gdrive:}"; else say "✅ เชื่อมแล้ว · ยังไม่พบ ${REMOTE#gdrive:} (ให้ Mc Rich ซิงก์ก่อน)"; fi
+}
+
+cmd_ls() {
+  need_login
+  if [ $# -ge 1 ]; then $RC lsf "$REMOTE/series/$1" -R --dirs-only --max-depth 2 | grep -E '^s[0-9]+/e[0-9]+/$' | sed 's#/$##'
+  else say 'เรื่องใน Drive:'; $RC lsf "$REMOTE/series" --dirs-only | sed 's#/$##;s/^/  /'; say 'ตัวละคร:'; $RC lsf "$REMOTE/char" --dirs-only 2>/dev/null | sed 's#/$##;s/^/  /'; fi
+}
+
+cmd_pull() {
+  need_login; local d; d=$(epdir "$@")
+  say "⬇️  ดึง $d → input/$d (ไม่รวมคลิป -clip ที่ทำเสร็จแล้ว)"
+  mkdir -p "$IN/$d"
+  $RC copy "$REMOTE/$d" "$IN/$d" --exclude '*-clip*' "${FLAGS[@]}"
+  [ -f "$IN/$d/ep.json" ] || die "ไม่พบ ep.json ใน Drive ที่ $d (ใส่รหัสเรื่องใน Mc Rich แล้วซิงก์หรือยัง)"
+  local slugs; slugs=$(python3 - "$IN/$d/ep.json" <<'PY'
+import json,sys
+e=json.load(open(sys.argv[1],encoding='utf-8'))
+print(' '.join(sorted({c['slug'] for c in e.get('cast',[]) if c.get('poses')})))
+PY
+)
+  for s in $slugs; do say "⬇️  ตัวละคร char/$s"; mkdir -p "$IN/char/$s"; $RC copy "$REMOTE/char/$s" "$IN/char/$s" "${FLAGS[@]}"; done
+  cmd_check "$@"
+}
+
+cmd_check() {
+  local d; d=$(epdir "$@")
+  [ -f "$IN/$d/ep.json" ] || die "ยังไม่มี input/$d/ep.json · รัน: mcs pull $*"
+  python3 - "$IN" "$OUT" "$d" <<'PY'
+import json, os, sys, glob
+IN, OUT, d = sys.argv[1:4]
+e = json.load(open(os.path.join(IN, d, 'ep.json'), encoding='utf-8'))
+print(f"\n📺 {e.get('story','')} · {e['code']} Season {e['season']} · {e.get('title') or 'EP %d' % e['ep']}")
+miss = {'เสียง': 0, 'ภาพท่า': 0, 'คลิป': 0}; total = 0
+for sc in e['scenes']:
+    print(f"\n🎬 ฉาก {sc['no']} {sc.get('title','')}")
+    for sb in sc['subs']:
+        print(f"  🧩 ฉากย่อย {sb['no']} {sb.get('title','')}  ({sb['dir']})")
+        for L in sb['lines']:
+            total += 1
+            a = bool(L.get('audio')) and os.path.exists(os.path.join(IN, sb['dir'], L['audio']))
+            nar = L['who'] == 'nar'
+            p = nar or (bool(L.get('pose')) and os.path.exists(os.path.join(IN, L['pose'])))
+            c = bool(L.get('clip')) or bool(glob.glob(os.path.join(OUT, sb['dir'], L['code'] + '*')))
+            if not a: miss['เสียง'] += 1
+            if not p: miss['ภาพท่า'] += 1
+            if not c and not nar: miss['คลิป'] += 1
+            mark = lambda ok: '✅' if ok else '❌'
+            print(f"    {L['code']}  เสียง{mark(a)} ท่า{'—' if nar else mark(p)} คลิป{'—' if nar else mark(c)}  {(L.get('name') or L['who'])}: {L.get('text','')[:40]}")
+print(f"\nรวม {total} บรรทัด · ขาดเสียง {miss['เสียง']} · ขาดภาพท่า {miss['ภาพท่า']} · ยังไม่มีคลิป {miss['คลิป']}")
+if miss['เสียง']: print('  → สร้างเสียงใน Mc Rich แล้วรอซิงก์ (หรือรัน mcs pull ใหม่)')
+if miss['ภาพท่า']: print('  → ใส่ชื่ออังกฤษ + ท่าตัวละครใน Mc Rich')
+PY
+}
+
+cmd_push() {
+  need_login
+  if [ $# -ge 3 ]; then local d; d=$(epdir "$@")
+    [ -d "$OUT/$d" ] || die "ไม่มี output/$d"
+    say "⬆️  output/$d → Drive $d"; $RC copy "$OUT/$d" "$REMOTE/$d" "${FLAGS[@]}"
+  else
+    [ -d "$OUT/series" ] && { say '⬆️  output/series → Drive series'; $RC copy "$OUT/series" "$REMOTE/series" "${FLAGS[@]}"; }
+  fi
+  [ -d "$IN/char" ] && { say '⬆️  ท่าตัวละครใหม่ input/char → Drive char (เฉพาะไฟล์ที่ Drive ยังไม่มี)'; $RC copy "$IN/char" "$REMOTE/char" --ignore-existing "${FLAGS[@]}"; }
+  say '✅ ส่งขึ้น Drive แล้ว'
+}
+
+MARK=$TOOLS/.mcs-mark
+cmd_new() {
+  local ref=(); [ -f "$MARK" ] && ref=(-newer "$MARK")
+  find "$OUT" -type f \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.webp' -o -iname '*.mp4' -o -iname '*.webm' -o -iname '*.gif' -o -iname '*.wav' -o -iname '*.mp3' \) \
+    -not -path "$OUT/series/*" "${ref[@]}" -printf '%TY-%Tm-%Td %TH:%TM  %8s  %P\n' | sort
+  [ -f "$MARK" ] && say "(ใหม่กว่าครั้งล่าสุดที่ mcs mark: $(date -r "$MARK" '+%Y-%m-%d %H:%M'))" || say '(ยังไม่เคย mcs mark → แสดงทั้งหมด)'
+}
+cmd_mark() { mkdir -p "$TOOLS"; touch "$MARK"; say "✅ จำไว้แล้ว: $(date '+%Y-%m-%d %H:%M')"; }
+
+c=${1:-help}; shift || true
+case "$c" in
+  login|ls|pull|check|push|new|mark|help) "cmd_$c" "$@";;
+  -h|--help) cmd_help;;
+  *) say "ไม่รู้จักคำสั่ง: $c"; cmd_help; exit 1;;
+esac

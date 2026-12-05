@@ -187,6 +187,28 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama }) {
     const ext = fs.existsSync(`${f}.ext`) ? fs.readFileSync(`${f}.ext`, 'utf8') : '.png';
     res.setHeader('content-type', MEDIA[ext] || 'image/png'); fs.createReadStream(f).pipe(res);
   }));
+  // ดึงท่าตัวละครจาก pod: อ่าน input/char/index.json (สร้างด้วย `mcs index`) แล้วนำเข้าคลังตัวละคร
+  const POSE_RE = /^([a-z0-9-]{1,20})_(front|3q|side-l|side-r|back)_(full|half|close)_([a-z][a-z0-9]{0,15})(?:-([a-z0-9-]{1,12}))?_\d{1,3}\.(png|jpe?g|webp)$/;
+  app.post('/api/comfy/import-poses', auth, admin(async (req, res) => {
+    if (!drama?.importPose) return res.status(500).json({ error: 'ระบบคลังตัวละครยังไม่พร้อม' });
+    const r = await cf(`/view?${new URLSearchParams({ filename: 'index.json', subfolder: 'char', type: 'input' })}`);
+    if (!r.ok) return res.status(404).json({ error: 'ไม่พบ input/char/index.json บน pod · รัน mcs index ใน terminal ก่อน' });
+    let idx; try { idx = JSON.parse(await r.text()); } catch { return res.status(400).json({ error: 'index.json อ่านไม่ได้' }); }
+    const n = { ok: 0, dup: 0, skip: 0, err: 0 }; const bad = [];
+    for (const rel of (idx.files || []).slice(0, 300)) {
+      const [slug, file, extra] = String(rel).split('/');
+      const m = !extra && file && POSE_RE.exec(file);
+      if (!m || m[1] !== slug) { n.skip++; bad.push(rel); continue; }
+      try {
+        const v = await cf(`/view?${new URLSearchParams({ filename: file, subfolder: `char/${slug}`, type: 'input' })}`, { timeout: 60000 });
+        if (!v.ok) throw new Error(String(v.status));
+        const buf = Buffer.from(await v.arrayBuffer()); const ext = `.${m[6].replace('jpeg', 'jpg')}`;
+        const st = drama.importPose(req.uid, slug, { buf, ext, src: `pod:char/${rel}@${buf.length}`, view: m[2], frame: m[3], act: m[4], mood: m[5] || '' });
+        n[st] = (n[st] || 0) + 1; if (st === 'full' || st === 'bad') bad.push(`${rel} (${st})`);
+      } catch (e) { n.err++; bad.push(`${rel} (${String(e.message || e).slice(0, 40)})`); }
+    }
+    res.json({ ...n, bad: bad.slice(0, 20) });
+  }));
   app.post('/api/comfy/run-line', auth, admin(async (req, res) => {
     const b = req.body || {};
     const it = (await q("SELECT id, data FROM prompt_items WHERE id=$1 AND user_id=$2 AND kind='script'", [b.itemId, req.uid])).rows[0];

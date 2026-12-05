@@ -38,6 +38,7 @@ mcs — จัดไฟล์ ComfyUI ↔ Google Drive (McRich-Studio)
   mcs push [rig 1 3]        ส่งผลลัพธ์ใน output/series (และท่าใหม่ใน input/char) ขึ้น Drive
   mcs new                   ไฟล์ใหม่ใน output ที่ยังไม่ได้จัด (นอก series/)
   mcs mark                  จำว่าจัดไฟล์ใหม่ถึงตรงนี้แล้ว
+  mcs index                 ทำรายการท่าใน input/char ให้ Mc Rich กด "📥 ดึงท่าจาก pod"
   jad                       เปิดผู้ช่วย AI (Claude) ช่วยดูภาพแล้วตั้งชื่อ/จัดหมวด
 EOF
 }
@@ -137,11 +138,28 @@ cmd_new() {
     -not -path "$OUT/series/*" "${ref[@]}" -printf '%TY-%Tm-%Td %TH:%TM  %8s  %P\n' | sort
   [ -f "$MARK" ] && say "(ใหม่กว่าครั้งล่าสุดที่ mcs mark: $(date -r "$MARK" '+%Y-%m-%d %H:%M'))" || say '(ยังไม่เคย mcs mark → แสดงทั้งหมด)'
 }
+cmd_index() { # input/char/index.json ← ทุกไฟล์ภาพ char/<slug>/<ไฟล์>
+  mkdir -p "$IN/char"
+  python3 - "$IN/char" <<'PY'
+import json, os, re, sys
+d = sys.argv[1]; ok = re.compile(r'^[a-z0-9-]{1,20}_(front|3q|side-l|side-r|back)_(full|half|close)_[a-z][a-z0-9]{0,15}(-[a-z0-9-]{1,12})?_\d{1,3}\.(png|jpe?g|webp)$')
+files, bad = [], []
+for s in sorted(os.listdir(d)):
+    p = os.path.join(d, s)
+    if not os.path.isdir(p) or s.startswith('.'): continue
+    for f in sorted(os.listdir(p)):
+        if not re.search(r'\.(png|jpe?g|webp)$', f, re.I): continue
+        (files if ok.match(f) and f.startswith(s + '_') else bad).append(f'{s}/{f}')
+json.dump({'files': files}, open(os.path.join(d, 'index.json'), 'w'), ensure_ascii=False, indent=1)
+print(f'✅ index.json: {len(files)} ท่า · ' + ', '.join(sorted({x.split("/")[0] for x in files})))
+for b in bad: print(f'⚠️ ชื่อไม่ตรงแบบ (ข้าม): {b}')
+PY
+}
 cmd_mark() { mkdir -p "$TOOLS"; touch "$MARK"; say "✅ จำไว้แล้ว: $(date '+%Y-%m-%d %H:%M')"; }
 
 c=${1:-help}; shift || true
 case "$c" in
-  login|ls|pull|check|push|new|mark|help) "cmd_$c" "$@";;
+  login|ls|pull|check|push|new|mark|index|help) "cmd_$c" "$@";;
   -h|--help) cmd_help;;
   *) say "ไม่รู้จักคำสั่ง: $c"; cmd_help; exit 1;;
 esac

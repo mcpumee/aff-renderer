@@ -85,6 +85,18 @@ export function registerDrama(app, { q, auth, wrap, log, DATA_DIR, drive }) {
     return { file: f, name: poseNames(slug, m.poses)[p.id], sub: `char/${slug}`, id: p.id };
   }
   const labels = (b) => ({ view: VIEWS.includes(b.view) ? b.view : 'front', frame: FRAMES.includes(b.frame) ? b.frame : 'half', act: ACT_RE.test(String(b.act || '').toLowerCase()) ? String(b.act).toLowerCase() : 'stand', mood: toSlug(b.mood, 12) });
+  // นำเข้าท่าจากไฟล์ (เช่น ดึงจาก input/char บน pod) · กันซ้ำด้วย src
+  function importPose(uid, slug, { buf, ext = '.png', src = '', name = '', ...lb }) {
+    slug = toSlug(slug); if (!slug || !buf?.length) return 'bad';
+    const m = meta(uid, slug);
+    if (src && m.poses.some((x) => x.src === src)) return 'dup';
+    if (m.poses.length >= 60) return 'full';
+    if (name && !m.name) m.name = String(name).slice(0, 40);
+    if (!MIME[ext] || !/^image\//.test(MIME[ext])) ext = '.png';
+    const p = { id: crypto.randomBytes(4).toString('hex'), ...labels(lb), ext, ...(src ? { src } : {}), at: Date.now() };
+    fs.mkdirSync(cDir(uid, slug), { recursive: true }); fs.writeFileSync(poseFile(uid, slug, p), buf);
+    m.poses.push(p); saveMeta(uid, m); touch(uid); return 'ok';
+  }
 
   app.get('/api/drama/chars', auth, admin(async (req, res) => { res.json({ items: charList(req.uid).map(charView), views: VIEWS, frames: FRAMES }); }));
   app.get('/api/drama/chars/:slug/:pose', auth, admin(async (req, res) => {
@@ -291,5 +303,5 @@ export function registerDrama(app, { q, auth, wrap, log, DATA_DIR, drive }) {
   }));
   app.post('/api/drama/sync', auth, admin(async (req, res) => { touch(req.uid, 500); res.json({ ok: true }); }));
 
-  return { touch, poseFor, charList };
+  return { touch, poseFor, charList, importPose };
 }

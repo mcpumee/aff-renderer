@@ -615,12 +615,18 @@ function dmCard() {
     <span style="font-size:13px">${!s ? 'กำลังโหลดสถานะ Drive…' : s.err ? `⚠️ ${esc(s.err)}` : !d?.ready ? '⚠️ เซิร์ฟเวอร์ยังไม่ได้ตั้งค่า Google Drive' : !d.connected ? '⚠️ ยังไม่ได้เชื่อม Google Drive · <a href="#profile">เชื่อมที่หน้าโปรไฟล์</a>' : `📁 Drive: <b>${esc(d.email || 'เชื่อมแล้ว')}</b>`}</span>
     ${s?.sync ? `<span class="muted" style="font-size:12px">${s.sync.ok ? '✓' : '⚠️'} ซิงก์ล่าสุด ${new Date(s.sync.at).toLocaleTimeString('th-TH', { timeStyle: 'short' })}${s.sync.ok ? ` · ส่งใหม่ ${s.sync.up || 0} · ย้าย/เปลี่ยนชื่อ ${s.sync.moved || 0} · ในคลัง ${s.sync.files || 0} ไฟล์` : ''}${s.sync.err ? ` · ${esc(s.sync.err)}` : ''}</span>` : ''}
     ${s?.pending ? '<span class="muted" style="font-size:12px">⏳ รอซิงก์…</span>' : ''}
+    <button type="button" class="btn ghost sm" id="dmpod">📥 ดึงท่าตัวละครจาก pod (input/char)</button>
     <div class="grid2"><button type="button" class="btn ghost sm" id="dmsync" ${d?.connected ? '' : 'disabled'}>🔄 ซิงก์ตอนนี้</button>${s?.folder ? `<a class="btn ghost sm" href="${esc(s.folder)}" target="_blank" rel="noopener" style="text-decoration:none">📂 เปิด ${esc(s.root || 'Drive')}</a>` : ''}</div>
     <span class="muted" style="font-size:12px">ส่งเข้า Drive อัตโนมัติเมื่อบท เสียง ท่าตัวละคร หรือคลิป ComfyUI เปลี่ยน (รอ ~15 วิ) · ไฟล์ที่ลบออกจากบทจะถูกย้ายไปโฟลเดอร์ _ลบแล้ว ไม่ลบทิ้ง</span></section>`;
 }
 function dmBindCard(D, ch, redraw) {
   const dc = $('#dmcode'); if (dc) { dc.oninput = () => { D.code = dc.value; ch(); }; dc.onchange = () => { D.code = dmCode({ code: dc.value }); ch(); redraw(); }; }
   const ds = $('#dmseason'); if (ds) ds.onchange = () => { D.season = Number(ds.value); ch(); redraw(); };
+  const dp = $('#dmpod'); if (dp) dp.onclick = async () => {
+    dp.disabled = true; dp.textContent = '⏳ กำลังดึงจาก pod…';
+    try { const r = await api('api/comfy/import-poses', { method: 'POST' }); toast(`นำเข้า ${r.ok || 0} ท่า · มีแล้ว ${r.dup || 0}${r.skip ? ` · ชื่อไม่ตรงแบบ ${r.skip}` : ''}${r.err ? ` · พลาด ${r.err}` : ''}`); await dmLoad(true); redraw(); }
+    catch (e) { toast(e.message); dp.disabled = false; dp.textContent = '📥 ดึงท่าตัวละครจาก pod (input/char)'; }
+  };
   const dy = $('#dmsync'); if (dy) dy.onclick = async () => {
     dy.disabled = true; try { await scSave(true); await api('api/drama/sync', { method: 'POST' }); toast('เริ่มซิงก์แล้ว'); } catch (e) { toast(e.message); }
     const me = SC; setTimeout(async () => { await dmLoad(true); if (SC === me && !location.hash.includes('&ep=') && location.hash.includes(`id=${me.id}`)) drawScriptHome(); }, 6000);

@@ -1152,6 +1152,8 @@ function psWriteForm() {
     <section style="display:flex;flex-direction:column;gap:8px"><h2>สัดส่วนภาพ</h2>${ch('ratio', [['9:16', '9:16 แนวตั้ง'], ['16:9', '16:9 แนวนอน'], ['1:1', '1:1 จัตุรัส']])}</section>`;
 }
 function promptsView(qs) {
+  // โหลดสิทธิ์แอดมินก่อน เพื่อให้แท็บ 🖥️ ComfyUI ขึ้นตั้งแต่เปิด Prompt Studio
+  if (!SCV) return scVoiceInit().then(() => promptsView(qs));
   const q = new URLSearchParams(qs || ''); PS.tab = q.get('tab') || 'scene';
   if (PS.tab === 'lib') return plibView(q).catch((e) => toast(e.message));
   if (PS.tab === 'story') return storyView().catch((e) => toast(e.message));

@@ -8,6 +8,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import multer from 'multer';
 import { speedFile, lineSpeed } from './scriptvoice.mjs';
+import { locate, castSlug, lineCode, subDir, storyCode } from './drama.mjs';
 
 const clean = (v, n) => String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
 const KEEP_DAYS = Number(process.env.COMFY_KEEP_DAYS) || 30;
@@ -34,7 +35,7 @@ export function detectInputs(api) {
   return out;
 }
 
-export function registerComfy(app, { q, auth, wrap, log, DATA_DIR }) {
+export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama }) {
   const DIR = path.join(DATA_DIR, 'comfy');
   const WF = path.join(DIR, 'workflows'), JOBS = path.join(DIR, 'jobs'), OUT = path.join(DIR, 'out'), CAST = path.join(DIR, 'cast'), TMP = path.join(DIR, 'tmp');
   for (const d of [WF, JOBS, OUT, CAST, TMP]) fs.mkdirSync(d, { recursive: true });
@@ -67,7 +68,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR }) {
   const wfList = () => fs.readdirSync(WF).filter((f) => f.endsWith('.json')).map((f) => readJ(path.join(WF, f))).filter(Boolean).sort((a, b) => b.at - a.at);
   const wfGet = (id) => (/^[\w-]{4,40}$/.test(id || '') ? readJ(path.join(WF, `${id}.json`)) : null);
   const jobGet = (id) => (/^[\w-]{4,40}$/.test(id || '') ? readJ(path.join(JOBS, `${id}.json`)) : null);
-  const jobView = (j) => j && ({ id: j.id, wf: j.wf, wfName: j.wfName, status: j.status, error: j.error, at: j.at, done: j.done, outputs: j.outputs || [], ref: j.ref || null, queue: j.queue ?? null, label: j.label || '' });
+  const jobView = (j) => j && ({ id: j.id, wf: j.wf, wfName: j.wfName, status: j.status, error: j.error, at: j.at, done: j.done, outputs: j.outputs || [], ref: j.ref || null, queue: j.queue ?? null, label: j.label || '', code: j.code || '' });
 
   // ---- ตั้งค่า / ทดสอบ ----
   app.get('/api/comfy/config', auth, admin(async (_req, res) => {
@@ -117,21 +118,26 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR }) {
   }));
 
   // ---- ส่งงาน ----
-  const uploadTo = async (file, name) => {
+  // อัปโหลดเข้า input/<subfolder>/<name> ของ ComfyUI (โครงเดียวกับ Drive)
+  const uploadTo = async (file, name, subfolder = 'mcrich') => {
     const fd = new FormData();
     fd.append('image', new Blob([fs.readFileSync(file)]), name);
     fd.append('overwrite', 'true');
+    fd.append('type', 'input');
+    if (subfolder) fd.append('subfolder', subfolder);
     const r = await cf('/upload/image', { method: 'POST', body: fd, timeout: 180000 });
     if (!r.ok) throw new Error(`อัปโหลดไฟล์เข้า ComfyUI ไม่สำเร็จ (${r.status})`);
     const j = await r.json(); return j.subfolder ? `${j.subfolder}/${j.name}` : j.name;
   };
-  async function submit({ w, values = {}, files = {}, ref = null, label = '' }) {
+  async function submit({ w, values = {}, files = {}, ref = null, label = '', uid = 0, code = '', prefix = '' }) {
     const api = JSON.parse(JSON.stringify(w.api));
+    // ไฟล์ผลลัพธ์บน Runpod ลง output/<prefix> ตามรหัสบรรทัด (โหนด Save/Video Combine ที่มีช่อง filename_prefix)
+    if (prefix) for (const n of Object.values(api)) if (n?.inputs && typeof n.inputs.filename_prefix === 'string') n.inputs.filename_prefix = prefix;
     for (const inp of w.inputs) {
       const n = api[inp.node]; if (!n) continue;
       if (['image', 'audio', 'video'].includes(inp.kind)) {
         const f = files[inp.key];
-        if (f) n.inputs[inp.input] = await uploadTo(f.path, `mcrich_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}${path.extname(f.name || f.path) || (inp.kind === 'audio' ? '.mp3' : '.png')}`);
+        if (f) n.inputs[inp.input] = await uploadTo(f.path, f.as || `mcrich_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}${path.extname(f.name || f.path) || (inp.kind === 'audio' ? '.mp3' : '.png')}`, f.sub ?? 'mcrich');
       } else if (inp.kind === 'seed') {
         const v = values[inp.key];
         n.inputs[inp.input] = v === '' || v == null || v === 'random' ? Math.floor(Math.random() * 2 ** 48) : Number(v) || 0;
@@ -146,7 +152,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR }) {
       throw new Error(`ComfyUI ไม่รับงาน: ${clean(ne.join(' · ') || j.error?.message || r.status, 300)}`);
     }
     const id = crypto.randomBytes(6).toString('hex');
-    const job = { id, pid: j.prompt_id, wf: w.id, wfName: w.name, status: 'queued', at: Date.now(), ref, label, outputs: [] };
+    const job = { id, pid: j.prompt_id, wf: w.id, wfName: w.name, status: 'queued', at: Date.now(), ref, label, outputs: [], uid: Number(uid) || 0, code };
     writeJ(path.join(JOBS, `${id}.json`), job);
     return job;
   }
@@ -156,7 +162,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR }) {
       const w = wfGet(req.body?.wf); if (!w) return res.status(404).json({ error: 'ไม่พบ workflow' });
       for (const f of req.files || []) files[f.fieldname.replace(/^f:/, '')] = { path: f.path, name: f.originalname };
       let values = {}; try { values = JSON.parse(req.body?.values || '{}'); } catch {}
-      const job = await submit({ w, values, files, label: clean(req.body?.label, 80) });
+      const job = await submit({ w, values, files, label: clean(req.body?.label, 80), uid: req.uid });
       res.json({ job: jobView(job) });
     } catch (e) { res.status(502).json({ error: e.message }); }
     finally { for (const f of req.files || []) fs.rm(f.path, { force: true }, () => {}); }
@@ -186,16 +192,21 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR }) {
     const it = (await q("SELECT id, data FROM prompt_items WHERE id=$1 AND user_id=$2 AND kind='script'", [b.itemId, req.uid])).rows[0];
     if (!it) return res.status(404).json({ error: 'ไม่พบบท' });
     const D = it.data || {};
-    let L = null, E0 = null;
-    for (const E of D.eps || []) for (const S of E.scenes || []) for (const B of S.subs || []) for (const x of B.lines || []) if (x.id === b.lineId) { L = x; E0 = E; }
-    if (!L) return res.status(404).json({ error: 'ไม่พบบรรทัดนี้ (บันทึกบทก่อน)' });
+    const at = locate(D, b.lineId);
+    if (!at) return res.status(404).json({ error: 'ไม่พบบรรทัดนี้ (บันทึกบทก่อน)' });
+    const L = at.L, E0 = at.E;
     const w = wfGet(b.wf || cfg().lipsync); if (!w) return res.status(400).json({ error: 'ยังไม่ได้เลือก workflow คลิปพูด (ตั้งในหน้า ComfyUI)' });
     const aSrc = L.audio?.f && /^[\w-]+\.mp3$/.test(L.audio.f) ? path.join(DATA_DIR, 'script-audio', String(it.id), L.audio.f) : null;
     if (!aSrc || !fs.existsSync(aSrc)) return res.status(400).json({ error: 'บรรทัดนี้ยังไม่มีเสียง (สร้างเสียงก่อน)' });
     if (L.c === '_nar') return res.status(400).json({ error: 'บรรทัดผู้บรรยายไม่มีตัวละครในภาพ' });
-    const img = castImg(it.id, L.c);
-    if (!fs.existsSync(img)) return res.status(400).json({ error: 'ตัวละครนี้ยังไม่มีภาพ (เพิ่มภาพที่หน้าแรกของบท)' });
+    // ภาพ: ท่าจากคลังตัวละครกลาง (ตามชื่ออังกฤษ) ก่อน · ไม่มีค่อยใช้ภาพเดิมของบท
+    const slug = castSlug(D, L.c);
+    const pose = drama?.poseFor(req.uid, slug, L.pose);
+    const img = pose?.file || castImg(it.id, L.c);
+    if (!fs.existsSync(img)) return res.status(400).json({ error: 'ตัวละครนี้ยังไม่มีภาพ (เพิ่มท่าที่หน้าแรกของบท)' });
     const audio = await speedFile(aSrc, lineSpeed(D, L)).catch(() => aSrc);
+    const code = storyCode(D) ? lineCode(D, at.ei, at.si, at.bi, at.li, slug) : '';
+    const dir = code ? subDir(D, at.ei, at.si, at.bi) : 'mcrich';
     const imgIn = w.inputs.find((x) => x.kind === 'image'), audIn = w.inputs.find((x) => x.kind === 'audio');
     if (!imgIn || !audIn) return res.status(400).json({ error: 'workflow นี้ไม่มีช่องรับภาพ (Load Image) และเสียง (Load Audio)' });
     const ext = fs.existsSync(`${img}.ext`) ? fs.readFileSync(`${img}.ext`, 'utf8') : '.png';
@@ -203,7 +214,9 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR }) {
     const txt = w.inputs.find((x) => x.kind === 'text' && !/neg/i.test(`${x.input} ${x.title}`));
     if (txt && b.prompt) values[txt.key] = clean(b.prompt, 1000);
     try {
-      const job = await submit({ w, values, files: { [imgIn.key]: { path: img, name: `cast${ext}` }, [audIn.key]: { path: audio, name: 'line.mp3' } }, ref: { itemId: it.id, lineId: L.id }, label: `${E0?.title || ''} · ${clean(L.text, 40)}` });
+      const imgFile = pose ? { path: img, name: pose.name, as: pose.name, sub: pose.sub } : { path: img, name: `cast${ext}`, ...(code ? { as: `${slug}_legacy${ext}`, sub: `char/${slug}` } : {}) };
+      const audFile = { path: audio, name: 'line.mp3', ...(code ? { as: `${code}.mp3`, sub: dir } : {}) };
+      const job = await submit({ w, values, files: { [imgIn.key]: imgFile, [audIn.key]: audFile }, ref: { itemId: it.id, lineId: L.id }, label: `${code || E0?.title || ''} · ${clean(L.text, 40)}`, uid: req.uid, code, prefix: code ? `${dir}/${code}` : '' });
       res.json({ job: jobView(job) });
     } catch (e) { res.status(502).json({ error: e.message }); }
   }));
@@ -268,10 +281,11 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR }) {
               const ext = (path.extname(x.filename) || '.bin').toLowerCase();
               const name = `${String(i + 1).padStart(2, '0')}${ext}`;
               fs.writeFileSync(path.join(d, name), Buffer.from(await r.arrayBuffer()));
-              j.outputs.push({ f: name, kind: /^\.(mp4|webm|mov|gif)$/.test(ext) ? 'video' : /^\.(mp3|wav|flac|ogg)$/.test(ext) ? 'audio' : 'image', src: x.filename });
+              j.outputs.push({ f: name, kind: /^\.(mp4|webm|mov|gif)$/.test(ext) ? 'video' : /^\.(mp3|wav|flac|ogg)$/.test(ext) ? 'audio' : 'image', src: x.filename, dl: j.code ? `${j.code}-clip${pick.length > 1 ? i + 1 : ''}${ext}` : x.filename });
             }
             j.status = j.outputs.length ? 'done' : 'error'; if (!j.outputs.length) j.error = 'รันเสร็จแต่ไม่มีไฟล์ผลลัพธ์ (มีโหนด Save/Video Combine ไหม)';
             j.done = Date.now();
+            if (j.status === 'done' && j.uid && j.ref) drama?.touch(j.uid); // คลิปพูดเสร็จ → ส่งเข้า Drive
           }
           writeJ(path.join(JOBS, `${j.id}.json`), j);
         } catch (e) { log('comfy tick', j.id, String(e.message).slice(0, 120)); }

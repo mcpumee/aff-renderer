@@ -201,5 +201,16 @@ export function registerExtras(app, { q, auth, wrap, log, DATA_DIR, rand, PUBLIC
       onDone: (w) => saveWork(w, false).then((r) => r && log('drive auto', w.id, r.files)).catch((e) => log('drive auto fail', w.id, e.message)),
     },
     driveReady,
+    // ใช้กับซิงก์ละคร (drama.mjs): บัญชี Drive เดียวกับที่เชื่อมในโปรไฟล์
+    drive: {
+      info: async (uid) => { const a = (await q('SELECT email FROM drive_accounts WHERE user_id=$1', [uid])).rows[0]; return { ready: driveReady(), connected: !!a, email: a?.email || '' }; },
+      access: async (uid) => {
+        if (!driveReady()) return null;
+        const acc = (await q('SELECT * FROM drive_accounts WHERE user_id=$1', [uid])).rows[0];
+        if (!acc) return null;
+        try { return { at: await token(acc), email: acc.email || '' }; }
+        catch (e) { if (e.message === 'revoked') await q('DELETE FROM drive_accounts WHERE user_id=$1', [uid]); throw e; }
+      },
+    },
   };
 }

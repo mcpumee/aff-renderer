@@ -1,0 +1,295 @@
+// ละคร → ชื่อไฟล์ร่วม (Mc Rich · ComfyUI บน Runpod · Google Drive ใช้ชุดเดียวกัน) + คลังตัวละครกลาง + ซิงก์ Drive อัตโนมัติ
+//
+// โครงไฟล์ (เหมือนกันทั้งใน Drive "McRich-Studio/" และ ComfyUI "input/"):
+//   char/<slug>/<slug>_<มุม>_<กรอบ>_<ท่า>[-อารมณ์]_<nn>.png        ← คลังตัวละครกลาง ใช้ร่วมทุกเรื่อง
+//   series/<code>/s01/e03/ep.json + script.txt                       ← ข้อมูล EP ให้ทุกฝั่งอ่าน
+//   series/<code>/s01/e03/sc02/sub01/<code>-s01e03-sc02-sub01-l03-<slug>.mp3 / -clip.mp4
+// 1 บท = 1 Season (รหัสเรื่องเดียวกันข้าม Season) · ใช้เฉพาะแอดมิน
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import multer from 'multer';
+import { speedFile, lineSpeed } from './scriptvoice.mjs';
+
+// ---------- ชื่อไฟล์ (ฟังก์ชันล้วน ทดสอบได้) ----------
+export const p2 = (n) => String(n).padStart(2, '0');
+export const toSlug = (s, n = 20) => String(s ?? '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, n).replace(/-+$/, '');
+export const storyCode = (D) => toSlug(D?.code, 16).replace(/-/g, '').slice(0, 10); // รหัสเรื่อง a-z0-9 ไม่มีขีด (แยกส่วนในชื่อไฟล์ได้ชัด)
+export const seasonNo = (D) => Math.max(1, Math.min(99, Math.round(Number(D?.season) || 1)));
+export const NAR = 'nar';
+export function castSlug(D, cid) {
+  if (cid === '_nar') return NAR;
+  const cast = D?.cast || []; const i = cast.findIndex((c) => c.id === cid);
+  if (i < 0) return 'x';
+  return toSlug(cast[i].slug) || `c${i + 1}`;
+}
+export const epDir = (D, ei) => `series/${storyCode(D)}/s${p2(seasonNo(D))}/e${p2(ei + 1)}`;
+export const subDir = (D, ei, si, bi) => `${epDir(D, ei)}/sc${p2(si + 1)}/sub${p2(bi + 1)}`;
+export const lineCode = (D, ei, si, bi, li, slug) => `${storyCode(D)}-s${p2(seasonNo(D))}e${p2(ei + 1)}-sc${p2(si + 1)}-sub${p2(bi + 1)}-l${p2(li + 1)}-${slug}`;
+export function locate(D, lineId) {
+  for (const [ei, E] of (D?.eps || []).entries()) for (const [si, S] of (E.scenes || []).entries()) for (const [bi, B] of (S.subs || []).entries()) for (const [li, L] of (B.lines || []).entries()) if (L.id === lineId) return { ei, si, bi, li, E, S, B, L };
+  return null;
+}
+export function* lines(D) {
+  for (const [ei, E] of (D?.eps || []).entries()) for (const [si, S] of (E.scenes || []).entries()) for (const [bi, B] of (S.subs || []).entries()) for (const [li, L] of (B.lines || []).entries()) yield { ei, si, bi, li, E, S, B, L };
+}
+// ป้ายท่าตัวละคร
+export const VIEWS = ['front', '3q', 'side-l', 'side-r', 'back'];
+export const FRAMES = ['full', 'half', 'close'];
+export const ACT_RE = /^[a-z][a-z0-9]{0,15}$/;
+export function poseLabel(p) {
+  const view = VIEWS.includes(p?.view) ? p.view : 'front';
+  const frame = FRAMES.includes(p?.frame) ? p.frame : 'half';
+  const act = ACT_RE.test(p?.act || '') ? p.act : 'stand';
+  const mood = toSlug(p?.mood, 12);
+  return `${view}_${frame}_${act}${mood ? `-${mood}` : ''}`;
+}
+// ชื่อไฟล์ทุกท่าของตัวละคร: ลำดับ nn นับแยกตามป้ายเดียวกัน
+export function poseNames(slug, poses) {
+  const seen = {}; const out = {};
+  for (const p of poses || []) { const l = poseLabel(p); seen[l] = (seen[l] || 0) + 1; out[p.id] = `${slug}_${l}_${p2(seen[l])}${p.ext || '.png'}`; }
+  return out;
+}
+// ท่าที่ใช้ทำคลิปพูด: ท่าที่เลือกในบรรทัด > หน้าตรง > ท่าแรก
+export const pickPose = (poses, id) => (poses || []).find((p) => p.id === id) || (poses || []).find((p) => p.view === 'front') || (poses || [])[0] || null;
+
+const clean = (v, n) => String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
+const IMG_EXT = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.webp' };
+const MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.mp3': 'audio/mpeg', '.mp4': 'video/mp4', '.webm': 'video/webm', '.gif': 'image/gif', '.json': 'application/json', '.txt': 'text/plain; charset=UTF-8', '.wav': 'audio/wav' };
+const ROOT_NAME = process.env.DRAMA_DRIVE_ROOT || 'McRich-Studio';
+const TRASH = '_ลบแล้ว';
+
+export function registerDrama(app, { q, auth, wrap, log, DATA_DIR, drive }) {
+  const DIR = path.join(DATA_DIR, 'drama');
+  const CHARS = path.join(DIR, 'chars'), STATE = path.join(DIR, 'drive'), TMP = path.join(DIR, 'tmp');
+  for (const d of [CHARS, STATE, TMP]) fs.mkdirSync(d, { recursive: true });
+  const readJ = (f, d = null) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
+  const writeJ = (f, o) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(`${f}.tmp`, JSON.stringify(o)); fs.renameSync(`${f}.tmp`, f); };
+  const isAdmin = async (uid) => !!(await q('SELECT is_admin FROM users WHERE id=$1', [uid])).rows[0]?.is_admin;
+  const admin = (fn) => wrap(async (req, res) => { if (!(await isAdmin(req.uid))) return res.status(403).json({ error: 'เมนูละคร/คลังตัวละคร เปิดให้เฉพาะแอดมิน' }); return fn(req, res); });
+  const up = multer({ dest: TMP, limits: { fileSize: 30 * 1024 * 1024, files: 1 } });
+
+  // ---------- คลังตัวละครกลาง (ต่อผู้ใช้) ----------
+  const uDir = (uid) => path.join(CHARS, String(Number(uid)));
+  const cDir = (uid, slug) => path.join(uDir(uid), slug);
+  const meta = (uid, slug) => readJ(path.join(cDir(uid, slug), 'meta.json'), null) || { slug, name: '', poses: [] };
+  const saveMeta = (uid, m) => writeJ(path.join(cDir(uid, m.slug), 'meta.json'), m);
+  const charList = (uid) => (fs.existsSync(uDir(uid)) ? fs.readdirSync(uDir(uid)) : []).filter((s) => toSlug(s) === s).map((s) => meta(uid, s)).filter((m) => m.poses.length || m.name);
+  const charView = (m) => { const names = poseNames(m.slug, m.poses); return { slug: m.slug, name: m.name || '', poses: m.poses.map((p) => ({ ...p, file: names[p.id], url: `api/drama/chars/${m.slug}/${p.id}?v=${p.at}` })) }; };
+  const poseFile = (uid, slug, p) => path.join(cDir(uid, slug), `${p.id}${p.ext || '.png'}`);
+  // ใช้กับ ComfyUI: ภาพท่าของตัวละคร → { file, name, sub } หรือ null
+  function poseFor(uid, slug, poseId) {
+    if (!slug || toSlug(slug) !== slug) return null;
+    const m = meta(uid, slug); const p = pickPose(m.poses, poseId); if (!p) return null;
+    const f = poseFile(uid, slug, p); if (!fs.existsSync(f)) return null;
+    return { file: f, name: poseNames(slug, m.poses)[p.id], sub: `char/${slug}`, id: p.id };
+  }
+  const labels = (b) => ({ view: VIEWS.includes(b.view) ? b.view : 'front', frame: FRAMES.includes(b.frame) ? b.frame : 'half', act: ACT_RE.test(String(b.act || '').toLowerCase()) ? String(b.act).toLowerCase() : 'stand', mood: toSlug(b.mood, 12) });
+
+  app.get('/api/drama/chars', auth, admin(async (req, res) => { res.json({ items: charList(req.uid).map(charView), views: VIEWS, frames: FRAMES }); }));
+  app.get('/api/drama/chars/:slug/:pose', auth, admin(async (req, res) => {
+    const slug = toSlug(req.params.slug); const m = meta(req.uid, slug); const p = m.poses.find((x) => x.id === req.params.pose);
+    const f = p && poseFile(req.uid, slug, p);
+    if (!f || !fs.existsSync(f)) return res.status(404).json({ error: 'ไม่พบภาพ' });
+    res.setHeader('content-type', MIME[p.ext] || 'image/png'); res.setHeader('cache-control', 'private, max-age=86400'); fs.createReadStream(f).pipe(res);
+  }));
+  // เพิ่มท่า: อัปไฟล์ (img) · จากอวตาร (avatarId) · จากผลงาน ComfyUI (job + f) · ภาพตัวละครเดิมของบท (itemId + castId)
+  app.post('/api/drama/chars/:slug/poses', auth, up.single('img'), admin(async (req, res) => {
+    const tmp = req.file?.path;
+    try {
+      const slug = toSlug(req.params.slug);
+      if (!slug || slug !== String(req.params.slug)) return res.status(400).json({ error: 'ชื่ออังกฤษของตัวละครใช้ได้แค่ a-z 0-9 และ - เช่น somchai' });
+      const b = req.body || {};
+      let src = null, ext = '.png';
+      if (req.file) {
+        if (!IMG_EXT[req.file.mimetype]) return res.status(400).json({ error: 'ใช้ไฟล์ภาพ PNG / JPG / WEBP' });
+        src = req.file.path; ext = IMG_EXT[req.file.mimetype];
+      } else if (b.avatarId) {
+        const a = (await q('SELECT file FROM avatars WHERE id=$1 AND user_id=$2', [Number(b.avatarId) || 0, req.uid])).rows[0];
+        const f = a && path.join(DATA_DIR, 'avatars', path.basename(a.file));
+        if (!f || !fs.existsSync(f)) return res.status(404).json({ error: 'ไม่พบภาพอวตาร' });
+        src = f; ext = (path.extname(f) || '.jpg').toLowerCase();
+      } else if (b.job) {
+        const j = /^[\w-]{4,40}$/.test(b.job) ? readJ(path.join(DATA_DIR, 'comfy', 'jobs', `${b.job}.json`)) : null;
+        const o = j && (j.outputs || []).find((x) => x.f === b.f && x.kind === 'image');
+        const f = o && path.join(DATA_DIR, 'comfy', 'out', j.id, o.f);
+        if (!f || !fs.existsSync(f)) return res.status(404).json({ error: 'ไม่พบภาพในงาน ComfyUI (หมดอายุ?)' });
+        src = f; ext = (path.extname(f) || '.png').toLowerCase();
+      } else if (b.itemId && b.castId) {
+        const it = (await q("SELECT id FROM prompt_items WHERE id=$1 AND user_id=$2 AND kind='script'", [b.itemId, req.uid])).rows[0];
+        const f = it && path.join(DATA_DIR, 'comfy', 'cast', `${Number(it.id)}-${String(b.castId).replace(/[^\w-]/g, '')}.img`);
+        if (!f || !fs.existsSync(f)) return res.status(404).json({ error: 'บทนี้ยังไม่มีภาพตัวละครเดิม' });
+        src = f; ext = fs.existsSync(`${f}.ext`) ? fs.readFileSync(`${f}.ext`, 'utf8').trim() : '.png';
+      } else return res.status(400).json({ error: 'เลือกภาพก่อน' });
+      if (!MIME[ext] || !/^image\//.test(MIME[ext])) ext = '.png';
+      const m = meta(req.uid, slug); if (b.name) m.name = clean(b.name, 40);
+      if (m.poses.length >= 60) return res.status(400).json({ error: 'ตัวละครนี้มีครบ 60 ท่าแล้ว ลบท่าที่ไม่ใช้ก่อน' });
+      const p = { id: crypto.randomBytes(4).toString('hex'), ...labels(b), ext, at: Date.now() };
+      fs.mkdirSync(cDir(req.uid, slug), { recursive: true });
+      fs.copyFileSync(src, poseFile(req.uid, slug, p));
+      m.poses.push(p); saveMeta(req.uid, m); touch(req.uid);
+      res.json({ char: charView(m), pose: p.id });
+    } finally { if (tmp) fs.rm(tmp, { force: true }, () => {}); }
+  }));
+  app.patch('/api/drama/chars/:slug/poses/:pose', auth, admin(async (req, res) => {
+    const slug = toSlug(req.params.slug); const m = meta(req.uid, slug); const p = m.poses.find((x) => x.id === req.params.pose);
+    if (!p) return res.status(404).json({ error: 'ไม่พบท่านี้' });
+    Object.assign(p, labels({ ...p, ...req.body })); saveMeta(req.uid, m); touch(req.uid);
+    res.json({ char: charView(m) });
+  }));
+  app.delete('/api/drama/chars/:slug/poses/:pose', auth, admin(async (req, res) => {
+    const slug = toSlug(req.params.slug); const m = meta(req.uid, slug); const p = m.poses.find((x) => x.id === req.params.pose);
+    if (p) { fs.rmSync(poseFile(req.uid, slug, p), { force: true }); m.poses = m.poses.filter((x) => x !== p); saveMeta(req.uid, m); touch(req.uid); }
+    res.json({ char: charView(m) });
+  }));
+
+  // ---------- Google Drive ----------
+  const G = 'https://www.googleapis.com';
+  const gfetch = async (at, url, init = {}) => {
+    const r = await fetch(url, { ...init, headers: { authorization: `Bearer ${at}`, ...(init.headers || {}) }, signal: AbortSignal.timeout(init.timeout || 120000) });
+    const j = r.status === 204 ? {} : await r.json().catch(() => ({}));
+    if (!r.ok) { const e = new Error(`drive ${r.status} ${j.error?.message || ''}`.trim()); e.status = r.status; throw e; }
+    return j;
+  };
+  const mkFolder = (at, name, parent) => gfetch(at, `${G}/drive/v3/files?fields=id`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, mimeType: 'application/vnd.google-apps.folder', ...(parent ? { parents: [parent] } : {}) }) }).then((j) => j.id);
+  const multipart = (metaObj, buf, mime) => {
+    const b = `mcrich${crypto.randomBytes(8).toString('hex')}`;
+    return { body: Buffer.concat([Buffer.from(`--${b}\r\ncontent-type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metaObj)}\r\n--${b}\r\ncontent-type: ${mime}\r\n\r\n`), buf, Buffer.from(`\r\n--${b}--`)]), type: `multipart/related; boundary=${b}` };
+  };
+  const createFile = async (at, parent, name, buf, mime) => { const m = multipart({ name, parents: [parent] }, buf, mime); return (await gfetch(at, `${G}/upload/drive/v3/files?uploadType=multipart&fields=id`, { method: 'POST', headers: { 'content-type': m.type }, body: m.body, timeout: 600000 })).id; };
+  const updateFile = async (at, id, name, buf, mime) => { const m = multipart({ name }, buf, mime); await gfetch(at, `${G}/upload/drive/v3/files/${id}?uploadType=multipart&fields=id`, { method: 'PATCH', headers: { 'content-type': m.type }, body: m.body, timeout: 600000 }); };
+  const moveFile = async (at, id, name, from, to) => {
+    const qs = new URLSearchParams({ fields: 'id' }); if (from !== to) { qs.set('addParents', to); qs.set('removeParents', from); }
+    await gfetch(at, `${G}/drive/v3/files/${id}?${qs}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name }) });
+  };
+
+  const stFile = (uid) => path.join(STATE, `${Number(uid)}.json`);
+  const status = new Map(); // uid → { at, ok, err, up, moved, running }
+  const timers = new Map(); const running = new Map();
+  // เรียกทุกครั้งที่บท/ตัวละคร/คลิปเปลี่ยน · รวมงานแล้วซิงก์หลัง 15 วิ (กันส่งถี่)
+  function touch(uid, delay = 15000) {
+    uid = Number(uid); if (!uid) return;
+    clearTimeout(timers.get(uid));
+    timers.set(uid, setTimeout(() => { timers.delete(uid); run(uid); }, delay));
+  }
+  async function run(uid) {
+    if (running.get(uid)) { running.set(uid, 'again'); return; }
+    running.set(uid, true);
+    try { await syncUser(uid); } catch (e) { log('drama sync fail', uid, String(e.message).slice(0, 160)); status.set(uid, { ...(status.get(uid) || {}), at: Date.now(), ok: false, err: String(e.message).slice(0, 160) }); }
+    const again = running.get(uid) === 'again'; running.delete(uid);
+    if (again) touch(uid, 3000);
+  }
+
+  // สิ่งที่ควรมีใน Drive ตอนนี้: key → { dir, name, ver, load() }
+  async function desired(uid) {
+    const want = new Map(); const warn = [];
+    const chars = charList(uid);
+    for (const m of chars) { const names = poseNames(m.slug, m.poses); for (const p of m.poses) want.set(`pose:${m.slug}:${p.id}`, { dir: `char/${m.slug}`, name: names[p.id], ver: String(p.at), load: () => { const f = poseFile(uid, m.slug, p); return fs.existsSync(f) ? fs.readFileSync(f) : null; } }); }
+    const its = (await q("SELECT id, title, data FROM prompt_items WHERE user_id=$1 AND kind='script' ORDER BY id", [uid])).rows;
+    const taken = new Map();
+    for (const it of its) {
+      const D = it.data || {}; const code = storyCode(D);
+      if (!code) continue;
+      const k = `${code}/s${seasonNo(D)}`;
+      if (taken.has(k)) { warn.push(`บท "${it.title}" ใช้รหัส ${code} Season ${seasonNo(D)} ซ้ำกับ "${taken.get(k)}" · ข้ามไป`); continue; }
+      taken.set(k, it.title);
+      const cmap = new Map(chars.map((m) => [m.slug, m]));
+      const castInfo = (D.cast || []).map((c) => { const slug = castSlug(D, c.id); const m = cmap.get(slug); return { slug, name: c.name || '', voice: c.voice || '', detail: c.detail || '', poses: m ? Object.values(poseNames(slug, m.poses)).map((n) => `char/${slug}/${n}`) : [] }; });
+      for (const [ei, E] of (D.eps || []).entries()) {
+        const ep = { code, season: seasonNo(D), story: it.title, ep: ei + 1, title: E.title || '', dir: epDir(D, ei), cast: castInfo, scenes: [] };
+        const txt = [`${it.title} · ${code} Season ${seasonNo(D)} · ${E.title || `EP ${ei + 1}`}`, ''];
+        for (const [si, S] of (E.scenes || []).entries()) {
+          const sc = { no: si + 1, title: S.title || '', subs: [] }; ep.scenes.push(sc); txt.push(`--- ฉาก ${si + 1} ${S.title || ''} ---`);
+          for (const [bi, B] of (S.subs || []).entries()) {
+            const dir = subDir(D, ei, si, bi); const sb = { no: bi + 1, title: B.title || '', dir, lines: [] }; sc.subs.push(sb); txt.push(`[ฉากย่อย ${bi + 1}] ${B.title || ''}`);
+            for (const [li, L] of (B.lines || []).entries()) {
+              const slug = castSlug(D, L.c); const lc = lineCode(D, ei, si, bi, li, slug);
+              const row = { code: lc, no: li + 1, who: slug, name: L.c === '_nar' ? 'บรรยาย' : (D.cast || []).find((c) => c.id === L.c)?.name || '', text: L.text || '', tone: L.tone || '', speed: lineSpeed(D, L), audio: null, clip: null, pose: null };
+              const m = cmap.get(slug); const p = m && pickPose(m.poses, L.pose); if (p) row.pose = `char/${slug}/${poseNames(slug, m.poses)[p.id]}`;
+              if (L.audio?.f && /^[\w-]+\.mp3$/.test(L.audio.f)) {
+                const src = path.join(DATA_DIR, 'script-audio', String(it.id), L.audio.f); const sp = lineSpeed(D, L);
+                row.audio = `${lc}.mp3`;
+                want.set(`aud:${it.id}:${L.id}`, { dir, name: row.audio, ver: `${L.audio.f}@${sp}`, load: async () => (fs.existsSync(src) ? fs.readFileSync(await speedFile(src, sp).catch(() => src)) : null) });
+              }
+              const j = L.clip?.job && /^[\w-]{4,40}$/.test(L.clip.job) ? readJ(path.join(DATA_DIR, 'comfy', 'jobs', `${L.clip.job}.json`)) : null;
+              const outs = j?.status === 'done' ? (j.outputs || []).filter((o) => o.kind === 'video' || o.kind === 'image') : [];
+              for (const [n, o] of outs.entries()) {
+                const ext = path.extname(o.f).toLowerCase(); const name = `${lc}-clip${outs.length > 1 ? n + 1 : ''}${ext}`;
+                if (!n) row.clip = name;
+                want.set(`clip:${it.id}:${L.id}:${n}`, { dir, name, ver: `${j.id}/${o.f}`, load: () => { const f = path.join(DATA_DIR, 'comfy', 'out', j.id, o.f); return fs.existsSync(f) ? fs.readFileSync(f) : null; } });
+              }
+              sb.lines.push(row);
+              txt.push(`${lc} ${row.name || slug}${L.tone ? ` (${L.tone})` : ''}: ${L.text || ''}${row.audio ? '' : '  (ยังไม่มีเสียง)'}`);
+            }
+          }
+        }
+        const js = Buffer.from(JSON.stringify(ep, null, 2), 'utf8'); const tx = Buffer.from(`﻿${txt.join('\r\n')}`, 'utf8');
+        const h = (b) => crypto.createHash('sha1').update(b).digest('hex').slice(0, 16);
+        want.set(`epj:${it.id}:${E.id}`, { dir: ep.dir, name: 'ep.json', ver: h(js), load: () => js });
+        want.set(`ept:${it.id}:${E.id}`, { dir: ep.dir, name: 'script.txt', ver: h(tx), load: () => tx });
+      }
+    }
+    return { want, warn };
+  }
+
+  async function syncUser(uid) {
+    if (!(await isAdmin(uid))) return;
+    const acc = drive && await drive.access(uid).catch((e) => { throw new Error(e.message === 'revoked' ? 'Google Drive ถูกยกเลิกสิทธิ์ เชื่อมใหม่ในโปรไฟล์' : `ต่อ Drive ไม่ได้: ${e.message}`); });
+    if (!acc) { status.set(uid, { at: Date.now(), ok: false, err: 'ยังไม่ได้เชื่อม Google Drive (โปรไฟล์ → Google Drive)' }); return; }
+    const { at } = acc;
+    const st = readJ(stFile(uid), null) || { root: '', folders: {}, files: {} };
+    // โฟลเดอร์หลัก: ถ้าถูกลบ/ย้ายลงถังขยะ สร้างใหม่และเริ่มนับใหม่
+    let rootOk = false;
+    if (st.root) { try { const j = await gfetch(at, `${G}/drive/v3/files/${st.root}?fields=id,trashed`); rootOk = !j.trashed; } catch (e) { if (e.status !== 404) throw e; } }
+    if (!rootOk) { st.root = await mkFolder(at, ROOT_NAME); st.folders = {}; st.files = {}; }
+    const save = () => writeJ(stFile(uid), st);
+    const folderOf = async (dir) => {
+      if (!dir) return st.root;
+      if (st.folders[dir]) return st.folders[dir];
+      const parent = await folderOf(path.posix.dirname(dir) === '.' ? '' : path.posix.dirname(dir));
+      st.folders[dir] = await mkFolder(at, path.posix.basename(dir), parent); save();
+      return st.folders[dir];
+    };
+    const { want, warn } = await desired(uid);
+    let upN = 0, mvN = 0, skip = 0;
+    for (const [key, w] of want) {
+      const cur = st.files[key];
+      if (cur && cur.ver === w.ver && cur.dir === w.dir && cur.name === w.name) continue;
+      try {
+        const parent = await folderOf(w.dir);
+        if (cur && cur.ver === w.ver) { await moveFile(at, cur.id, w.name, st.folders[cur.dir] || parent, parent); mvN++; }
+        else {
+          const buf = await w.load();
+          if (!buf) { if (cur) { await moveFile(at, cur.id, w.name, st.folders[cur.dir] || parent, parent); mvN++; st.files[key] = { ...cur, dir: w.dir, name: w.name }; save(); } else skip++; continue; } // ต้นฉบับหมดอายุ: เก็บไฟล์เดิมใน Drive ไว้
+          const mime = MIME[path.extname(w.name).toLowerCase()] || 'application/octet-stream';
+          if (cur) { await moveFile(at, cur.id, w.name, st.folders[cur.dir] || parent, parent); await updateFile(at, cur.id, w.name, buf, mime); }
+          else st.files[key] = { id: await createFile(at, parent, w.name, buf, mime) };
+          upN++;
+        }
+        st.files[key] = { ...st.files[key], ver: w.ver, dir: w.dir, name: w.name }; save();
+      } catch (e) {
+        if (e.status === 404) { // ไฟล์/โฟลเดอร์ใน Drive ถูกลบไป: ล้างแคช แล้วรอบหน้าสร้างใหม่
+          delete st.files[key]; for (const [d, id] of Object.entries(st.folders)) if (d === w.dir || (cur && d === cur.dir)) delete st.folders[d]; save(); touch(uid, 5000); continue;
+        }
+        throw e;
+      }
+    }
+    // ของที่ถูกลบออกจากบท/คลัง: ย้ายไปโฟลเดอร์ _ลบแล้ว (ไม่ลบทิ้ง กู้คืนได้)
+    for (const [key, cur] of Object.entries(st.files)) {
+      if (want.has(key)) continue;
+      try { const t = await folderOf(TRASH); await moveFile(at, cur.id, cur.name, st.folders[cur.dir] || t, t); mvN++; } catch (e) { if (e.status !== 404) throw e; }
+      delete st.files[key]; save();
+    }
+    status.set(uid, { at: Date.now(), ok: true, err: warn.join(' · '), up: upN, moved: mvN, skip, email: acc.email || '', files: Object.keys(st.files).length });
+    if (upN || mvN) log('drama sync', uid, `up ${upN} moved ${mvN}`);
+  }
+
+  app.get('/api/drama/status', auth, admin(async (req, res) => {
+    const d = drive ? await drive.info(req.uid) : { ready: false, connected: false };
+    const st = readJ(stFile(req.uid), null);
+    res.json({ drive: d, sync: status.get(req.uid) || null, pending: timers.has(req.uid) || !!running.get(req.uid), folder: st?.root ? `https://drive.google.com/drive/folders/${st.root}` : '', root: ROOT_NAME });
+  }));
+  app.post('/api/drama/sync', auth, admin(async (req, res) => { touch(req.uid, 500); res.json({ ok: true }); }));
+
+  return { touch, poseFor, charList };
+}

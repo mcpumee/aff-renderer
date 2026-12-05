@@ -2,7 +2,8 @@
 export const PLIB_KINDS = ['script', 'story', 'scene', 'char', 'vehicle', 'tool', 'weapon', 'household'];
 const clean = (v, n) => String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
 
-export function registerPromptLib(app, { q, auth, wrap }) {
+export function registerPromptLib(app, { q, auth, wrap, onScript }) {
+  const scriptTouched = (uid, kind) => { if (kind === 'script' && onScript) try { onScript(uid); } catch {} };
   const own = async (uid, id) => (await q('SELECT id, name FROM prompt_folders WHERE id=$1 AND user_id=$2', [id, uid])).rows[0];
 
   app.get('/api/plib', auth, wrap(async (req, res) => {
@@ -29,6 +30,7 @@ export function registerPromptLib(app, { q, auth, wrap }) {
   }));
   app.delete('/api/plib/folders/:id', auth, wrap(async (req, res) => {
     await q('DELETE FROM prompt_folders WHERE id=$1 AND user_id=$2', [req.params.id, req.uid]);
+    scriptTouched(req.uid, 'script');
     res.json({ ok: true });
   }));
   app.get('/api/plib/folders/:id/items', auth, wrap(async (req, res) => {
@@ -68,6 +70,7 @@ export function registerPromptLib(app, { q, auth, wrap }) {
     const title = b.title != null ? clean(b.title, 120) || 'ไม่มีชื่อ' : null;
     await q('UPDATE prompt_items SET data=COALESCE($3, data), title=COALESCE($4, title) WHERE id=$1 AND user_id=$2', [cur.id, req.uid, data, title]);
     await q('UPDATE prompt_folders SET updated_at=now() WHERE id=$1', [cur.folder_id]);
+    scriptTouched(req.uid, cur.kind);
     res.json({ ok: true });
   }));
   app.get('/api/plib/items/:id', auth, wrap(async (req, res) => {
@@ -76,7 +79,8 @@ export function registerPromptLib(app, { q, auth, wrap }) {
     res.json(rows[0]);
   }));
   app.delete('/api/plib/items/:id', auth, wrap(async (req, res) => {
-    await q('DELETE FROM prompt_items WHERE id=$1 AND user_id=$2', [req.params.id, req.uid]);
+    const del = (await q('DELETE FROM prompt_items WHERE id=$1 AND user_id=$2 RETURNING kind', [req.params.id, req.uid])).rows[0];
+    scriptTouched(req.uid, del?.kind);
     res.json({ ok: true });
   }));
 }

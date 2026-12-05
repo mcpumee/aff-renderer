@@ -5,6 +5,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { makeZip } from './zip.mjs';
+import { storyCode, castSlug, lineCode, subDir, seasonNo } from './drama.mjs';
 
 // ปรับความเร็วเสียงด้วย ffmpeg (atempo: เร็ว/ช้าลงโดยเสียงไม่แหลมไม่ทุ้ม) · ไม่เรียก ElevenLabs ซ้ำ ไม่เสียเครดิต
 export const normSpeed = (v) => { const n = Math.round((Number(v) || 1) * 100) / 100; return n >= 0.5 && n <= 2 ? n : 1; };
@@ -209,7 +210,9 @@ export function registerScriptVoice(app, { q, auth, wrap, log, DATA_DIR }) {
     const D = it.data || {}; const cast = new Map((D.cast || []).map((c) => [c.id, c]));
     const epSel = req.query.ep !== undefined && req.query.ep !== '' ? Number(req.query.ep) : null;
     const scSel = req.query.sc !== undefined && req.query.sc !== '' ? Number(req.query.sc) : null;
-    const root = safe(it.title, 60);
+    // มีรหัสเรื่อง → ใช้ชื่อไฟล์ชุดเดียวกับ Drive / ComfyUI (series/<code>/s01/e03/sc02/sub01/<รหัสบรรทัด>.mp3)
+    const code = storyCode(D);
+    const root = code ? `series/${code}/s${p2(seasonNo(D))}` : safe(it.title, 60);
     const files = []; const jobs = []; const txt = [`${it.title}`, ''];
     let missing = 0;
     (D.eps || []).forEach((E, ei) => {
@@ -222,8 +225,8 @@ export function registerScriptVoice(app, { q, auth, wrap, log, DATA_DIR }) {
           txt.push(`[ฉากย่อย${p2(bi + 1)}] ${B.title || ''}`);
           (B.lines || []).forEach((L, li) => {
             const who = L.c === '_nar' ? 'บรรยาย' : cast.get(L.c)?.name || 'ไม่ระบุ';
-            const name = `${p2(li + 1)}_${safe(who, 30)}.mp3`;
-            const rel = `${root}/EP${p2(ei + 1)}/ฉาก${p2(si + 1)}/ฉากย่อย${p2(bi + 1)}/${name}`;
+            const rel = code ? `${subDir(D, ei, si, bi)}/${lineCode(D, ei, si, bi, li, castSlug(D, L.c))}.mp3`
+              : `${root}/EP${p2(ei + 1)}/ฉาก${p2(si + 1)}/ฉากย่อย${p2(bi + 1)}/${p2(li + 1)}_${safe(who, 30)}.mp3`;
             const p = L.audio?.f && fileOf(it.id, L.audio.f);
             const has = p && fs.existsSync(p);
             const sp = lineSpeed(D, L);
@@ -239,7 +242,7 @@ export function registerScriptVoice(app, { q, auth, wrap, log, DATA_DIR }) {
     if (!files.length) return res.status(400).json({ error: 'ยังไม่มีไฟล์เสียงในส่วนที่เลือก (หรือหมดอายุ 30 วันแล้ว)' });
     files.push({ name: `${root}/script.txt`, data: Buffer.from(`﻿${txt.join('\r\n')}`, 'utf8') });
     const zip = makeZip(files);
-    const fname = `${root}${epSel != null ? `_EP${p2(epSel + 1)}` : ''}${scSel != null ? `_ฉาก${p2(scSel + 1)}` : ''}.zip`;
+    const fname = `${code ? `${code}-s${p2(seasonNo(D))}` : root}${epSel != null ? `_EP${p2(epSel + 1)}` : ''}${scSel != null ? `_ฉาก${p2(scSel + 1)}` : ''}.zip`;
     res.setHeader('content-type', 'application/zip');
     res.setHeader('content-disposition', `attachment; filename="script.zip"; filename*=UTF-8''${encodeURIComponent(fname)}`);
     res.setHeader('x-missing', String(missing));

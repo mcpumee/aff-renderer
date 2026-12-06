@@ -311,21 +311,24 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama }) {
       if (prompts.length > 8) return res.status(400).json({ error: 'ส่งได้ครั้งละไม่เกิน 8 พรอมต์' });
       const ratio = IMG_SIZES[b.ratio] ? b.ratio : '9:16';
       const count = Math.max(1, Math.min(4, Math.round(Number(b.count) || 1)));
+      const lock = b.seed !== undefined && b.seed !== null && b.seed !== '' && Number.isFinite(Number(b.seed)) ? Math.max(0, Math.min(2 ** 48, Math.floor(Number(b.seed)))) : null;
       const refsIn = (Array.isArray(b.refs) ? b.refs : []).slice(0, 4);
       // ภาพอ้างอิง → ไฟล์บนเซิร์ฟเวอร์
       const refs = [];
       for (const r of refsIn) {
         if (r?.t === 'pose') { const x = drama?.poseExact?.(req.uid, String(r.slug || ''), String(r.id || '')); if (!x) return res.status(400).json({ error: `ไม่พบท่าตัวละคร ${clean(r.slug, 20)}` }); refs.push({ path: x.file, as: x.name, sub: x.sub, label: `${r.slug}` }); }
         else if (r?.t === 'loc') { const x = drama?.locFor?.(req.uid, String(r.slug || ''), String(r.id || '')); if (!x) return res.status(400).json({ error: `ไม่พบภาพฉาก ${clean(r.slug, 20)}` }); refs.push({ path: x.file, as: x.name, sub: x.sub, label: `${r.slug}` }); }
+        else if (r?.t === 'job') { const j = /^[\w-]{4,40}$/.test(String(r.job || '')) ? jobGet(r.job) : null; const o = j && (j.outputs || []).find((x) => x.f === r.f && x.kind === 'image'); const f = o && path.join(OUT, j.id, o.f); if (!f || !fs.existsSync(f)) return res.status(400).json({ error: 'ไม่พบภาพผลงานนี้ (หมดอายุ?)' }); refs.push({ path: f, as: `out_${j.id}_${o.f}`, sub: 'mcrich/ref', label: 'ผลงาน' }); }
         else if (r?.t === 'up') { const f = files[`ref_${String(r.key || '').replace(/\W/g, '')}`]; if (!f || !/^image\//.test(f.mimetype || '')) return res.status(400).json({ error: 'ไฟล์ภาพอ้างอิงไม่ถูกต้อง' }); refs.push({ path: f.path, as: `ref_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}${path.extname(f.originalname || '') || '.png'}`, sub: 'mcrich/ref', label: 'อัปเอง' }); }
       }
       const names = []; for (const r of refs) names.push(await uploadTo(r.path, r.as, r.sub));
       const day = new Date().toISOString().slice(2, 10).replace(/-/g, '');
       const jobs = [];
       for (const p of prompts) {
-        const api = qwenGraph({ prompt: p.text, refs: names, ratio, batch: count, seed: Math.floor(Math.random() * 2 ** 48), prefix: `mcrich/img/${day}/${String(p.hint || 'img').replace(/[^\w-]/g, '') || 'img'}` });
+        const seed = lock ?? Math.floor(Math.random() * 2 ** 48);
+        const api = qwenGraph({ prompt: p.text, refs: names, ratio, batch: count, seed, prefix: `mcrich/img/${day}/${String(p.hint || 'img').replace(/[^\w-]/g, '') || 'img'}` });
         const w = { id: 'imagine', name: '🎨 สร้างภาพ (Qwen Image 2.1)', api, inputs: [] };
-        jobs.push(await submit({ w, ref: { kind: 'imagine', hint: p.hint, prompt: p.text.slice(0, 4000), refs: refs.map((r) => r.label), ratio, count, src: clean(b.src, 80), ...(p.ctx ? { ctx: p.ctx } : {}) }, label: p.label || clean(p.text, 50), uid: req.uid }));
+        jobs.push(await submit({ w, ref: { kind: 'imagine', hint: p.hint, prompt: p.text.slice(0, 4000), refs: refs.map((r) => r.label), ratio, count, seed, src: clean(b.src, 80), ...(p.ctx ? { ctx: p.ctx } : {}) }, label: p.label || clean(p.text, 50), uid: req.uid }));
       }
       res.json({ jobs: jobs.map(jobView) });
     } catch (e) { res.status(502).json({ error: e.message }); }

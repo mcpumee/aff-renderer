@@ -637,7 +637,7 @@ function dmPoses(c, i) {
   const slug = dmSlug(c.slug); const P = (slug && DM.chars?.[slug]?.poses) || []; const A = DM.add;
   return `<label class="f" style="font-size:13px">ชื่ออังกฤษ (ตั้งชื่อไฟล์ · ใช้ร่วมทุกเรื่อง)<input type="text" maxlength="20" data-ccslug="${i}" value="${esc(c.slug || '')}" placeholder="เช่น somchai" autocapitalize="off" autocomplete="off" spellcheck="false"></label>
     ${!slug ? '<span class="muted" style="font-size:12px">ใส่ชื่ออังกฤษก่อน จึงเพิ่มท่าตัวละครได้ (ชื่อเดียวกันในบทอื่น = ตัวละครเดียวกัน)</span>' : `<b style="font-size:13px">🧍 ท่าตัวละคร ${P.length} ท่า · char/${esc(slug)}</b>
-    ${P.length ? `<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px">${P.map((p) => `<div style="display:flex;flex-direction:column;gap:3px"><img src="${p.url}" alt="" loading="lazy" style="width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:8px;background:#8882"><span style="font-size:10px;font-family:ui-monospace,monospace;word-break:break-all">${esc(p.file)}</span><button type="button" class="btn ghost sm" data-pse="${esc(slug)}|${p.id}">แก้ป้าย</button></div>`).join('')}</div>` : ''}
+    ${P.length ? `<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px">${P.map((p) => `<div style="display:flex;flex-direction:column;gap:3px"><img src="${p.url}" alt="" loading="lazy" style="width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:8px;background:#8882"><span style="font-size:10px;font-family:ui-monospace,monospace;word-break:break-all">${esc(p.file)}</span><button type="button" class="btn ghost sm" data-pse="${esc(slug)}|${p.id}">แก้ป้าย</button><button type="button" class="btn ${DM.chars[slug].main === p.id ? '' : 'ghost'} sm" data-pmain="${esc(slug)}|${p.id}" title="ภาพต้นแบบ ใช้เป็น image1 ตอนสร้างภาพช็อต">${DM.chars[slug].main === p.id ? '⭐ ต้นแบบ' : '☆ ตั้งต้นแบบ'}</button></div>`).join('')}</div>` : ''}
     ${A && A.where === `cast:${c.id}` ? dmForm(A) : `<div class="grid2"><label class="btn ghost sm" style="cursor:pointer">📱 อัปจากเครื่อง<input type="file" accept="image/png,image/jpeg,image/webp" data-psup="${i}" hidden></label><button type="button" class="btn ghost sm" data-psav="${i}">🧑 จากอวตาร</button></div>
     ${c.imgAt ? `<button type="button" class="btn ghost sm" data-psleg="${i}">↪ ใช้ภาพเดิมของบทเป็นท่าในคลัง</button>` : ''}
     <span class="muted" style="font-size:12px">ภาพจาก ComfyUI: ไปที่แท็บ ComfyUI → งานล่าสุด → กด "🧍 ตั้งเป็นท่าตัวละคร"</span>`}`}`;
@@ -686,6 +686,7 @@ function dmBindForm(redraw) {
 }
 const dmNew = (where, slug, extra) => ({ where, slug, view: 'front', frame: 'half', act: 'stand', mood: '', ...extra });
 function dmBindPoses(D, redraw) {
+  app.querySelectorAll('[data-pmain]').forEach((b) => b.onclick = async () => { const [slug, id] = b.dataset.pmain.split('|'); const cur = DM.chars?.[slug]?.main === id; try { const x = await api(`api/drama/chars/${slug}/main`, { method: 'PUT', body: { pose: cur ? '' : id } }); DM.chars[slug] = x.char; toast(cur ? 'ยกเลิกภาพต้นแบบแล้ว' : '⭐ ตั้งเป็นภาพต้นแบบแล้ว · ปุ่ม 🎨 ภาพช็อตจะใช้ภาพนี้เป็น image1'); redraw(); } catch (e) { toast(e.message); } });
   app.querySelectorAll('[data-ccslug]').forEach((e) => { e.oninput = () => { D.cast[Number(e.dataset.ccslug)].slug = e.value; scSave(); }; e.onchange = () => { D.cast[Number(e.dataset.ccslug)].slug = dmSlug(e.value); scSave(); redraw(); }; });
   app.querySelectorAll('[data-psup]').forEach((e) => e.onchange = () => { const f = e.files[0]; if (!f) return; const c = D.cast[Number(e.dataset.psup)]; DM.add = dmNew(`cast:${c.id}`, dmSlug(c.slug), { file: f, preview: URL.createObjectURL(f), name: c.name }); redraw(); });
   app.querySelectorAll('[data-psav]').forEach((b) => b.onclick = async () => { const c = D.cast[Number(b.dataset.psav)]; if (!AVS_LOADED) { try { await loadAvatars(); } catch (e) { return toast(e.message); } } DM.add = dmNew(`cast:${c.id}`, dmSlug(c.slug), { pick: 'avatar', name: c.name }); redraw(); });
@@ -1276,7 +1277,7 @@ function scStyleBind(S, B, ch) {
 // บรรทัด → การ์ดภาพช็อตในแท็บ 🎨: image1 = ท่าคนพูด, image2 = ภาพฉากของฉากย่อย, พรอมต์ตั้งต้น + สไตล์ฉาก (แก้ได้ · ต้องยืนยันก่อนส่ง)
 function igFromLine(D, B, L, li, code) {
   const slug = dmCast(D, L.c); const P = DM.chars?.[slug]?.poses || [];
-  const pose = P.find((p) => p.id === L.pose) || P.find((p) => p.view === 'front') || P[0];
+  const main = DM.chars?.[slug]?.main; const pose = P.find((p) => p.id === main) || P.find((p) => p.id === L.pose) || P.find((p) => p.view === 'front') || P[0];
   if (!pose) return toast('ตัวละครนี้ยังไม่มีภาพในคลัง');
   const m = B.loc && (DM.locs || []).find((x) => x.slug === B.loc.slug); const im = m?.imgs.find((x) => x.id === B.loc.id);
   const who = D.cast.find((c) => c.id === L.c)?.name || slug;
@@ -1295,7 +1296,7 @@ const scFindLine = (lineId) => { for (const E of SC?.data?.eps || []) for (const
 // ---------- 🎨 สร้างภาพตัวละคร/ฉาก (Qwen Image 2.1 บน ComfyUI) · ส่งพรอมต์ตามที่แก้ทุกตัวอักษร · ต้องกดยืนยันก่อนส่ง ----------
 const IG_RATIO = [['9:16', '9:16 แนวตั้ง'], ['16:9', '16:9 แนวนอน'], ['1:1', '1:1 จัตุรัส'], ['3:4', '3:4']];
 const IG_ST = { queued: ['รอคิว', 'warn'], running: ['กำลังสร้าง', 'warn'], done: ['เสร็จ', 'ok'], error: ['ไม่สำเร็จ', 'bad'] };
-let IG = { fid: '', folders: [], chars: [], scenes: [], cards: [], refs: [], ratio: '9:16', count: 1, pick: 'char', jobs: [], locs: [], busy: false, src: '' };
+let IG = { fid: '', folders: [], chars: [], scenes: [], cards: [], refs: [], ratio: '9:16', count: 1, pick: 'char', jobs: [], locs: [], busy: false, src: '', seedLock: false, seed: '' };
 let IG_POLL = 0;
 const igId = () => Math.random().toString(36).slice(2, 9);
 // ป้ายท่าจากชนิดภาพที่เลือกในพรอมต์ตัวละคร (เช่น cu_f = หน้าใกล้ หน้าตรง) ใช้เป็นค่าเริ่มต้นตอนเก็บเข้าคลัง
@@ -1344,7 +1345,7 @@ function igRefsHtml() {
   const has = (t, slug, id) => IG.refs.some((r) => r.t === t && r.slug === slug && r.id === id);
   const thumb = (t, slug, id, url, cap) => `<button type="button" class="ig-th" data-ref="${t}|${esc(slug)}|${esc(id)}" aria-pressed="${has(t, slug, id)}" title="${esc(cap)}"><img src="${url}" alt="${esc(cap)}" loading="lazy"><span>${esc(cap)}</span></button>`;
   let body = '';
-  if (IG.pick === 'char') body = chars.length ? chars.map((c) => `<div class="ig-grp"><b>${esc(c.name || c.slug)}</b><div class="ig-row">${c.poses.map((p) => thumb('pose', c.slug, p.id, p.url, `${(DM_FRAMES.find(([k]) => k === p.frame) || [, p.frame])[1]} · ${(DM_VIEWS.find(([k]) => k === p.view) || [, p.view])[1]}`)).join('')}</div></div>`).join('') : '<span class="muted">คลังตัวละครยังว่าง · เพิ่มท่าที่หน้าแรกของบทละคร หรือเก็บจากผลงานด้านล่าง</span>';
+  if (IG.pick === 'char') body = chars.length ? chars.map((c) => `<div class="ig-grp"><b>${esc(c.name || c.slug)}</b><div class="ig-row">${[...c.poses].sort((a, b) => (b.id === c.main) - (a.id === c.main)).map((p) => thumb('pose', c.slug, p.id, p.url, `${p.id === c.main ? '⭐ ' : ''}${(DM_FRAMES.find(([k]) => k === p.frame) || [, p.frame])[1]} · ${(DM_VIEWS.find(([k]) => k === p.view) || [, p.view])[1]}`)).join('')}</div></div>`).join('') : '<span class="muted">คลังตัวละครยังว่าง · เพิ่มท่าที่หน้าแรกของบทละคร หรือเก็บจากผลงานด้านล่าง</span>';
   else if (IG.pick === 'loc') body = IG.locs.length ? IG.locs.map((m) => `<div class="ig-grp"><b>${esc(m.name || m.slug)}</b><div class="ig-row">${m.imgs.map((im, i) => thumb('loc', m.slug, im.id, im.url, `${m.slug} ${i + 1}`)).join('')}</div></div>`).join('') : '<span class="muted">คลังฉากยังว่าง · สร้างภาพฉากแล้วกด ⭐ เก็บเข้าคลังฉาก หรืออัปจากเครื่อง</span>';
   else body = `<label class="btn dark" for="igup" style="cursor:pointer">📷 เลือกภาพจากเครื่อง</label><input id="igup" type="file" accept="image/*" hidden>`;
   return `<div class="ig-sel">${IG.refs.length ? IG.refs.map((r, i) => `<div class="ig-ref"><img src="${r.url}" alt=""><span class="ig-n">image${i + 1}</span><button type="button" class="ig-x" data-unref="${i}" aria-label="เอาออก">✕</button></div>`).join('') : '<span class="muted">ยังไม่ได้เลือก · ไม่ใส่ก็ได้ (สร้างจากข้อความล้วน)</span>'}</div>
@@ -1356,8 +1357,8 @@ function igJobsHtml() {
   return IG.jobs.slice(0, 12).map((j) => { const [st, tone] = IG_ST[j.status] || [j.status, 'warn'];
     return `<div class="ig-job"><div class="row between" style="gap:8px"><b style="font-size:14px">${esc(j.label)}</b><span class="ig-pill ${tone}">${st}${j.status === 'queued' && j.queue ? ` #${j.queue}` : ''}</span></div>
       ${j.error ? `<span style="font-size:13px;color:var(--bad)">⚠️ ${esc(j.error)}</span>` : ''}
-      ${j.outputs.length ? `<div class="ig-out">${j.outputs.filter((o) => o.kind === 'image').map((o) => `<div class="ig-img"><a href="api/comfy/out/${j.id}/${o.f}" target="_blank" rel="noopener"><img src="api/comfy/out/${j.id}/${o.f}" alt="ผลงาน" loading="lazy"></a><button type="button" class="btn sm" data-keep="${j.id}|${o.f}">⭐ เก็บเข้าคลัง</button></div>`).join('')}</div>` : ''}
-      <details><summary class="muted">พรอมต์ที่ส่ง${j.ref?.refs?.length ? ` · อ้างอิง ${j.ref.refs.length} ภาพ` : ''} · ${esc(j.ref?.ratio || '')}</summary><pre class="ig-pre">${esc(j.ref?.prompt || '')}</pre><button type="button" class="btn ghost sm" data-reuse="${j.id}">↻ ใช้พรอมต์นี้อีกครั้ง</button></details></div>`; }).join('');
+      ${j.outputs.length ? `<div class="ig-out">${j.outputs.filter((o) => o.kind === 'image').map((o) => `<div class="ig-img"><a href="api/comfy/out/${j.id}/${o.f}" target="_blank" rel="noopener"><img src="api/comfy/out/${j.id}/${o.f}" alt="ผลงาน" loading="lazy"></a><button type="button" class="btn sm" data-keep="${j.id}|${o.f}">⭐ เก็บเข้าคลัง</button><button type="button" class="btn ghost sm" data-pose="${j.id}|${o.f}">🎯 ทำท่าใหม่จากภาพนี้</button></div>`).join('')}</div>` : ''}
+      <details><summary class="muted">พรอมต์ที่ส่ง${j.ref?.refs?.length ? ` · อ้างอิง ${j.ref.refs.length} ภาพ` : ''} · ${esc(j.ref?.ratio || '')}${j.ref?.seed !== undefined ? ` · seed ${j.ref.seed}` : ''}</summary><pre class="ig-pre">${esc(j.ref?.prompt || '')}</pre><div class="row" style="gap:6px;flex-wrap:wrap"><button type="button" class="btn ghost sm" data-reuse="${j.id}">↻ ใช้พรอมต์นี้อีกครั้ง</button>${j.ref?.seed !== undefined ? `<button type="button" class="btn ghost sm" data-useseed="${j.ref.seed}">🔒 ใช้ seed นี้</button>` : ''}</div></details></div>`; }).join('');
 }
 function drawImg() {
   const on = igOn(); const n = on.length * IG.count;
@@ -1377,13 +1378,16 @@ function drawImg() {
       ${igRefsHtml()}</section>
     <section class="ig-step"><h2><span class="ig-no">4</span>ขนาดและจำนวน</h2>
       <div class="chips">${IG_RATIO.map(([k, l]) => `<button type="button" class="chip" data-ratio="${k}" aria-pressed="${IG.ratio === k}">${l}</button>`).join('')}</div>
-      <div class="chips">${[1, 2, 4].map((k) => `<button type="button" class="chip" data-count="${k}" aria-pressed="${IG.count === k}">${k} ภาพ/พรอมต์</button>`).join('')}</div></section>
+      <div class="chips">${[1, 2, 4].map((k) => `<button type="button" class="chip" data-count="${k}" aria-pressed="${IG.count === k}">${k} ภาพ/พรอมต์</button>`).join('')}</div>
+      <div class="ig-seed"><div class="chips"><button type="button" class="chip" data-seed="0" aria-pressed="${!IG.seedLock}">🎲 seed สุ่ม</button><button type="button" class="chip" data-seed="1" aria-pressed="${IG.seedLock}">🔒 ล็อก seed</button></div>
+        ${IG.seedLock ? `<input id="igseed" type="number" min="0" inputmode="numeric" value="${esc(IG.seed)}" placeholder="ใส่เลข seed หรือกด 🔒 ที่ผลงาน" aria-label="seed">` : ''}
+        <span class="muted">ล็อก seed ใช้เทียบผลตอนแก้พรอมต์นิดเดียว · หน้าตัวละครให้คุมด้วยภาพอ้างอิง (image1) ไม่ใช่ seed</span></div></section>
     <div class="ig-bar"><span><b>${n ? `จะสร้าง ${n} ภาพ` : 'ยังไม่มีพรอมต์ที่จะส่ง'}</b>${n ? `<br><span class="muted">${on.length} พรอมต์ · ${IG.refs.length ? `อ้างอิง ${IG.refs.length} ภาพ` : 'ไม่มีภาพอ้างอิง'} · ${IG.ratio}</span>` : ''}</span><button type="button" class="btn" id="iggo" ${n && !IG.busy ? '' : 'disabled'}>${IG.busy ? 'กำลังส่ง…' : 'ส่งสร้าง ▶'}</button></div>
     <section class="ig-step"><div class="row between"><h2><span class="ig-no">✓</span>ผลงานล่าสุด</h2><button type="button" class="btn ghost sm" id="igref">รีเฟรช</button></div><div id="igjobs">${igJobsHtml()}</div></section>
   </main>${nav('profile')}`;
   igBind();
   igPoll();
-  if (IG.focus) { IG.focus = false; setTimeout(() => { const el = app.querySelector('.ig-card'); if (el) window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - 120, behavior: 'smooth' }); }, 120); }
+  if (IG.focus) { const last = IG.focus === 'last'; IG.focus = false; setTimeout(() => { const all = app.querySelectorAll('.ig-step .ig-card'); const el = last ? all[all.length - 1] : all[0]; if (el) window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - 120, behavior: 'smooth' }); }, 120); }
 }
 function igBind() {
   const q = (s) => app.querySelectorAll(s);
@@ -1406,6 +1410,8 @@ function igBind() {
   $('#igup')?.addEventListener('change', (e) => { const f = e.target.files[0]; if (!f) return; if (IG.refs.length >= 4) return toast('ภาพอ้างอิงได้สูงสุด 4 ภาพ'); if (f.size > 20e6) return toast('ไฟล์ใหญ่เกิน 20MB'); IG.refs.push({ t: 'up', key: igId(), file: f, url: URL.createObjectURL(f) }); drawImg(); });
   q('[data-ratio]').forEach((x) => x.onclick = () => { IG.ratio = x.dataset.ratio; drawImg(); });
   q('[data-count]').forEach((x) => x.onclick = () => { IG.count = Number(x.dataset.count); drawImg(); });
+  q('[data-seed]').forEach((x) => x.onclick = () => { IG.seedLock = x.dataset.seed === '1'; drawImg(); });
+  $('#igseed')?.addEventListener('input', (e) => { IG.seed = e.target.value.replace(/\D/g, '').slice(0, 15); });
   $('#iggo').onclick = igConfirm;
   $('#igref').onclick = () => igRefresh(true);
   igBindJobs();
@@ -1413,6 +1419,16 @@ function igBind() {
 function igBar() { const on = igOn(); const n = on.length * IG.count; const b = $('#iggo'); if (b) b.disabled = !n || IG.busy; const s = app.querySelector('.ig-bar b'); if (s) s.textContent = n ? `จะสร้าง ${n} ภาพ` : 'ยังไม่มีพรอมต์ที่จะส่ง'; }
 function igBindJobs() {
   app.querySelectorAll('[data-keep]').forEach((b) => b.onclick = () => { const [jid, f] = b.dataset.keep.split('|'); igKeep(IG.jobs.find((j) => j.id === jid), f); });
+  app.querySelectorAll('[data-useseed]').forEach((b) => b.onclick = () => { IG.seedLock = true; IG.seed = b.dataset.useseed; drawImg(); toast(`🔒 ล็อก seed ${IG.seed} แล้ว (ข้อ 4)`); });
+  app.querySelectorAll('[data-pose]').forEach((b) => b.onclick = () => {
+    const [jid, f] = b.dataset.pose.split('|'); const j = IG.jobs.find((x) => x.id === jid); if (!j) return;
+    // ภาพนี้เป็น image1 · เก็บภาพฉาก (ถ้ามี) ไว้ต่อท้าย · การ์ดเดิมปิดไว้ไม่ส่ง
+    IG.refs = [{ t: 'job', job: jid, f, url: `api/comfy/out/${jid}/${f}` }, ...IG.refs.filter((r) => r.t === 'loc').slice(0, 3)];
+    IG.cards.forEach((c) => { c.on = false; });
+    const text = 'The same person from image1, keeping the exact face, hair, glasses, skin tone and outfit from image1. Now [describe the new pose / angle / expression here]. Plain neutral background, soft studio lighting. Photorealistic, vertical 9:16.';
+    IG.cards.push({ id: igId(), on: true, label: `ท่าใหม่จาก: ${j.label}`.slice(0, 80), hint: j.ref?.hint || 'pose', text, orig: text, ...(j.ref?.ctx ? { ctx: j.ref.ctx } : {}) });
+    IG.focus = 'last'; drawImg(); toast('ตั้งภาพนี้เป็น image1 แล้ว · แก้ข้อความในวงเล็บ [ ] เป็นท่าที่ต้องการ');
+  });
   app.querySelectorAll('[data-reuse]').forEach((b) => b.onclick = () => { const j = IG.jobs.find((x) => x.id === b.dataset.reuse); if (!j?.ref?.prompt) return; IG.cards.push({ id: igId(), on: true, label: `${j.label} (อีกครั้ง)`, hint: j.ref.hint, text: j.ref.prompt, orig: j.ref.prompt }); drawImg(); toast('เพิ่มพรอมต์ในข้อ 2 แล้ว'); });
 }
 // หน้ายืนยัน: แสดงทุกอย่างที่จะส่งจริง · กดยืนยันถึงจะส่ง
@@ -1421,7 +1437,8 @@ function igConfirm() {
   const bg = document.createElement('div'); bg.className = 'sheet-bg';
   bg.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="ยืนยันส่งสร้างภาพ"><span class="grab" aria-hidden="true"></span>
     <b style="font-size:18px">ยืนยันส่งสร้าง ${on.length * IG.count} ภาพ</b>
-    <span class="muted">${on.length} พรอมต์ × ${IG.count} ภาพ · ${IG.ratio} · ส่งข้อความตามนี้ทุกตัวอักษร</span>
+    <span class="muted">${on.length} พรอมต์ × ${IG.count} ภาพ · ${IG.ratio} · ${IG.seedLock && IG.seed !== '' ? `🔒 seed ${esc(IG.seed)}` : '🎲 seed สุ่ม'} · ส่งข้อความตามนี้ทุกตัวอักษร</span>
+    ${on.some((c) => /\[describe/i.test(c.text)) ? '<span class="ig-warn">⚠️ ยังมีข้อความ [describe …] ที่ยังไม่ได้แก้ · กด "กลับไปแก้" แล้วใส่ท่าที่ต้องการ</span>' : ''}
     ${IG.refs.length ? `<div class="ig-sel">${IG.refs.map((r, i) => `<div class="ig-ref"><img src="${r.url}" alt=""><span class="ig-n">image${i + 1}</span></div>`).join('')}</div>` : '<span class="muted">ไม่มีภาพอ้างอิง</span>'}
     ${on.map((c, i) => `<div class="ig-card"><b style="font-size:14px">${i + 1}. ${esc(c.label)}</b><pre class="ig-pre">${esc(c.text)}</pre></div>`).join('')}
     <div class="ig-foot"><button type="button" class="btn ghost" id="igcl">กลับไปแก้</button><button type="button" class="btn" id="igok">✅ ยืนยันส่ง ${on.length * IG.count} ภาพ</button></div></div>`;
@@ -1433,7 +1450,7 @@ function igConfirm() {
   bg.querySelector('#igok').onclick = async (e) => {
     e.currentTarget.disabled = true; e.currentTarget.textContent = 'กำลังส่ง…'; IG.busy = true;
     const fd = new FormData();
-    fd.append('data', JSON.stringify({ prompts: on.map((c) => ({ text: c.text, label: c.label, hint: c.hint, ...(c.ctx ? { ctx: c.ctx } : {}) })), refs: IG.refs.map((r) => (r.t === 'up' ? { t: 'up', key: r.key } : { t: r.t, slug: r.slug, id: r.id })), ratio: IG.ratio, count: IG.count, src: IG.src }));
+    fd.append('data', JSON.stringify({ prompts: on.map((c) => ({ text: c.text, label: c.label, hint: c.hint, ...(c.ctx ? { ctx: c.ctx } : {}) })), refs: IG.refs.map((r) => (r.t === 'up' ? { t: 'up', key: r.key } : r.t === 'job' ? { t: 'job', job: r.job, f: r.f } : { t: r.t, slug: r.slug, id: r.id })), ratio: IG.ratio, count: IG.count, src: IG.src, ...(IG.seedLock && IG.seed !== '' ? { seed: Number(IG.seed) } : {}) }));
     for (const r of IG.refs) if (r.t === 'up') fd.append(`ref_${r.key}`, r.file, r.file.name);
     try { const x = await api('api/comfy/imagine', { method: 'POST', body: fd }); IG.jobs.unshift(...x.jobs); close(); toast(`ส่งแล้ว ${x.jobs.length} งาน · รอผลด้านล่าง`); IG.busy = false; drawImg(); setTimeout(() => $('#igjobs')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80); }
     catch (x) { IG.busy = false; close(); toast(x.message); drawImg(); }
@@ -1452,7 +1469,8 @@ function igKeep(j, f) {
       <label class="f" for="kks">ตัวละคร<select id="kks">${chars.map((c) => `<option value="${esc(c.slug)}"${cx?.slug === c.slug ? ' selected' : ''}>${esc(c.name || c.slug)} (${esc(c.slug)})</option>`).join('')}<option value="">+ ตัวละครใหม่</option></select></label>
       <label class="f" for="kkn" id="kknw" ${chars.length ? 'hidden' : ''}>ชื่ออังกฤษ (a-z 0-9 -)<input id="kkn" type="text" maxlength="20" placeholder="เช่น boy"></label>
       <div class="grid2"><label class="f" for="kkf">ระยะภาพ<select id="kkf">${opt(DM_FRAMES, g.frame)}</select></label><label class="f" for="kkv">มุม<select id="kkv">${opt(DM_VIEWS, g.view)}</select></label></div>
-      <div class="grid2"><label class="f" for="kka">ท่า<select id="kka">${opt(DM_ACTS, g.act)}</select></label><label class="f" for="kkm">ชุด/อารมณ์ (ไม่บังคับ)<input id="kkm" type="text" maxlength="12" placeholder="เช่น suit" value="${esc(moodDef)}"></label></div></div>
+      <div class="grid2"><label class="f" for="kka">ท่า<select id="kka">${opt(DM_ACTS, g.act)}</select></label><label class="f" for="kkm">ชุด/อารมณ์ (ไม่บังคับ)<input id="kkm" type="text" maxlength="12" placeholder="เช่น suit" value="${esc(moodDef)}"></label></div>
+      <label class="ig-tog"><input type="checkbox" id="kkmain"> ⭐ ตั้งเป็นภาพต้นแบบของตัวละครนี้ <span class="muted">(ใช้เป็น image1 ตอนกด 🎨 ภาพช็อต)</span></label></div>
     <div id="kkloc" ${isScene ? '' : 'hidden'} style="display:flex;flex-direction:column;gap:10px">
       <label class="f" for="kls">ฉาก<select id="kls">${IG.locs.map((m) => `<option value="${esc(m.slug)}">${esc(m.name || m.slug)} (${esc(m.slug)})</option>`).join('')}<option value="">+ ฉากใหม่</option></select></label>
       <div id="klnw" ${IG.locs.length ? 'hidden' : ''} class="grid2"><label class="f" for="kln">ชื่ออังกฤษ<input id="kln" type="text" maxlength="20" placeholder="เช่น boy-room"></label><label class="f" for="klt">ชื่อไทย<input id="klt" type="text" maxlength="40" placeholder="เช่น ห้องบอย"></label></div></div>
@@ -1472,6 +1490,7 @@ function igKeep(j, f) {
         const slug = $b('#kks').value || $b('#kkn').value.trim().toLowerCase();
         if (!/^[a-z0-9][a-z0-9-]{0,19}$/.test(slug)) { b.disabled = false; return toast('ชื่ออังกฤษใช้ a-z 0-9 และ - เช่น boy'); }
         const x = await api(`api/drama/chars/${slug}/poses`, { method: 'POST', body: { job: j.id, f, frame: $b('#kkf').value, view: $b('#kkv').value, act: $b('#kka').value, mood: $b('#kkm').value.trim() } });
+        if ($b('#kkmain').checked) await api(`api/drama/chars/${slug}/main`, { method: 'PUT', body: { pose: x.pose } });
         await dmLoad(true);
         // ภาพช็อตจากบรรทัด → ตั้งเป็นท่าของบรรทัดนั้นเลย (กด 🎬 ได้ทันที)
         const Lx = cx?.lineId && cx.slug === slug && SC && String(SC.id) === cx.itemId ? scFindLine(cx.lineId) : null;

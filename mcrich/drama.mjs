@@ -77,7 +77,7 @@ export function registerDrama(app, { q, auth, wrap, log, DATA_DIR, drive }) {
   const meta = (uid, slug) => readJ(path.join(cDir(uid, slug), 'meta.json'), null) || { slug, name: '', poses: [] };
   const saveMeta = (uid, m) => writeJ(path.join(cDir(uid, m.slug), 'meta.json'), m);
   const charList = (uid) => (fs.existsSync(uDir(uid)) ? fs.readdirSync(uDir(uid)) : []).filter((s) => toSlug(s) === s).map((s) => meta(uid, s)).filter((m) => m.poses.length || m.name);
-  const charView = (m) => { const names = poseNames(m.slug, m.poses); return { slug: m.slug, name: m.name || '', poses: m.poses.map((p) => ({ ...p, file: names[p.id], url: `api/drama/chars/${m.slug}/${p.id}?v=${p.at}` })) }; };
+  const charView = (m) => { const names = poseNames(m.slug, m.poses); return { slug: m.slug, name: m.name || '', main: m.poses.some((p) => p.id === m.main) ? m.main : '', poses: m.poses.map((p) => ({ ...p, file: names[p.id], url: `api/drama/chars/${m.slug}/${p.id}?v=${p.at}` })) }; };
   const poseFile = (uid, slug, p) => path.join(cDir(uid, slug), `${p.id}${p.ext || '.png'}`);
   // ใช้กับ ComfyUI: ภาพท่าของตัวละคร → { file, name, sub } หรือ null
   function poseFor(uid, slug, poseId) {
@@ -149,6 +149,13 @@ export function registerDrama(app, { q, auth, wrap, log, DATA_DIR, drive }) {
     const slug = toSlug(req.params.slug); const m = meta(req.uid, slug); const p = m.poses.find((x) => x.id === req.params.pose);
     if (!p) return res.status(404).json({ error: 'ไม่พบท่านี้' });
     Object.assign(p, labels({ ...p, ...req.body })); saveMeta(req.uid, m); touch(req.uid);
+    res.json({ char: charView(m) });
+  }));
+  // ⭐ ภาพต้นแบบของตัวละคร (ใช้เป็น image1 ตอนสร้างภาพช็อต) · ส่ง pose ว่าง = ยกเลิก
+  app.put('/api/drama/chars/:slug/main', auth, admin(async (req, res) => {
+    const slug = toSlug(req.params.slug); const m = meta(req.uid, slug); const id = String(req.body?.pose || '');
+    if (id && !m.poses.some((p) => p.id === id)) return res.status(404).json({ error: 'ไม่พบท่านี้' });
+    if (id) m.main = id; else delete m.main; saveMeta(req.uid, m);
     res.json({ char: charView(m) });
   }));
   app.delete('/api/drama/chars/:slug/poses/:pose', auth, admin(async (req, res) => {

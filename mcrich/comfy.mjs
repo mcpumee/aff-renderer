@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import multer from 'multer';
+import { execFile } from 'node:child_process';
 import { speedFile, lineSpeed } from './scriptvoice.mjs';
 import { locate, castSlug, lineCode, subDir, storyCode } from './drama.mjs';
 
@@ -33,6 +34,26 @@ export function detectInputs(api) {
     }
   }
   return out;
+}
+
+// ความยาวเสียง (วินาที) ด้วย ffprobe · ใช้ตั้งจำนวนเฟรมคลิปพูดให้ยาวเท่าเสียง
+export function audioSecs(file) {
+  return new Promise((ok) => execFile('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file], { timeout: 20000 }, (e, out) => { const v = parseFloat(String(out || '').trim()); ok(!e && v > 0 ? v : 0); }));
+}
+// คลิปพูด (InfiniteTalk ฯลฯ): จำนวนเฟรม = ความยาวเสียง × fps ปัดขึ้นเป็น 4n+1 (ข้อกำหนดของ Wan) · เผื่อท้าย 2 เฟรม · จำกัด 16 วิ
+export function talkFrames(secs, fps = 25) {
+  if (!(secs > 0)) return 0;
+  const n = Math.ceil(secs * fps) + 2;
+  return Math.min(Math.ceil((n - 1) / 4) * 4 + 1, 16 * fps + 1);
+}
+// ตั้งช่อง length ของโหนดคลิปพูดใน workflow (คืนจำนวนโหนดที่ตั้ง)
+export function setTalkLength(api, secs) {
+  let fps = 25;
+  for (const n of Object.values(api || {})) { const f = n?.inputs?.fps ?? n?.inputs?.frame_rate; if (/CreateVideo|VHS_VideoCombine/i.test(n?.class_type || '') && typeof f === 'number' && f > 0) { fps = f; break; } }
+  const frames = talkFrames(secs, fps); if (!frames) return 0;
+  let k = 0;
+  for (const n of Object.values(api || {})) if (/InfiniteTalk|SoundImageToVideo|HuMo|S2V/i.test(n?.class_type || '') && typeof n.inputs?.length === 'number') { n.inputs.length = frames; k++; }
+  return k;
 }
 
 export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama }) {
@@ -129,8 +150,9 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama }) {
     if (!r.ok) throw new Error(`อัปโหลดไฟล์เข้า ComfyUI ไม่สำเร็จ (${r.status})`);
     const j = await r.json(); return j.subfolder ? `${j.subfolder}/${j.name}` : j.name;
   };
-  async function submit({ w, values = {}, files = {}, ref = null, label = '', uid = 0, code = '', prefix = '' }) {
+  async function submit({ w, values = {}, files = {}, ref = null, label = '', uid = 0, code = '', prefix = '', talkSecs = 0 }) {
     const api = JSON.parse(JSON.stringify(w.api));
+    if (talkSecs) setTalkLength(api, talkSecs);
     // ไฟล์ผลลัพธ์บน Runpod ลง output/<prefix> ตามรหัสบรรทัด (โหนด Save/Video Combine ที่มีช่อง filename_prefix)
     if (prefix) for (const n of Object.values(api)) if (n?.inputs && typeof n.inputs.filename_prefix === 'string') n.inputs.filename_prefix = prefix;
     for (const inp of w.inputs) {
@@ -238,7 +260,8 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama }) {
     try {
       const imgFile = pose ? { path: img, name: pose.name, as: pose.name, sub: pose.sub } : { path: img, name: `cast${ext}`, ...(code ? { as: `${slug}_legacy${ext}`, sub: `char/${slug}` } : {}) };
       const audFile = { path: audio, name: 'line.mp3', ...(code ? { as: `${code}.mp3`, sub: dir } : {}) };
-      const job = await submit({ w, values, files: { [imgIn.key]: imgFile, [audIn.key]: audFile }, ref: { itemId: it.id, lineId: L.id }, label: `${code || E0?.title || ''} · ${clean(L.text, 40)}`, uid: req.uid, code, prefix: code ? `${dir}/${code}` : '' });
+      const talkSecs = await audioSecs(audio);
+      const job = await submit({ w, values, talkSecs, files: { [imgIn.key]: imgFile, [audIn.key]: audFile }, ref: { itemId: it.id, lineId: L.id }, label: `${code || E0?.title || ''} · ${clean(L.text, 40)}`, uid: req.uid, code, prefix: code ? `${dir}/${code}` : '' });
       res.json({ job: jobView(job) });
     } catch (e) { res.status(502).json({ error: e.message }); }
   }));

@@ -1327,7 +1327,8 @@ async function avatarsView(qs) { await loadAvatars(); drawAvatars(qs); }
 // รูปแบบภาพ: ข้อความตายตัว (ไม่ใช้ AI) ต่อท้ายพรอมต์หลัก
 const CPG = [
   { id: 'sh', th: 'แผ่นรวมมุม', en: 'Reference sheet', subs: [
-    ['sh_face', 'แผ่นรวมใบหน้าครบมุม (ตามตัวอย่าง)', 'Layout overrides the background: ONE image, a character face reference sheet collage on a pure black background with thin white gutters. Left column: four stacked upper-body panels of the same character — front view, three-quarter view, side profile, back view of the head and hair. Right: one large main panel with an extreme close-up portrait of the face looking straight at the camera. Bottom row: four macro detail panels — left eye, nose, lips, right eye. Same face, hair, makeup and outfit in every panel, identical soft beauty lighting, ultra-detailed realistic skin texture, sharp focus.'],
+    ['sh_face', 'แผ่นรวมใบหน้าครบมุม (ตามตัวอย่าง)', 'FACE REFERENCE SHEET, ONE image, beauty close-up collage on a pure black background with thin white gutters. This is a face study: NO full-body shots, NO waist-up shots, every panel is tightly cropped on the head. Layout: left column of four small stacked panels, each a tight head-and-shoulders crop of the same face (front view, three-quarter view, side profile, back of the head showing the hair). Right: one LARGE main panel (about two thirds of the image) with an EXTREME CLOSE-UP of the face — the face fills the whole panel from the top of the forehead to the chin, eyes looking straight into the camera. Bottom row: four MACRO detail panels filling the frame — left eye, nose, lips, right eye. Identical face, hair, makeup and skin tone in every panel, soft beauty lighting, ultra-detailed realistic skin texture and pores, sharp focus, 85mm portrait lens look.'],
+    ['sh_face9', 'แผ่นใบหน้าใกล้ล้วน 9 ช่อง', 'FACE CLOSE-UP SHEET, ONE image, a 3x3 grid on a pure black background with thin white gutters, every panel an EXTREME CLOSE-UP of the same face (face fills each panel, forehead to chin, no body): front, three-quarter left, three-quarter right, left profile, right profile, slight low angle, slight high angle, eyes closed, gentle smile. Identical face, hair, makeup and skin tone in every panel, soft beauty lighting, ultra-detailed realistic skin texture, sharp focus.'],
     ['sh_body', 'แผ่นรวมเต็มตัว 4 มุม + หน้าใกล้', 'Layout overrides the background: ONE image, a full-body character turnaround sheet on a plain light gray background: four full-body views side by side — front, three-quarter, side profile, back — plus one large face close-up panel. Same character, same outfit and proportions in every view, even studio lighting, clean panel borders.'],
     ['sh_expr', 'แผ่นรวมสีหน้า 6 แบบ', 'Layout overrides the background: ONE image, a facial expression sheet, 2 rows x 3 panels of head-and-shoulders close-ups of the same character on a plain background: neutral, big smile, laughing, sad, angry, surprised. Same face, hair and outfit in every panel, consistent lighting.'],
     ['dt_eye', 'ตาใกล้มาก (มาโคร)', 'Extreme macro close-up of one eye only: iris color and texture, eyelashes, eyeliner and eyebrow edge, ultra-detailed, shallow depth of field.'],
@@ -1343,10 +1344,18 @@ const CPS = Object.fromEntries(CPG.flatMap((g) => g.subs.map(([id, th, en]) => [
 const cpOut = (C) => {
   const base = C.result || ''; const ps = C.picks.filter((id) => CPS[id]);
   // แผ่นรวมมุม: ตัดคำ "ภาพเดี่ยว/พื้นหลังเรียบ" ของพรอมต์หลักออก ให้ข้อความเลย์เอาต์คุมแทน
-  const b = (id) => (id.startsWith('sh_') ? base.replace(/single character, one image\.?\s*/i, 'single character. ').replace(/Plain neutral background, soft studio lighting, /i, '').replace(/same face and outfit in every image/i, 'same face and outfit in every panel') : base);
+  const b = (id) => {
+    if (!id.startsWith('sh_')) return base;
+    let t = base.replace(/single character, one image\.?\s*/i, 'single character. ').replace(/Plain neutral background, soft studio lighting, /i, '').replace(/same face and outfit in every image/i, 'same face and outfit in every panel');
+    // แผ่นใบหน้า: ตัดส่วนสูง/รองเท้า/ชุดเต็มตัว ไม่ให้ AI วาดเต็มตัว เหลือแค่คอเสื้อ
+    if (id.startsWith('sh_face')) t = t.replace(/,\s*(short|medium height|tall)\b/i, '').replace(/^Wearing:.*$/im, 'Clothing: only the neckline of a simple top is visible.');
+    return t;
+  };
+  // แผ่นรวม: วางคำสั่งเลย์เอาต์ไว้ก่อนพรอมต์หลัก ให้โมเดลยึดการจัดช่อง/ระยะภาพก่อน
+  const one = (id) => (id.startsWith('sh_') ? `${CPS[id].en}\n${b(id)}` : `${b(id)}\n${CPS[id].en}`);
   if (!ps.length) return base;
-  if (ps.length === 1) return `${b(ps[0])}\n${CPS[ps[0]].en}`;
-  return ps.map((id, i) => `--- ภาพ ${i + 1}/${ps.length}: ${CPS[id].g.th} · ${CPS[id].th} ---\n${b(id)}\n${CPS[id].en}`).join('\n\n');
+  if (ps.length === 1) return one(ps[0]);
+  return ps.map((id, i) => `--- ภาพ ${i + 1}/${ps.length}: ${CPS[id].g.th} · ${CPS[id].th} ---\n${one(id)}`).join('\n\n');
 };
 let AVCP = { style: 'real', gender: 'woman', age: 30, eth: 'thai', body: 'fit', bust: 'auto', height: 'medium', skin: 'lighttan', vibe: 'calm', shot: 'sheet', views: ['front', 'left', 'right', 'back', 'closeup'], result: '', grp: 'sh', picks: ['sh_face'] };
 function drawAvatars(qs) {

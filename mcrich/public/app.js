@@ -443,7 +443,7 @@ function psItems(r) {
   }
   return [['JSON', JSON.stringify(r, null, 2)]];
 }
-const PS_TABS = (cur) => `<div class="chips">${[['scene', '🎬 สร้างฉาก', '#prompts'], ['char', '🧑 พรอมต์ตัวละคร', '#prompts?tab=char'], ['story', '📝 เขียนเรื่อง', '#prompts?tab=story'], ['script', '🎙️ บทละคร', '#prompts?tab=script'], ...(SCV?.admin ? [['comfy', '🖥️ ComfyUI', '#prompts?tab=comfy']] : []), ['lib', '📁 โฟลเดอร์', '#prompts?tab=lib']].map(([k, l, h]) => (cur === k ? `<button type="button" class="chip" aria-pressed="true">${l}</button>` : `<a class="chip" href="${h}" style="text-decoration:none;color:inherit">${l}</a>`)).join('')}</div>`;
+const PS_TABS = (cur) => `<div class="chips">${[['scene', '🎬 สร้างฉาก', '#prompts'], ['char', '🧑 พรอมต์ตัวละคร', '#prompts?tab=char'], ['story', '📝 เขียนเรื่อง', '#prompts?tab=story'], ['script', '🎙️ บทละคร', '#prompts?tab=script'], ...(SCV?.admin ? [['img', '🎨 สร้างภาพ', '#prompts?tab=img'], ['comfy', '🖥️ ComfyUI', '#prompts?tab=comfy']] : []), ['lib', '📁 โฟลเดอร์', '#prompts?tab=lib']].map(([k, l, h]) => (cur === k ? `<button type="button" class="chip" aria-pressed="true">${l}</button>` : `<a class="chip" href="${h}" style="text-decoration:none;color:inherit">${l}</a>`)).join('')}</div>`;
 // ---------- คลังพรอมต์: โฟลเดอร์ (เช่น ชื่อละคร) → หมวด ฉาก / ตัวละคร / (อนาคต) ----------
 const PLIB_K = [['script', '🎙️ บทละคร', 1], ['story', '📝 เรื่อง', 1], ['scene', '🎬 ฉาก', 1], ['char', '🧑 ตัวละคร', 1], ['vehicle', '🚗 ยานพาหนะ', 0], ['tool', '🔧 เครื่องมือ', 0], ['weapon', '🗡️ อาวุธ', 0], ['household', '🛋️ ของใช้ในบ้าน', 0]];
 let PLIB_LAST = 0;
@@ -1247,6 +1247,207 @@ async function plibView(q) {
   $('#frn').onclick = async () => { const n = prompt('ชื่อโฟลเดอร์ใหม่', folder.name); if (!n || !n.trim()) return; try { await api(`api/plib/folders/${folder.id}`, { method: 'PATCH', body: { name: n } }); plibView(q); } catch (e) { toast(e.message); } };
   $('#fdl').onclick = async (e) => { const b = e.currentTarget; if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = `แตะอีกครั้ง: ลบโฟลเดอร์และทุกรายการข้างใน`; return; } try { await api(`api/plib/folders/${folder.id}`, { method: 'DELETE' }); toast('ลบโฟลเดอร์แล้ว'); go('prompts?tab=lib'); } catch (x) { toast(x.message); } };
 }
+// ---------- 🎨 สร้างภาพตัวละคร/ฉาก (Qwen Image 2.1 บน ComfyUI) · ส่งพรอมต์ตามที่แก้ทุกตัวอักษร · ต้องกดยืนยันก่อนส่ง ----------
+const IG_RATIO = [['9:16', '9:16 แนวตั้ง'], ['16:9', '16:9 แนวนอน'], ['1:1', '1:1 จัตุรัส'], ['3:4', '3:4']];
+const IG_ST = { queued: ['รอคิว', 'warn'], running: ['กำลังสร้าง', 'warn'], done: ['เสร็จ', 'ok'], error: ['ไม่สำเร็จ', 'bad'] };
+let IG = { fid: '', folders: [], chars: [], scenes: [], cards: [], refs: [], ratio: '9:16', count: 1, pick: 'char', jobs: [], locs: [], busy: false, src: '' };
+let IG_POLL = 0;
+const igId = () => Math.random().toString(36).slice(2, 9);
+// ป้ายท่าจากชนิดภาพที่เลือกในพรอมต์ตัวละคร (เช่น cu_f = หน้าใกล้ หน้าตรง) ใช้เป็นค่าเริ่มต้นตอนเก็บเข้าคลัง
+const igGuess = (hint) => {
+  const h = String(hint || ''); const g = h.split('_')[0]; const v = h.split('_')[1] || '';
+  const frame = g === 'cu' || g === 'dt' || h.startsWith('sh_face') ? 'close' : g === 'ub' ? 'half' : 'full';
+  const view = { f: 'front', l: '3q', r: '3q', s: 'side-l', b: 'back' }[v] || 'front';
+  const act = { run: 'run', pt: 'point', w: 'walk' }[v] || 'stand';
+  return { frame, view, act };
+};
+async function imgView() {
+  await scVoiceInit();
+  if (!SCV?.admin) { app.innerHTML = `${topbar('Prompt Studio', 'home')}<main>${PS_TABS('img')}<section class="card"><b>เฉพาะแอดมิน</b></section></main>${nav('profile')}`; return; }
+  DM.add = null;
+  const [f, l, j] = await Promise.all([api('api/plib'), api('api/drama/locs').catch(() => ({ items: [] })), api('api/comfy/jobs').catch(() => ({ items: [] })), dmLoad(true)]);
+  IG.folders = f.folders.filter((x) => x.counts?.char || x.counts?.scene);
+  if (!IG.folders.some((x) => String(x.id) === String(IG.fid))) IG.fid = String(IG.folders[0]?.id || '');
+  IG.locs = l.items; IG.jobs = j.items.filter((x) => x.ref?.kind === 'imagine');
+  await igLoadFolder();
+  drawImg();
+}
+async function igLoadFolder() {
+  if (!IG.fid) { IG.chars = []; IG.scenes = []; return; }
+  try { const [c, s] = await Promise.all(['char', 'scene'].map((k) => api(`api/plib/folders/${encodeURIComponent(IG.fid)}/items?kind=${k}`))); IG.chars = c.items; IG.scenes = s.items; }
+  catch { IG.chars = []; IG.scenes = []; }
+}
+// พรอมต์ที่บันทึกไว้ → การ์ดพรอมต์ (ตัวละคร: 1 การ์ดต่อชนิดภาพที่เลือก · ฉาก: ฉากเต็ม + ฉากเปล่า)
+async function igOpenItem(id) {
+  const it = await api(`api/plib/items/${encodeURIComponent(id)}`); const d = it.data || {};
+  let cards = [];
+  if (it.kind === 'char') {
+    const base = d.base || ''; const picks = (Array.isArray(d.picks) ? d.picks : []).filter((p) => CPS[p]);
+    cards = picks.length ? picks.map((p) => ({ label: `${it.title} · ${CPS[p].g.th} ${CPS[p].th}`, hint: p, text: cpOut({ result: base, picks: [p] }) })) : [{ label: it.title, hint: 'char', text: base }];
+  } else {
+    const pr = d.prompts || {}; const bgo = d.production?.background_only;
+    if (pr.master_positive) cards.push({ label: `${it.title} · ฉากเต็ม`, hint: 'scene', text: pr.master_positive });
+    if (bgo) cards.push({ label: `${it.title} · ฉากเปล่า (ไม่มีคน)`, hint: 'bg', text: bgo, off: !!pr.master_positive });
+  }
+  if (!cards.length) return toast('รายการนี้ยังไม่มีพรอมต์');
+  IG.cards.push(...cards.map((c) => ({ id: igId(), on: !c.off, orig: c.text, ...c })));
+  IG.src = it.title; toast(`เพิ่ม ${cards.length} พรอมต์ · แก้ได้เลย`);
+}
+const igOn = () => IG.cards.filter((c) => c.on && c.text.trim());
+function igRefsHtml() {
+  const chars = Object.values(DM.chars || {}).filter((c) => c.poses.length);
+  const has = (t, slug, id) => IG.refs.some((r) => r.t === t && r.slug === slug && r.id === id);
+  const thumb = (t, slug, id, url, cap) => `<button type="button" class="ig-th" data-ref="${t}|${esc(slug)}|${esc(id)}" aria-pressed="${has(t, slug, id)}" title="${esc(cap)}"><img src="${url}" alt="${esc(cap)}" loading="lazy"><span>${esc(cap)}</span></button>`;
+  let body = '';
+  if (IG.pick === 'char') body = chars.length ? chars.map((c) => `<div class="ig-grp"><b>${esc(c.name || c.slug)}</b><div class="ig-row">${c.poses.map((p) => thumb('pose', c.slug, p.id, p.url, `${(DM_FRAMES.find(([k]) => k === p.frame) || [, p.frame])[1]} · ${(DM_VIEWS.find(([k]) => k === p.view) || [, p.view])[1]}`)).join('')}</div></div>`).join('') : '<span class="muted">คลังตัวละครยังว่าง · เพิ่มท่าที่หน้าแรกของบทละคร หรือเก็บจากผลงานด้านล่าง</span>';
+  else if (IG.pick === 'loc') body = IG.locs.length ? IG.locs.map((m) => `<div class="ig-grp"><b>${esc(m.name || m.slug)}</b><div class="ig-row">${m.imgs.map((im, i) => thumb('loc', m.slug, im.id, im.url, `${m.slug} ${i + 1}`)).join('')}</div></div>`).join('') : '<span class="muted">คลังฉากยังว่าง · สร้างภาพฉากแล้วกด ⭐ เก็บเข้าคลังฉาก หรืออัปจากเครื่อง</span>';
+  else body = `<label class="btn dark" for="igup" style="cursor:pointer">📷 เลือกภาพจากเครื่อง</label><input id="igup" type="file" accept="image/*" hidden>`;
+  return `<div class="ig-sel">${IG.refs.length ? IG.refs.map((r, i) => `<div class="ig-ref"><img src="${r.url}" alt=""><span class="ig-n">image${i + 1}</span><button type="button" class="ig-x" data-unref="${i}" aria-label="เอาออก">✕</button></div>`).join('') : '<span class="muted">ยังไม่ได้เลือก · ไม่ใส่ก็ได้ (สร้างจากข้อความล้วน)</span>'}</div>
+    <div class="chips">${[['char', '🧑 คลังตัวละคร'], ['loc', '🏞️ คลังฉาก'], ['up', '📷 อัปจากเครื่อง']].map(([k, l]) => `<button type="button" class="chip" data-pick="${k}" aria-pressed="${IG.pick === k}">${l}</button>`).join('')}</div>
+    <div class="ig-lib">${body}</div>`;
+}
+function igJobsHtml() {
+  if (!IG.jobs.length) return '<span class="muted">ยังไม่มีงาน · ผลจะขึ้นตรงนี้ (เปิดหน้านี้ค้างไว้ ระบบอัปเดตเอง)</span>';
+  return IG.jobs.slice(0, 12).map((j) => { const [st, tone] = IG_ST[j.status] || [j.status, 'warn'];
+    return `<div class="ig-job"><div class="row between" style="gap:8px"><b style="font-size:14px">${esc(j.label)}</b><span class="ig-pill ${tone}">${st}${j.status === 'queued' && j.queue ? ` #${j.queue}` : ''}</span></div>
+      ${j.error ? `<span style="font-size:13px;color:var(--bad)">⚠️ ${esc(j.error)}</span>` : ''}
+      ${j.outputs.length ? `<div class="ig-out">${j.outputs.filter((o) => o.kind === 'image').map((o) => `<div class="ig-img"><a href="api/comfy/out/${j.id}/${o.f}" target="_blank" rel="noopener"><img src="api/comfy/out/${j.id}/${o.f}" alt="ผลงาน" loading="lazy"></a><button type="button" class="btn sm" data-keep="${j.id}|${o.f}">⭐ เก็บเข้าคลัง</button></div>`).join('')}</div>` : ''}
+      <details><summary class="muted">พรอมต์ที่ส่ง${j.ref?.refs?.length ? ` · อ้างอิง ${j.ref.refs.length} ภาพ` : ''} · ${esc(j.ref?.ratio || '')}</summary><pre class="ig-pre">${esc(j.ref?.prompt || '')}</pre><button type="button" class="btn ghost sm" data-reuse="${j.id}">↻ ใช้พรอมต์นี้อีกครั้ง</button></details></div>`; }).join('');
+}
+function drawImg() {
+  const on = igOn(); const n = on.length * IG.count;
+  app.innerHTML = `${topbar('Prompt Studio', 'home')}<main class="ig">${PS_TABS('img')}
+    <section class="ig-hero"><b>🎨 สร้างภาพตัวละคร / ฉาก</b><span>ส่งพรอมต์ตามที่พี่แก้ทุกตัวอักษร ไม่มี AI ปรับแต่ง · ต้องกดยืนยันก่อนส่งทุกครั้ง · ใช้ pod ใน 🖥️ ComfyUI</span></section>
+    <section class="ig-step"><h2><span class="ig-no">1</span>เลือกพรอมต์ที่เตรียมไว้</h2>
+      ${IG.folders.length ? `<label class="f" for="igf">โฟลเดอร์<select id="igf">${IG.folders.map((f) => `<option value="${f.id}"${String(f.id) === String(IG.fid) ? ' selected' : ''}>${esc(f.name)}</option>`).join('')}</select></label>
+      ${IG.chars.length ? `<span class="ig-cap">🧑 ตัวละคร</span><div class="chips">${IG.chars.map((it) => `<button type="button" class="chip" data-item="${it.id}">${esc(it.title.slice(0, 30))}</button>`).join('')}</div>` : ''}
+      ${IG.scenes.length ? `<span class="ig-cap">🎬 ฉาก</span><div class="chips">${IG.scenes.map((it) => `<button type="button" class="chip" data-item="${it.id}">${esc(it.title.slice(0, 30))}</button>`).join('')}</div>` : ''}` : '<span class="muted">ยังไม่มีพรอมต์ตัวละคร/ฉากที่บันทึกไว้ · สร้างในแท็บ 🧑 / 🎬 แล้วกด 📁 บันทึก</span>'}
+      <button type="button" class="btn ghost sm" id="ignew">✏️ เขียนพรอมต์เอง</button></section>
+    <section class="ig-step"><h2><span class="ig-no">2</span>ตรวจ / แก้พรอมต์ ${IG.cards.length ? `<span class="muted">(${on.length}/${IG.cards.length} จะส่ง)</span>` : ''}</h2>
+      ${IG.cards.length ? IG.cards.map((c) => `<div class="ig-card${c.on ? '' : ' off'}"><div class="row between" style="gap:8px"><label class="ig-tog"><input type="checkbox" data-on="${c.id}"${c.on ? ' checked' : ''}> <b>${esc(c.label || 'พรอมต์')}</b></label><button type="button" class="ig-x" data-rm="${c.id}" aria-label="ลบการ์ดนี้">✕</button></div>
+        <textarea class="ig-ta" data-ta="${c.id}" rows="7" maxlength="8000" spellcheck="false" aria-label="พรอมต์ ${esc(c.label)}">${esc(c.text)}</textarea>
+        <div class="row between"><span class="muted" data-len="${c.id}">${c.text.length} ตัวอักษร${c.orig !== undefined && c.text !== c.orig ? ' · แก้แล้ว' : ''}</span>${c.orig !== undefined ? `<button type="button" class="btn ghost sm" data-undo="${c.id}">↺ คืนค่าเดิม</button>` : ''}</div></div>`).join('') : '<span class="muted">กดเลือกจากข้อ 1 หรือ ✏️ เขียนเอง</span>'}</section>
+    <section class="ig-step"><h2><span class="ig-no">3</span>ภาพอ้างอิง <span class="muted">ไม่บังคับ · สูงสุด 4</span></h2>
+      <span class="ig-tip">💡 ในพรอมต์เรียกตามลำดับ เช่น "the character from image1 in the room from image2" · ตัวละครหน้าเหมือนเดิม/เข้าฉากที่เตรียมไว้</span>
+      ${igRefsHtml()}</section>
+    <section class="ig-step"><h2><span class="ig-no">4</span>ขนาดและจำนวน</h2>
+      <div class="chips">${IG_RATIO.map(([k, l]) => `<button type="button" class="chip" data-ratio="${k}" aria-pressed="${IG.ratio === k}">${l}</button>`).join('')}</div>
+      <div class="chips">${[1, 2, 4].map((k) => `<button type="button" class="chip" data-count="${k}" aria-pressed="${IG.count === k}">${k} ภาพ/พรอมต์</button>`).join('')}</div></section>
+    <div class="ig-bar"><span><b>${n ? `จะสร้าง ${n} ภาพ` : 'ยังไม่มีพรอมต์ที่จะส่ง'}</b>${n ? `<br><span class="muted">${on.length} พรอมต์ · ${IG.refs.length ? `อ้างอิง ${IG.refs.length} ภาพ` : 'ไม่มีภาพอ้างอิง'} · ${IG.ratio}</span>` : ''}</span><button type="button" class="btn" id="iggo" ${n && !IG.busy ? '' : 'disabled'}>${IG.busy ? 'กำลังส่ง…' : 'ส่งสร้าง ▶'}</button></div>
+    <section class="ig-step"><div class="row between"><h2><span class="ig-no">✓</span>ผลงานล่าสุด</h2><button type="button" class="btn ghost sm" id="igref">รีเฟรช</button></div><div id="igjobs">${igJobsHtml()}</div></section>
+  </main>${nav('profile')}`;
+  igBind();
+  igPoll();
+}
+function igBind() {
+  const q = (s) => app.querySelectorAll(s);
+  $('#igf')?.addEventListener('change', async (e) => { IG.fid = e.target.value; await igLoadFolder(); drawImg(); });
+  q('[data-item]').forEach((b) => b.onclick = async () => { b.disabled = true; try { await igOpenItem(b.dataset.item); drawImg(); } catch (e) { b.disabled = false; toast(e.message); } });
+  $('#ignew').onclick = () => { IG.cards.push({ id: igId(), on: true, label: 'พรอมต์ที่เขียนเอง', hint: 'own', text: '' }); drawImg(); setTimeout(() => app.querySelector(`[data-ta="${IG.cards.at(-1).id}"]`)?.focus(), 30); };
+  const card = (id) => IG.cards.find((c) => c.id === id);
+  q('[data-ta]').forEach((t) => { const fit = () => { t.style.height = 'auto'; t.style.height = `${Math.min(t.scrollHeight + 2, 520)}px`; }; fit();
+    t.oninput = () => { const c = card(t.dataset.ta); c.text = t.value; fit(); const s = app.querySelector(`[data-len="${c.id}"]`); if (s) s.textContent = `${c.text.length} ตัวอักษร${c.orig !== undefined && c.text !== c.orig ? ' · แก้แล้ว' : ''}`; igBar(); }; });
+  q('[data-on]').forEach((x) => x.onchange = () => { card(x.dataset.on).on = x.checked; drawImg(); });
+  q('[data-rm]').forEach((x) => x.onclick = () => { IG.cards = IG.cards.filter((c) => c.id !== x.dataset.rm); drawImg(); });
+  q('[data-undo]').forEach((x) => x.onclick = () => { const c = card(x.dataset.undo); c.text = c.orig; drawImg(); });
+  q('[data-pick]').forEach((x) => x.onclick = () => { IG.pick = x.dataset.pick; drawImg(); });
+  q('[data-ref]').forEach((x) => x.onclick = () => {
+    const [t, slug, id] = x.dataset.ref.split('|'); const i = IG.refs.findIndex((r) => r.t === t && r.slug === slug && r.id === id);
+    if (i >= 0) IG.refs.splice(i, 1); else { if (IG.refs.length >= 4) return toast('ภาพอ้างอิงได้สูงสุด 4 ภาพ'); IG.refs.push({ t, slug, id, url: x.querySelector('img').src }); }
+    drawImg();
+  });
+  q('[data-unref]').forEach((x) => x.onclick = () => { const r = IG.refs.splice(Number(x.dataset.unref), 1)[0]; if (r?.t === 'up') URL.revokeObjectURL(r.url); drawImg(); });
+  $('#igup')?.addEventListener('change', (e) => { const f = e.target.files[0]; if (!f) return; if (IG.refs.length >= 4) return toast('ภาพอ้างอิงได้สูงสุด 4 ภาพ'); if (f.size > 20e6) return toast('ไฟล์ใหญ่เกิน 20MB'); IG.refs.push({ t: 'up', key: igId(), file: f, url: URL.createObjectURL(f) }); drawImg(); });
+  q('[data-ratio]').forEach((x) => x.onclick = () => { IG.ratio = x.dataset.ratio; drawImg(); });
+  q('[data-count]').forEach((x) => x.onclick = () => { IG.count = Number(x.dataset.count); drawImg(); });
+  $('#iggo').onclick = igConfirm;
+  $('#igref').onclick = () => igRefresh(true);
+  igBindJobs();
+}
+function igBar() { const on = igOn(); const n = on.length * IG.count; const b = $('#iggo'); if (b) b.disabled = !n || IG.busy; const s = app.querySelector('.ig-bar b'); if (s) s.textContent = n ? `จะสร้าง ${n} ภาพ` : 'ยังไม่มีพรอมต์ที่จะส่ง'; }
+function igBindJobs() {
+  app.querySelectorAll('[data-keep]').forEach((b) => b.onclick = () => { const [jid, f] = b.dataset.keep.split('|'); igKeep(IG.jobs.find((j) => j.id === jid), f); });
+  app.querySelectorAll('[data-reuse]').forEach((b) => b.onclick = () => { const j = IG.jobs.find((x) => x.id === b.dataset.reuse); if (!j?.ref?.prompt) return; IG.cards.push({ id: igId(), on: true, label: `${j.label} (อีกครั้ง)`, hint: j.ref.hint, text: j.ref.prompt, orig: j.ref.prompt }); drawImg(); toast('เพิ่มพรอมต์ในข้อ 2 แล้ว'); });
+}
+// หน้ายืนยัน: แสดงทุกอย่างที่จะส่งจริง · กดยืนยันถึงจะส่ง
+function igConfirm() {
+  const on = igOn(); if (!on.length) return;
+  const bg = document.createElement('div'); bg.className = 'sheet-bg';
+  bg.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="ยืนยันส่งสร้างภาพ"><span class="grab" aria-hidden="true"></span>
+    <b style="font-size:18px">ยืนยันส่งสร้าง ${on.length * IG.count} ภาพ</b>
+    <span class="muted">${on.length} พรอมต์ × ${IG.count} ภาพ · ${IG.ratio} · ส่งข้อความตามนี้ทุกตัวอักษร</span>
+    ${IG.refs.length ? `<div class="ig-sel">${IG.refs.map((r, i) => `<div class="ig-ref"><img src="${r.url}" alt=""><span class="ig-n">image${i + 1}</span></div>`).join('')}</div>` : '<span class="muted">ไม่มีภาพอ้างอิง</span>'}
+    ${on.map((c, i) => `<div class="ig-card"><b style="font-size:14px">${i + 1}. ${esc(c.label)}</b><pre class="ig-pre">${esc(c.text)}</pre></div>`).join('')}
+    <div class="ig-foot"><button type="button" class="btn ghost" id="igcl">กลับไปแก้</button><button type="button" class="btn" id="igok">✅ ยืนยันส่ง ${on.length * IG.count} ภาพ</button></div></div>`;
+  document.body.appendChild(bg);
+  const close = () => { bg.remove(); window.removeEventListener('hashchange', close); };
+  window.addEventListener('hashchange', close);
+  bg.onclick = (e) => { if (e.target === bg) close(); };
+  bg.querySelector('#igcl').onclick = close;
+  bg.querySelector('#igok').onclick = async (e) => {
+    e.currentTarget.disabled = true; e.currentTarget.textContent = 'กำลังส่ง…'; IG.busy = true;
+    const fd = new FormData();
+    fd.append('data', JSON.stringify({ prompts: on.map((c) => ({ text: c.text, label: c.label, hint: c.hint })), refs: IG.refs.map((r) => (r.t === 'up' ? { t: 'up', key: r.key } : { t: r.t, slug: r.slug, id: r.id })), ratio: IG.ratio, count: IG.count, src: IG.src }));
+    for (const r of IG.refs) if (r.t === 'up') fd.append(`ref_${r.key}`, r.file, r.file.name);
+    try { const x = await api('api/comfy/imagine', { method: 'POST', body: fd }); IG.jobs.unshift(...x.jobs); close(); toast(`ส่งแล้ว ${x.jobs.length} งาน · รอผลด้านล่าง`); IG.busy = false; drawImg(); setTimeout(() => $('#igjobs')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80); }
+    catch (x) { IG.busy = false; close(); toast(x.message); drawImg(); }
+  };
+}
+// ⭐ เก็บเข้าคลัง: ตัวละคร (ตั้งป้ายท่า) หรือ ฉาก → ตั้งชื่อไฟล์ตามระบบ + ส่งเข้า Drive
+function igKeep(j, f) {
+  if (!j) return;
+  const chars = Object.values(DM.chars || {}); const g = igGuess(j.ref?.hint); const isScene = /^(scene|bg)$/.test(j.ref?.hint || '');
+  const bg = document.createElement('div'); bg.className = 'sheet-bg';
+  const opt = (list, v) => list.map(([k, l]) => `<option value="${k}"${k === v ? ' selected' : ''}>${l}</option>`).join('');
+  bg.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="เก็บเข้าคลัง"><span class="grab" aria-hidden="true"></span>
+    <b style="font-size:18px">⭐ เก็บเข้าคลัง</b><img src="api/comfy/out/${j.id}/${f}" alt="" style="max-height:220px;object-fit:contain;border-radius:12px;background:var(--s2)">
+    <div class="chips"><button type="button" class="chip" data-kk="char" aria-pressed="${!isScene}">🧑 คลังตัวละคร</button><button type="button" class="chip" data-kk="loc" aria-pressed="${isScene}">🏞️ คลังฉาก</button></div>
+    <div id="kkchar" ${isScene ? 'hidden' : ''} style="display:flex;flex-direction:column;gap:10px">
+      <label class="f" for="kks">ตัวละคร<select id="kks">${chars.map((c) => `<option value="${esc(c.slug)}">${esc(c.name || c.slug)} (${esc(c.slug)})</option>`).join('')}<option value="">+ ตัวละครใหม่</option></select></label>
+      <label class="f" for="kkn" id="kknw" ${chars.length ? 'hidden' : ''}>ชื่ออังกฤษ (a-z 0-9 -)<input id="kkn" type="text" maxlength="20" placeholder="เช่น boy"></label>
+      <div class="grid2"><label class="f" for="kkf">ระยะภาพ<select id="kkf">${opt(DM_FRAMES, g.frame)}</select></label><label class="f" for="kkv">มุม<select id="kkv">${opt(DM_VIEWS, g.view)}</select></label></div>
+      <div class="grid2"><label class="f" for="kka">ท่า<select id="kka">${opt(DM_ACTS, g.act)}</select></label><label class="f" for="kkm">ชุด/อารมณ์ (ไม่บังคับ)<input id="kkm" type="text" maxlength="12" placeholder="เช่น suit"></label></div></div>
+    <div id="kkloc" ${isScene ? '' : 'hidden'} style="display:flex;flex-direction:column;gap:10px">
+      <label class="f" for="kls">ฉาก<select id="kls">${IG.locs.map((m) => `<option value="${esc(m.slug)}">${esc(m.name || m.slug)} (${esc(m.slug)})</option>`).join('')}<option value="">+ ฉากใหม่</option></select></label>
+      <div id="klnw" ${IG.locs.length ? 'hidden' : ''} class="grid2"><label class="f" for="kln">ชื่ออังกฤษ<input id="kln" type="text" maxlength="20" placeholder="เช่น boy-room"></label><label class="f" for="klt">ชื่อไทย<input id="klt" type="text" maxlength="40" placeholder="เช่น ห้องบอย"></label></div></div>
+    <button type="button" class="btn" id="kkok">เก็บเข้าคลัง</button><button type="button" class="btn ghost" id="kkcl">ยกเลิก</button></div>`;
+  document.body.appendChild(bg);
+  const $b = (s) => bg.querySelector(s); let kind = isScene ? 'loc' : 'char';
+  const close = () => { bg.remove(); window.removeEventListener('hashchange', close); };
+  window.addEventListener('hashchange', close);
+  bg.onclick = (e) => { if (e.target === bg) close(); }; $b('#kkcl').onclick = close;
+  bg.querySelectorAll('[data-kk]').forEach((x) => x.onclick = () => { kind = x.dataset.kk; bg.querySelectorAll('[data-kk]').forEach((y) => y.setAttribute('aria-pressed', y === x)); $b('#kkchar').hidden = kind !== 'char'; $b('#kkloc').hidden = kind !== 'loc'; });
+  $b('#kks').onchange = (e) => { $b('#kknw').hidden = !!e.target.value; };
+  $b('#kls').onchange = (e) => { $b('#klnw').hidden = !!e.target.value; };
+  $b('#kkok').onclick = async (e) => {
+    const b = e.currentTarget; b.disabled = true;
+    try {
+      if (kind === 'char') {
+        const slug = $b('#kks').value || $b('#kkn').value.trim().toLowerCase();
+        if (!/^[a-z0-9][a-z0-9-]{0,19}$/.test(slug)) { b.disabled = false; return toast('ชื่ออังกฤษใช้ a-z 0-9 และ - เช่น boy'); }
+        await api(`api/drama/chars/${slug}/poses`, { method: 'POST', body: { job: j.id, f, frame: $b('#kkf').value, view: $b('#kkv').value, act: $b('#kka').value, mood: $b('#kkm').value.trim() } });
+        await dmLoad(true); toast(`เก็บเข้าคลังตัวละคร ${slug} แล้ว · ส่งเข้า Drive อัตโนมัติ`);
+      } else {
+        const slug = $b('#kls').value || $b('#kln').value.trim().toLowerCase();
+        if (!/^[a-z0-9][a-z0-9-]{0,19}$/.test(slug)) { b.disabled = false; return toast('ชื่ออังกฤษใช้ a-z 0-9 และ - เช่น boy-room'); }
+        const x = await api(`api/drama/locs/${slug}/imgs`, { method: 'POST', body: { job: j.id, f, name: $b('#klt')?.value.trim() || '' } });
+        IG.locs = [...IG.locs.filter((m) => m.slug !== slug), x.loc]; toast(`เก็บเข้าคลังฉาก ${slug} แล้ว · ส่งเข้า Drive อัตโนมัติ`);
+      }
+      close(); if (location.hash.includes('tab=img')) drawImg();
+    } catch (x) { b.disabled = false; toast(x.message); }
+  };
+}
+async function igRefresh(force) {
+  try { const j = await api('api/comfy/jobs'); IG.jobs = j.items.filter((x) => x.ref?.kind === 'imagine'); } catch (e) { if (force) toast(e.message); return; }
+  const box = $('#igjobs'); if (!box) return;
+  const busy = document.activeElement?.closest?.('details') || document.querySelector('.sheet-bg');
+  if (!busy || force) { box.innerHTML = igJobsHtml(); igBindJobs(); }
+}
+function igPoll() {
+  clearTimeout(IG_POLL);
+  if (!IG.jobs.some((j) => j.status === 'queued' || j.status === 'running')) return;
+  IG_POLL = setTimeout(async () => { if (!location.hash.includes('tab=img')) return; await igRefresh(); igPoll(); }, 6000);
+}
 function psWriteForm() {
   const W = PS.W;
   const sel = (k) => { const [t, opts] = PSW[k]; const oth = PS.WO[k] || (W[k] && !opts.some(([v]) => v === W[k]));
@@ -1271,6 +1472,7 @@ function promptsView(qs) {
   if (PS.tab === 'lib') return plibView(q).catch((e) => toast(e.message));
   if (PS.tab === 'story') return storyView().catch((e) => toast(e.message));
   if (PS.tab === 'comfy') return comfyView().catch((e) => toast(e.message));
+  if (PS.tab === 'img') return imgView().catch((e) => toast(e.message));
   if (PS.tab === 'script') return (q.get('id') ? scriptEdit(q.get('id'), q.get('ep')) : scriptList()).catch((e) => toast(e.message));
   if (PS.tab === 'char') { PS_TOCHAR = true; PS.tab = 'scene'; return go('avatars?from=prompts'); }
   const r = PS.res;

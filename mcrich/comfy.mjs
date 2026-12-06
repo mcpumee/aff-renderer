@@ -56,6 +56,27 @@ export function setTalkLength(api, secs) {
   return k;
 }
 
+// ---- สร้างภาพ (Qwen Image 2.1 Edit) จากพรอมต์ที่แอดมินแก้เอง ----
+// ส่งข้อความตามที่พิมพ์ทุกตัวอักษร (ไม่ผ่านตัวเกลาพรอมต์ของ workflow) · ภาพอ้างอิงสูงสุด 4 ภาพ = image1..image4 ในข้อความ
+export const IMG_SIZES = { '9:16': [864, 1536], '16:9': [1536, 864], '1:1': [1152, 1152], '3:4': [1008, 1344], '4:3': [1344, 1008] };
+export const QWEN = { unet: 'qwen_image_2.1_int8_convrot.safetensors', clip: 'qwen3vl_8b_int8_convrot.safetensors', vae: 'qwen_image_2.1_vae_bf16.safetensors' };
+export function qwenGraph({ prompt, neg = '', refs = [], ratio = '9:16', batch = 1, seed = 0, steps = 25, prefix = 'mcrich/img' }) {
+  const [width, height] = IMG_SIZES[ratio] || IMG_SIZES['9:16'];
+  const g = {
+    1: { class_type: 'UNETLoader', inputs: { unet_name: QWEN.unet, weight_dtype: 'default' } },
+    2: { class_type: 'QwenImage21Cache', inputs: { model: ['1', 0], device: 'auto', dtype: 'default' } },
+    3: { class_type: 'CLIPLoader', inputs: { clip_name: QWEN.clip, type: 'qwen_image', device: 'default' } },
+    4: { class_type: 'VAELoader', inputs: { vae_name: QWEN.vae } },
+    6: { class_type: 'TextEncodeQwenImage21', _meta: { title: 'Prompt (ส่งตามที่พิมพ์)' }, inputs: { clip: ['3', 0], vae: ['4', 0], prompt: String(prompt), negative_prompt: String(neg || ''), resolution: 1024 } },
+    7: { class_type: 'EmptyLatentImage', inputs: { width, height, batch_size: Math.max(1, Math.min(4, Number(batch) || 1)) } },
+    8: { class_type: 'KSampler', inputs: { model: ['2', 0], positive: ['6', 0], negative: ['6', 1], latent_image: ['7', 0], seed: Number(seed) || 0, steps, cfg: 1, sampler_name: 'euler', scheduler: 'simple', denoise: 1 } },
+    9: { class_type: 'VAEDecode', inputs: { samples: ['8', 0], vae: ['4', 0] } },
+    10: { class_type: 'SaveImage', inputs: { images: ['9', 0], filename_prefix: prefix } },
+  };
+  refs.slice(0, 4).forEach((name, i) => { const id = String(21 + i); g[id] = { class_type: 'LoadImage', _meta: { title: `image${i + 1}` }, inputs: { image: name } }; g[6].inputs[`images.image_${i + 1}`] = [id, 0]; });
+  return g;
+}
+
 export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama }) {
   const DIR = path.join(DATA_DIR, 'comfy');
   const WF = path.join(DIR, 'workflows'), JOBS = path.join(DIR, 'jobs'), OUT = path.join(DIR, 'out'), CAST = path.join(DIR, 'cast'), TMP = path.join(DIR, 'tmp');
@@ -266,6 +287,37 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama }) {
     } catch (e) { res.status(502).json({ error: e.message }); }
   }));
 
+
+  // ---- 🎨 สร้างภาพ: พรอมต์ (แก้เองแล้ว) + ภาพอ้างอิงจากคลังตัวละคร/ฉาก/อัปเอง → 1 งานต่อ 1 พรอมต์ ----
+  app.post('/api/comfy/imagine', auth, up.any(), admin(async (req, res) => {
+    const files = Object.fromEntries((req.files || []).map((f) => [f.fieldname, f]));
+    try {
+      let b = {}; try { b = JSON.parse(req.body?.data || '{}'); } catch { return res.status(400).json({ error: 'ข้อมูลไม่ถูกต้อง' }); }
+      const prompts = (Array.isArray(b.prompts) ? b.prompts : []).map((p) => ({ text: String(p?.text ?? '').slice(0, 8000), label: clean(p?.label, 80), hint: clean(p?.hint, 40) })).filter((p) => p.text.trim());
+      if (!prompts.length) return res.status(400).json({ error: 'ยังไม่มีพรอมต์' });
+      if (prompts.length > 8) return res.status(400).json({ error: 'ส่งได้ครั้งละไม่เกิน 8 พรอมต์' });
+      const ratio = IMG_SIZES[b.ratio] ? b.ratio : '9:16';
+      const count = Math.max(1, Math.min(4, Math.round(Number(b.count) || 1)));
+      const refsIn = (Array.isArray(b.refs) ? b.refs : []).slice(0, 4);
+      // ภาพอ้างอิง → ไฟล์บนเซิร์ฟเวอร์
+      const refs = [];
+      for (const r of refsIn) {
+        if (r?.t === 'pose') { const x = drama?.poseExact?.(req.uid, String(r.slug || ''), String(r.id || '')); if (!x) return res.status(400).json({ error: `ไม่พบท่าตัวละคร ${clean(r.slug, 20)}` }); refs.push({ path: x.file, as: x.name, sub: x.sub, label: `${r.slug}` }); }
+        else if (r?.t === 'loc') { const x = drama?.locFor?.(req.uid, String(r.slug || ''), String(r.id || '')); if (!x) return res.status(400).json({ error: `ไม่พบภาพฉาก ${clean(r.slug, 20)}` }); refs.push({ path: x.file, as: x.name, sub: x.sub, label: `${r.slug}` }); }
+        else if (r?.t === 'up') { const f = files[`ref_${String(r.key || '').replace(/\W/g, '')}`]; if (!f || !/^image\//.test(f.mimetype || '')) return res.status(400).json({ error: 'ไฟล์ภาพอ้างอิงไม่ถูกต้อง' }); refs.push({ path: f.path, as: `ref_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}${path.extname(f.originalname || '') || '.png'}`, sub: 'mcrich/ref', label: 'อัปเอง' }); }
+      }
+      const names = []; for (const r of refs) names.push(await uploadTo(r.path, r.as, r.sub));
+      const day = new Date().toISOString().slice(2, 10).replace(/-/g, '');
+      const jobs = [];
+      for (const p of prompts) {
+        const api = qwenGraph({ prompt: p.text, refs: names, ratio, batch: count, seed: Math.floor(Math.random() * 2 ** 48), prefix: `mcrich/img/${day}/${String(p.hint || 'img').replace(/[^\w-]/g, '') || 'img'}` });
+        const w = { id: 'imagine', name: '🎨 สร้างภาพ (Qwen Image 2.1)', api, inputs: [] };
+        jobs.push(await submit({ w, ref: { kind: 'imagine', hint: p.hint, prompt: p.text.slice(0, 4000), refs: refs.map((r) => r.label), ratio, count, src: clean(b.src, 80) }, label: p.label || clean(p.text, 50), uid: req.uid }));
+      }
+      res.json({ jobs: jobs.map(jobView) });
+    } catch (e) { res.status(502).json({ error: e.message }); }
+    finally { for (const f of req.files || []) fs.rm(f.path, { force: true }, () => {}); }
+  }));
   // ---- งาน / ผลลัพธ์ ----
   app.get('/api/comfy/jobs', auth, admin(async (req, res) => {
     const ids = String(req.query.ids || '').split(',').filter((x) => /^[\w-]{4,40}$/.test(x)).slice(0, 100);

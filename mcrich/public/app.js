@@ -601,7 +601,7 @@ const DM_ACTS = [['stand', 'ยืน'], ['talk', 'พูด'], ['walk', 'เด
 let DM = { chars: null, status: null, add: null };
 async function dmLoad(force) {
   if (!SCV?.admin || (DM.chars && !force)) return;
-  try { const [c, s] = await Promise.all([api('api/drama/chars'), api('api/drama/status')]); DM.chars = Object.fromEntries(c.items.map((x) => [x.slug, x])); DM.status = s; }
+  try { const [c, s, l] = await Promise.all([api('api/drama/chars'), api('api/drama/status'), api('api/drama/locs').catch(() => ({ items: [] }))]); DM.chars = Object.fromEntries(c.items.map((x) => [x.slug, x])); DM.status = s; DM.locs = l.items; }
   catch (e) { DM.chars = DM.chars || {}; DM.status = DM.status || { err: e.message }; }
 }
 // การ์ดรหัสเรื่อง + สถานะ Drive (หน้าแรกของบท)
@@ -1050,6 +1050,7 @@ function drawScriptEp() {
     <section class="card" style="gap:8px"><b>🧩 ฉากย่อย</b>
       <div class="chips">${S.subs.map((x, i) => `<button type="button" class="chip" data-sbs="${i}" aria-pressed="${i === SC.sub}">${esc(x.title)}${x.lines.length ? ` (${x.lines.length})` : ''}</button>`).join('')}<button type="button" class="chip" id="badd">+ ฉากย่อย</button></div>
       <div style="display:flex;gap:6px;align-items:center"><input type="text" maxlength="60" id="btt" value="${esc(B.title)}" style="flex:1"><button type="button" class="btn ghost sm" id="bup" ${SC.sub ? '' : 'disabled'} aria-label="เลื่อนขึ้น">⬆</button><button type="button" class="btn ghost sm" id="bdel">ลบฉากย่อย</button></div>
+      ${SCV?.admin ? scStyleHtml(S, B) : ''}
     </section>
     <div class="row between" style="flex-wrap:wrap;gap:6px"><div class="chips"><button type="button" class="chip" data-flt="" aria-pressed="${!SC.filter}">ทุกคน</button>${D.cast.map((c) => `<button type="button" class="chip" data-flt="${c.id}" aria-pressed="${SC.filter === c.id}">${esc(c.name || '—')}</button>`).join('')}</div><button type="button" class="chip" id="schide" aria-pressed="${SC.hideDone}">ซ่อนที่สร้างแล้ว</button></div>
     ${SC.filter ? `<button type="button" class="btn dark sm" id="sccpc">📋 คัดลอกบททั้งหมดของ ${esc(castName(SC.filter))} ใน ${esc(E.title)}</button>` : ''}
@@ -1072,7 +1073,7 @@ function drawScriptEp() {
       ${L.err && !(L.audio && !L.stale) ? `<span style="font-size:12px;color:#c33">⚠️ ${esc(L.err)}</span>` : ''}
       ${L.audio ? `<div style="display:flex;gap:6px;align-items:center"><audio controls preload="none" src="${scAudioUrl(L)}" style="flex:1;min-width:0;height:36px"></audio>${spSel(`data-lsp="${li}"`, L.speed, `⏩ ${scSpeed({ ...L, speed: 0 })}x`)}</div>` : ''}
       ${L.clip ? (() => { const j = SC.clips?.[L.clip.job]; return j ? `<div style="display:flex;flex-direction:column;gap:4px"><span style="font-size:12px">🎬 คลิปพูด: ${cfStatus(j)}${j.error ? ` · <span style="color:#c33">${esc(j.error)}</span>` : ''}</span>${j.status === 'done' ? cfMedia(j) : ''}</div>` : '<span class="muted" style="font-size:12px">🎬 คลิปพูด: กำลังโหลดสถานะ…</span>'; })() : ''}
-      <div style="display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap">${SCV?.admin && L.audio && L.c && L.c !== '_nar' ? `<button type="button" class="btn ghost sm" data-lclip="${li}">${L.clip ? '🎬 ทำคลิปใหม่' : '🎬 ทำคลิปพูด'}</button>` : ''}<button type="button" class="btn ${L.ok ? '' : 'ghost'} sm" data-lok="${li}">${L.ok ? '✔️ อนุมัติแล้ว' : 'อนุมัติ'}</button>${SCV?.enabled && L.ok ? `<button type="button" class="btn ghost sm" data-lgen="${li}">${L.audio ? '🔁 สร้างเสียงใหม่' : '🔊 สร้างเสียง'}</button>` : ''}<button type="button" class="btn ghost sm" data-lcp="${li}">📋 คัดลอก</button><button type="button" class="btn ${L.done ? '' : 'ghost'} sm" data-ldone="${li}">${L.done ? '✅ สร้างแล้ว' : 'สร้างแล้ว?'}</button><button type="button" class="btn ghost sm" data-lup="${li}" ${li ? '' : 'disabled'} aria-label="เลื่อนขึ้น">⬆</button><button type="button" class="btn ghost sm" data-ldel="${li}" aria-label="ลบ">✕</button></div>
+      <div style="display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap">${SCV?.admin && L.c && L.c !== '_nar' && DM.chars?.[dmCast(D, L.c)]?.poses?.length ? `<button type="button" class="btn ghost sm" data-lshot="${li}">🎨 ภาพช็อต</button>` : ''}${SCV?.admin && L.audio && L.c && L.c !== '_nar' ? `<button type="button" class="btn ghost sm" data-lclip="${li}">${L.clip ? '🎬 ทำคลิปใหม่' : '🎬 ทำคลิปพูด'}</button>` : ''}<button type="button" class="btn ${L.ok ? '' : 'ghost'} sm" data-lok="${li}">${L.ok ? '✔️ อนุมัติแล้ว' : 'อนุมัติ'}</button>${SCV?.enabled && L.ok ? `<button type="button" class="btn ghost sm" data-lgen="${li}">${L.audio ? '🔁 สร้างเสียงใหม่' : '🔊 สร้างเสียง'}</button>` : ''}<button type="button" class="btn ghost sm" data-lcp="${li}">📋 คัดลอก</button><button type="button" class="btn ${L.done ? '' : 'ghost'} sm" data-ldone="${li}">${L.done ? '✅ สร้างแล้ว' : 'สร้างแล้ว?'}</button><button type="button" class="btn ghost sm" data-lup="${li}" ${li ? '' : 'disabled'} aria-label="เลื่อนขึ้น">⬆</button><button type="button" class="btn ghost sm" data-ldel="${li}" aria-label="ลบ">✕</button></div>
     </div>` : '')).join('')}
     </section>
     <div class="grid2"><button type="button" class="btn" id="ladd">+ บทพูด</button><button type="button" class="btn dark" id="bcp">📋 คัดลอกทั้งฉากย่อย</button></div>
@@ -1097,6 +1098,8 @@ function drawScriptEp() {
   $('#ladd').onclick = () => { const prev = B.lines[B.lines.length - 1]; const other = prev && D.cast.find((x) => x.id !== prev.c); B.lines.push({ id: sid(), c: SC.filter || (prev ? (other?.id || prev.c) : ''), tone: '', text: '', done: false }); ch(); redraw(); setTimeout(() => app.querySelector(`[data-lx="${B.lines.length - 1}"]`)?.focus(), 30); };
   $('#bcp').onclick = () => copyTxt(B.lines.filter((l) => l.text).map((l) => `${castName(l.c)}: ${l.text}`).join('\n'));
   app.querySelectorAll('[data-lc]').forEach((e) => e.onchange = () => { const L = B.lines[Number(e.dataset.lc)]; L.c = e.value; delete L.pose; ch(); redraw(); });
+  scStyleBind(S, B, ch);
+  app.querySelectorAll('[data-lshot]').forEach((b) => b.onclick = async () => { const li = Number(b.dataset.lshot); await scSave(true); igFromLine(D, B, B.lines[li], li, code(li)); });
   app.querySelectorAll('[data-lpose]').forEach((e) => e.onchange = () => { const L = B.lines[Number(e.dataset.lpose)]; if (e.value) L.pose = e.value; else delete L.pose; ch(); });
   app.querySelectorAll('[data-lx]').forEach((e) => e.oninput = () => { const L = B.lines[Number(e.dataset.lx)]; L.text = e.value; if (L.audio) L.stale = true; ch(); });
   app.querySelectorAll('[data-ltn]').forEach((e) => e.oninput = () => { const L = B.lines[Number(e.dataset.ltn)]; L.tone = e.value; if (L.audio) L.stale = true; ch(); });
@@ -1157,6 +1160,7 @@ function drawComfy() {
       <div style="display:flex;gap:6px"><input id="cfbase" type="text" maxlength="200" value="${esc(c.base)}" placeholder="Pod ID เช่น abc123xyz หรือ URL เต็ม" style="flex:1;min-width:0"><button type="button" class="btn sm" id="cfsave">บันทึก</button></div>
       <span class="muted" style="font-size:12px">${c.url ? `ที่อยู่: ${esc(c.url)}` : 'ใส่ Pod ID จากหน้า My Pods (เปลี่ยนเครื่องก็แก้ตรงนี้)'} · รหัสผ่าน: ${c.hasPass ? 'ตั้งไว้แล้ว' : 'ไม่มี'}</span>
       <button type="button" class="btn dark sm" id="cftest">ทดสอบการเชื่อมต่อ</button>
+      <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><label for="cftail" style="font-size:13px;flex:1;min-width:180px">⏱ ช่วงค้างท้ายคลิปพูด (วินาที)<br><span class="muted" style="font-size:12px">เติมความเงียบหลังพูดจบ ตัวละครนิ่งค้างก่อนตัด · 0–1.5</span></label><input id="cftail" type="number" min="0" max="1.5" step="0.1" value="${c.tail ?? 0.6}" style="width:80px"><button type="button" class="btn ghost sm" id="cftails">บันทึก</button></div>
       ${CF.test ? `<span style="font-size:13px;${CF.test.ok ? '' : 'color:#c33'}">${CF.test.ok ? `✅ ต่อได้ · ${esc(CF.test.gpu || 'GPU')}${CF.test.vram ? ` ${CF.test.vram}GB (ว่าง ${CF.test.vramFree}GB)` : ''} · ComfyUI ${esc(CF.test.version || '')}${CF.test.queue ? ` · คิว: รัน ${CF.test.queue.running} รอ ${CF.test.queue.pending}` : ''}` : `❌ ${esc(CF.test.error)}`}</span>` : ''}
     </section>
     <section class="card" style="gap:8px"><b>🧩 Workflow (${CF.wfs.length})</b>
@@ -1199,6 +1203,7 @@ function cfBindJobs() {
 }
 function cfRenderJobs() { const el = $('#cfjobs'); if (!el) return; el.innerHTML = cfJobsHtml(); cfBindJobs(); }
 function CF_REST(W, c, sure) {
+  $('#cftails').onclick = async () => { try { const v = Number($('#cftail').value); await api('api/comfy/config', { method: 'PUT', body: { tail: v } }); CF.cfg.tail = Math.max(0, Math.min(1.5, Math.round(v * 10) / 10)); toast(`ช่วงค้างท้ายคลิป ${CF.cfg.tail} วิ · ใช้กับคลิปที่ทำต่อจากนี้`); drawComfy(); } catch (e) { toast(e.message); } };
   $('#cftest').onclick = async (e) => { e.currentTarget.disabled = true; e.currentTarget.textContent = 'กำลังทดสอบ…'; try { CF.test = await api('api/comfy/test'); } catch (x) { CF.test = { ok: false, error: x.message }; } drawComfy(); };
   $('#cfwf').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; const fd = new FormData(); fd.append('file', f); fd.append('name', $('#cfwn').value || f.name.replace(/\.json$/i, ''));
     try { const x = await api('api/comfy/workflows', { method: 'POST', body: fd }); toast(`เพิ่ม workflow แล้ว · พบ ${x.inputs.length} ช่อง`); CF.sel = x.id; await comfyView(); } catch (x) { toast(x.message); } };
@@ -1247,6 +1252,46 @@ async function plibView(q) {
   $('#frn').onclick = async () => { const n = prompt('ชื่อโฟลเดอร์ใหม่', folder.name); if (!n || !n.trim()) return; try { await api(`api/plib/folders/${folder.id}`, { method: 'PATCH', body: { name: n } }); plibView(q); } catch (e) { toast(e.message); } };
   $('#fdl').onclick = async (e) => { const b = e.currentTarget; if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = `แตะอีกครั้ง: ลบโฟลเดอร์และทุกรายการข้างใน`; return; } try { await api(`api/plib/folders/${folder.id}`, { method: 'DELETE' }); toast('ลบโฟลเดอร์แล้ว'); go('prompts?tab=lib'); } catch (x) { toast(x.message); } };
 }
+// ---------- 🎨 สไตล์ฉาก (ต่อฉากย่อย) + ปุ่มภาพช็อตรายบรรทัด: ทุกช็อตในฉากย่อยใช้ภาพฉากเดียวกัน (image2) + บรรทัดแสง/สีเดียวกัน ----------
+function scStyleHtml(S, B) {
+  const locs = DM.locs || []; const cur = B.loc ? `${B.loc.slug}|${B.loc.id}` : '';
+  const opts = locs.flatMap((m) => m.imgs.map((im, i) => [`${m.slug}|${im.id}`, `${m.name || m.slug} · ${i + 1}`, im.url]));
+  const sel = opts.find((o) => o[0] === cur);
+  return `<details class="sc-style"${B.style || B.loc ? ' open' : ''}><summary><b>🎨 สไตล์ฉาก</b> <span class="muted">ภาพฉาก + แสง/สี ใช้กับปุ่ม 🎨 ภาพช็อต ทุกบรรทัดในฉากย่อยนี้</span></summary>
+    <div class="sc-st-row">${sel ? `<img src="${sel[2]}" alt="" class="sc-st-img">` : '<div class="sc-st-img empty">ไม่มีภาพฉาก</div>'}<label class="f" for="bloc" style="flex:1;min-width:0">ภาพฉาก (เป็น image2)<select id="bloc"><option value="">— ไม่ใช้ภาพฉาก —</option>${opts.map((o) => `<option value="${esc(o[0])}"${o[0] === cur ? ' selected' : ''}>${esc(o[1])}</option>`).join('')}</select></label></div>
+    ${locs.length ? '' : '<span class="muted">คลังฉากยังว่าง · สร้างภาพฉากในแท็บ 🎨 สร้างภาพ แล้วกด ⭐ เก็บเข้าคลังฉาก</span>'}
+    <label class="f" for="bsty">แสง / สี / เลนส์ (ต่อท้ายทุกพรอมต์ภาพช็อตของฉากย่อยนี้)<textarea id="bsty" class="ig-ta" rows="3" maxlength="600" placeholder="เช่น Warm late-afternoon light from the window on the left, soft shadows, slightly warm color grade, 35mm lens, shallow depth of field, same lighting as image2.">${esc(B.style || '')}</textarea></label>
+    <button type="button" class="btn ghost sm" id="bstyall">ใช้สไตล์นี้กับทุกฉากย่อยในฉากนี้ (${S.subs.length})</button></details>`;
+}
+function scStyleBind(S, B, ch) {
+  const l = $('#bloc'); if (!l) return;
+  l.onchange = () => {
+    const [slug, id] = l.value.split('|'); if (slug) B.loc = { slug, id }; else delete B.loc; ch();
+    const im = (DM.locs || []).find((x) => x.slug === slug)?.imgs.find((x) => x.id === id); const box = app.querySelector('.sc-st-img');
+    if (box) box.outerHTML = im ? `<img src="${im.url}" alt="" class="sc-st-img">` : '<div class="sc-st-img empty">ไม่มีภาพฉาก</div>';
+  };
+  $('#bsty').oninput = (e) => { B.style = e.target.value; ch(); };
+  $('#bstyall').onclick = () => { for (const x of S.subs) { if (B.style) x.style = B.style; else delete x.style; if (B.loc) x.loc = { ...B.loc }; else delete x.loc; } ch(); toast(`ใช้สไตล์เดียวกันกับ ${S.subs.length} ฉากย่อยแล้ว`); };
+}
+// บรรทัด → การ์ดภาพช็อตในแท็บ 🎨: image1 = ท่าคนพูด, image2 = ภาพฉากของฉากย่อย, พรอมต์ตั้งต้น + สไตล์ฉาก (แก้ได้ · ต้องยืนยันก่อนส่ง)
+function igFromLine(D, B, L, li, code) {
+  const slug = dmCast(D, L.c); const P = DM.chars?.[slug]?.poses || [];
+  const pose = P.find((p) => p.id === L.pose) || P.find((p) => p.view === 'front') || P[0];
+  if (!pose) return toast('ตัวละครนี้ยังไม่มีภาพในคลัง');
+  const m = B.loc && (DM.locs || []).find((x) => x.slug === B.loc.slug); const im = m?.imgs.find((x) => x.id === B.loc.id);
+  const who = D.cast.find((c) => c.id === L.c)?.name || slug;
+  const base = im
+    ? 'The person from image1, keeping the exact face, hair and outfit from image1, inside the location from image2. Medium shot from the waist up, talking naturally to someone off-camera. Keep the room, furniture and lighting exactly as in image2. Only one person in the frame. Photorealistic, vertical 9:16.'
+    : 'The person from image1, keeping the exact face, hair and outfit from image1. Medium shot from the waist up, talking naturally to someone off-camera. Only one person in the frame. Photorealistic, vertical 9:16.';
+  const text = [base, (B.style || '').trim()].filter(Boolean).join('\n');
+  IG.cards = [{ id: igId(), on: true, label: `${code} · ${who} · ภาพช็อต`, hint: 'shot', text, orig: text, ctx: { itemId: String(SC.id), lineId: L.id, slug, mood: B.loc?.slug || '' } }];
+  IG.refs = [{ t: 'pose', slug, id: pose.id, url: pose.url }, ...(im ? [{ t: 'loc', slug: m.slug, id: im.id, url: im.url }] : [])];
+  IG.ratio = '9:16'; IG.count = 2; IG.src = code; IG.focus = true;
+  if (!im) toast('ฉากย่อยนี้ยังไม่ได้เลือกภาพฉาก · สร้างได้ แต่ตัวละครจะไม่อยู่ในฉาก');
+  go('prompts?tab=img');
+}
+// หาบรรทัดในบทที่เปิดอยู่ (ใช้ตั้งท่าให้บรรทัดหลังเก็บภาพช็อต)
+const scFindLine = (lineId) => { for (const E of SC?.data?.eps || []) for (const S of E.scenes || []) for (const B of S.subs || []) for (const L of B.lines || []) if (L.id === lineId) return L; return null; };
 // ---------- 🎨 สร้างภาพตัวละคร/ฉาก (Qwen Image 2.1 บน ComfyUI) · ส่งพรอมต์ตามที่แก้ทุกตัวอักษร · ต้องกดยืนยันก่อนส่ง ----------
 const IG_RATIO = [['9:16', '9:16 แนวตั้ง'], ['16:9', '16:9 แนวนอน'], ['1:1', '1:1 จัตุรัส'], ['3:4', '3:4']];
 const IG_ST = { queued: ['รอคิว', 'warn'], running: ['กำลังสร้าง', 'warn'], done: ['เสร็จ', 'ok'], error: ['ไม่สำเร็จ', 'bad'] };
@@ -1255,7 +1300,7 @@ let IG_POLL = 0;
 const igId = () => Math.random().toString(36).slice(2, 9);
 // ป้ายท่าจากชนิดภาพที่เลือกในพรอมต์ตัวละคร (เช่น cu_f = หน้าใกล้ หน้าตรง) ใช้เป็นค่าเริ่มต้นตอนเก็บเข้าคลัง
 const igGuess = (hint) => {
-  const h = String(hint || ''); const g = h.split('_')[0]; const v = h.split('_')[1] || '';
+  const h = String(hint || ''); if (h === 'shot') return { frame: 'half', view: 'front', act: 'talk' }; const g = h.split('_')[0]; const v = h.split('_')[1] || '';
   const frame = g === 'cu' || g === 'dt' || h.startsWith('sh_face') ? 'close' : g === 'ub' ? 'half' : 'full';
   const view = { f: 'front', l: '3q', r: '3q', s: 'side-l', b: 'back' }[v] || 'front';
   const act = { run: 'run', pt: 'point', w: 'walk' }[v] || 'stand';
@@ -1338,6 +1383,7 @@ function drawImg() {
   </main>${nav('profile')}`;
   igBind();
   igPoll();
+  if (IG.focus) { IG.focus = false; setTimeout(() => { const el = app.querySelector('.ig-card'); if (el) window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - 120, behavior: 'smooth' }); }, 120); }
 }
 function igBind() {
   const q = (s) => app.querySelectorAll(s);
@@ -1387,7 +1433,7 @@ function igConfirm() {
   bg.querySelector('#igok').onclick = async (e) => {
     e.currentTarget.disabled = true; e.currentTarget.textContent = 'กำลังส่ง…'; IG.busy = true;
     const fd = new FormData();
-    fd.append('data', JSON.stringify({ prompts: on.map((c) => ({ text: c.text, label: c.label, hint: c.hint })), refs: IG.refs.map((r) => (r.t === 'up' ? { t: 'up', key: r.key } : { t: r.t, slug: r.slug, id: r.id })), ratio: IG.ratio, count: IG.count, src: IG.src }));
+    fd.append('data', JSON.stringify({ prompts: on.map((c) => ({ text: c.text, label: c.label, hint: c.hint, ...(c.ctx ? { ctx: c.ctx } : {}) })), refs: IG.refs.map((r) => (r.t === 'up' ? { t: 'up', key: r.key } : { t: r.t, slug: r.slug, id: r.id })), ratio: IG.ratio, count: IG.count, src: IG.src }));
     for (const r of IG.refs) if (r.t === 'up') fd.append(`ref_${r.key}`, r.file, r.file.name);
     try { const x = await api('api/comfy/imagine', { method: 'POST', body: fd }); IG.jobs.unshift(...x.jobs); close(); toast(`ส่งแล้ว ${x.jobs.length} งาน · รอผลด้านล่าง`); IG.busy = false; drawImg(); setTimeout(() => $('#igjobs')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80); }
     catch (x) { IG.busy = false; close(); toast(x.message); drawImg(); }
@@ -1396,17 +1442,17 @@ function igConfirm() {
 // ⭐ เก็บเข้าคลัง: ตัวละคร (ตั้งป้ายท่า) หรือ ฉาก → ตั้งชื่อไฟล์ตามระบบ + ส่งเข้า Drive
 function igKeep(j, f) {
   if (!j) return;
-  const chars = Object.values(DM.chars || {}); const g = igGuess(j.ref?.hint); const isScene = /^(scene|bg)$/.test(j.ref?.hint || '');
+  const chars = Object.values(DM.chars || {}); const g = igGuess(j.ref?.hint); const isScene = /^(scene|bg)$/.test(j.ref?.hint || ''); const cx = j.ref?.ctx || null; const moodDef = cx?.mood ? cx.mood.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 12).replace(/-+$/, '') : '';
   const bg = document.createElement('div'); bg.className = 'sheet-bg';
   const opt = (list, v) => list.map(([k, l]) => `<option value="${k}"${k === v ? ' selected' : ''}>${l}</option>`).join('');
   bg.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="เก็บเข้าคลัง"><span class="grab" aria-hidden="true"></span>
     <b style="font-size:18px">⭐ เก็บเข้าคลัง</b><img src="api/comfy/out/${j.id}/${f}" alt="" style="max-height:220px;object-fit:contain;border-radius:12px;background:var(--s2)">
     <div class="chips"><button type="button" class="chip" data-kk="char" aria-pressed="${!isScene}">🧑 คลังตัวละคร</button><button type="button" class="chip" data-kk="loc" aria-pressed="${isScene}">🏞️ คลังฉาก</button></div>
     <div id="kkchar" ${isScene ? 'hidden' : ''} style="display:flex;flex-direction:column;gap:10px">
-      <label class="f" for="kks">ตัวละคร<select id="kks">${chars.map((c) => `<option value="${esc(c.slug)}">${esc(c.name || c.slug)} (${esc(c.slug)})</option>`).join('')}<option value="">+ ตัวละครใหม่</option></select></label>
+      <label class="f" for="kks">ตัวละคร<select id="kks">${chars.map((c) => `<option value="${esc(c.slug)}"${cx?.slug === c.slug ? ' selected' : ''}>${esc(c.name || c.slug)} (${esc(c.slug)})</option>`).join('')}<option value="">+ ตัวละครใหม่</option></select></label>
       <label class="f" for="kkn" id="kknw" ${chars.length ? 'hidden' : ''}>ชื่ออังกฤษ (a-z 0-9 -)<input id="kkn" type="text" maxlength="20" placeholder="เช่น boy"></label>
       <div class="grid2"><label class="f" for="kkf">ระยะภาพ<select id="kkf">${opt(DM_FRAMES, g.frame)}</select></label><label class="f" for="kkv">มุม<select id="kkv">${opt(DM_VIEWS, g.view)}</select></label></div>
-      <div class="grid2"><label class="f" for="kka">ท่า<select id="kka">${opt(DM_ACTS, g.act)}</select></label><label class="f" for="kkm">ชุด/อารมณ์ (ไม่บังคับ)<input id="kkm" type="text" maxlength="12" placeholder="เช่น suit"></label></div></div>
+      <div class="grid2"><label class="f" for="kka">ท่า<select id="kka">${opt(DM_ACTS, g.act)}</select></label><label class="f" for="kkm">ชุด/อารมณ์ (ไม่บังคับ)<input id="kkm" type="text" maxlength="12" placeholder="เช่น suit" value="${esc(moodDef)}"></label></div></div>
     <div id="kkloc" ${isScene ? '' : 'hidden'} style="display:flex;flex-direction:column;gap:10px">
       <label class="f" for="kls">ฉาก<select id="kls">${IG.locs.map((m) => `<option value="${esc(m.slug)}">${esc(m.name || m.slug)} (${esc(m.slug)})</option>`).join('')}<option value="">+ ฉากใหม่</option></select></label>
       <div id="klnw" ${IG.locs.length ? 'hidden' : ''} class="grid2"><label class="f" for="kln">ชื่ออังกฤษ<input id="kln" type="text" maxlength="20" placeholder="เช่น boy-room"></label><label class="f" for="klt">ชื่อไทย<input id="klt" type="text" maxlength="40" placeholder="เช่น ห้องบอย"></label></div></div>
@@ -1425,8 +1471,12 @@ function igKeep(j, f) {
       if (kind === 'char') {
         const slug = $b('#kks').value || $b('#kkn').value.trim().toLowerCase();
         if (!/^[a-z0-9][a-z0-9-]{0,19}$/.test(slug)) { b.disabled = false; return toast('ชื่ออังกฤษใช้ a-z 0-9 และ - เช่น boy'); }
-        await api(`api/drama/chars/${slug}/poses`, { method: 'POST', body: { job: j.id, f, frame: $b('#kkf').value, view: $b('#kkv').value, act: $b('#kka').value, mood: $b('#kkm').value.trim() } });
-        await dmLoad(true); toast(`เก็บเข้าคลังตัวละคร ${slug} แล้ว · ส่งเข้า Drive อัตโนมัติ`);
+        const x = await api(`api/drama/chars/${slug}/poses`, { method: 'POST', body: { job: j.id, f, frame: $b('#kkf').value, view: $b('#kkv').value, act: $b('#kka').value, mood: $b('#kkm').value.trim() } });
+        await dmLoad(true);
+        // ภาพช็อตจากบรรทัด → ตั้งเป็นท่าของบรรทัดนั้นเลย (กด 🎬 ได้ทันที)
+        const Lx = cx?.lineId && cx.slug === slug && SC && String(SC.id) === cx.itemId ? scFindLine(cx.lineId) : null;
+        if (Lx) { Lx.pose = x.pose; await scSave(true); toast(`เก็บเข้าคลัง ${slug} แล้ว · ตั้งเป็นท่าของบรรทัดนี้แล้ว กด 🎬 ได้เลย`); }
+        else toast(`เก็บเข้าคลังตัวละคร ${slug} แล้ว · ส่งเข้า Drive อัตโนมัติ`);
       } else {
         const slug = $b('#kls').value || $b('#kln').value.trim().toLowerCase();
         if (!/^[a-z0-9][a-z0-9-]{0,19}$/.test(slug)) { b.disabled = false; return toast('ชื่ออังกฤษใช้ a-z 0-9 และ - เช่น boy-room'); }

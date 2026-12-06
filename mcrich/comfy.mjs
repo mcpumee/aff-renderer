@@ -40,6 +40,13 @@ export function detectInputs(api) {
 export function audioSecs(file) {
   return new Promise((ok) => execFile('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file], { timeout: 20000 }, (e, out) => { const v = parseFloat(String(out || '').trim()); ok(!e && v > 0 ? v : 0); }));
 }
+// เติมความเงียบท้ายเสียง (ช่วงค้างหลังพูดจบ ให้คลิปไม่ตัดทันที) · คืนไฟล์ใหม่ หรือไฟล์เดิมถ้าไม่ต้องเติม/เติมไม่ได้
+export const TAIL_DEF = 0.6;
+export const tailSec = (v) => { const n = Number(v); return Number.isFinite(n) ? Math.max(0, Math.min(1.5, Math.round(n * 10) / 10)) : TAIL_DEF; };
+export function padAudio(src, sec, out) {
+  if (!(sec > 0)) return Promise.resolve(src);
+  return new Promise((ok) => execFile('ffmpeg', ['-y', '-loglevel', 'error', '-i', src, '-af', `apad=pad_dur=${sec}`, '-c:a', 'libmp3lame', '-b:a', '192k', out], { timeout: 60000 }, (e) => ok(!e && fs.existsSync(out) ? out : src)));
+}
 // คลิปพูด (InfiniteTalk ฯลฯ): จำนวนเฟรม = ความยาวเสียง × fps ปัดขึ้นเป็น 4n+1 (ข้อกำหนดของ Wan) · เผื่อท้าย 2 เฟรม · จำกัด 16 วิ
 export function talkFrames(secs, fps = 25) {
   if (!(secs > 0)) return 0;
@@ -114,13 +121,14 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama }) {
 
   // ---- ตั้งค่า / ทดสอบ ----
   app.get('/api/comfy/config', auth, admin(async (_req, res) => {
-    const c = cfg(); res.json({ base: c.base || '', url: base(), user: c.user || '', hasPass: !!process.env.COMFYUI_PASSWORD, lipsync: c.lipsync || '' });
+    const c = cfg(); res.json({ base: c.base || '', url: base(), user: c.user || '', hasPass: !!process.env.COMFYUI_PASSWORD, lipsync: c.lipsync || '', tail: c.tail === undefined ? TAIL_DEF : tailSec(c.tail) });
   }));
   app.put('/api/comfy/config', auth, admin(async (req, res) => {
     const b = req.body || {}; const c = cfg();
     if (b.base !== undefined) { const v = clean(b.base, 200).replace(/\/+$/, ''); const m = v.match(/^https?:\/\/([a-z0-9]{6,40})-8188\.proxy\.runpod\.net/i); c.base = m ? m[1] : v; }
     if (b.user !== undefined) c.user = clean(b.user, 40);
     if (b.lipsync !== undefined) c.lipsync = wfGet(b.lipsync) ? b.lipsync : '';
+    if (b.tail !== undefined) c.tail = tailSec(b.tail);
     writeJ(CFG, c); res.json({ ok: true, url: base() });
   }));
   app.get('/api/comfy/test', auth, admin(async (_req, res) => {
@@ -269,7 +277,10 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama }) {
     const pose = drama?.poseFor(req.uid, slug, L.pose);
     const img = pose?.file || castImg(it.id, L.c);
     if (!fs.existsSync(img)) return res.status(400).json({ error: 'ตัวละครนี้ยังไม่มีภาพ (เพิ่มท่าที่หน้าแรกของบท)' });
-    const audio = await speedFile(aSrc, lineSpeed(D, L)).catch(() => aSrc);
+    const sped = await speedFile(aSrc, lineSpeed(D, L)).catch(() => aSrc);
+    const tl = cfg().tail === undefined ? TAIL_DEF : tailSec(cfg().tail);
+    const padOut = path.join(TMP, `pad_${crypto.randomBytes(5).toString('hex')}.mp3`);
+    const audio = await padAudio(sped, tl, padOut);
     const code = storyCode(D) ? lineCode(D, at.ei, at.si, at.bi, at.li, slug) : '';
     const dir = code ? subDir(D, at.ei, at.si, at.bi) : 'mcrich';
     const imgIn = w.inputs.find((x) => x.kind === 'image'), audIn = w.inputs.find((x) => x.kind === 'audio');
@@ -285,6 +296,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama }) {
       const job = await submit({ w, values, talkSecs, files: { [imgIn.key]: imgFile, [audIn.key]: audFile }, ref: { itemId: it.id, lineId: L.id }, label: `${code || E0?.title || ''} · ${clean(L.text, 40)}`, uid: req.uid, code, prefix: code ? `${dir}/${code}` : '' });
       res.json({ job: jobView(job) });
     } catch (e) { res.status(502).json({ error: e.message }); }
+    finally { if (audio === padOut) fs.rm(padOut, { force: true }, () => {}); }
   }));
 
 
@@ -293,7 +305,8 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama }) {
     const files = Object.fromEntries((req.files || []).map((f) => [f.fieldname, f]));
     try {
       let b = {}; try { b = JSON.parse(req.body?.data || '{}'); } catch { return res.status(400).json({ error: 'ข้อมูลไม่ถูกต้อง' }); }
-      const prompts = (Array.isArray(b.prompts) ? b.prompts : []).map((p) => ({ text: String(p?.text ?? '').slice(0, 8000), label: clean(p?.label, 80), hint: clean(p?.hint, 40) })).filter((p) => p.text.trim());
+      const ctxOf = (c) => (c && typeof c === 'object' ? { itemId: clean(c.itemId, 20), lineId: clean(c.lineId, 40), slug: clean(c.slug, 20), mood: clean(c.mood, 20) } : null);
+      const prompts = (Array.isArray(b.prompts) ? b.prompts : []).map((p) => ({ text: String(p?.text ?? '').slice(0, 8000), label: clean(p?.label, 80), hint: clean(p?.hint, 40), ctx: ctxOf(p?.ctx) })).filter((p) => p.text.trim());
       if (!prompts.length) return res.status(400).json({ error: 'ยังไม่มีพรอมต์' });
       if (prompts.length > 8) return res.status(400).json({ error: 'ส่งได้ครั้งละไม่เกิน 8 พรอมต์' });
       const ratio = IMG_SIZES[b.ratio] ? b.ratio : '9:16';
@@ -312,7 +325,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama }) {
       for (const p of prompts) {
         const api = qwenGraph({ prompt: p.text, refs: names, ratio, batch: count, seed: Math.floor(Math.random() * 2 ** 48), prefix: `mcrich/img/${day}/${String(p.hint || 'img').replace(/[^\w-]/g, '') || 'img'}` });
         const w = { id: 'imagine', name: '🎨 สร้างภาพ (Qwen Image 2.1)', api, inputs: [] };
-        jobs.push(await submit({ w, ref: { kind: 'imagine', hint: p.hint, prompt: p.text.slice(0, 4000), refs: refs.map((r) => r.label), ratio, count, src: clean(b.src, 80) }, label: p.label || clean(p.text, 50), uid: req.uid }));
+        jobs.push(await submit({ w, ref: { kind: 'imagine', hint: p.hint, prompt: p.text.slice(0, 4000), refs: refs.map((r) => r.label), ratio, count, src: clean(b.src, 80), ...(p.ctx ? { ctx: p.ctx } : {}) }, label: p.label || clean(p.text, 50), uid: req.uid }));
       }
       res.json({ jobs: jobs.map(jobView) });
     } catch (e) { res.status(502).json({ error: e.message }); }

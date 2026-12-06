@@ -844,7 +844,7 @@ function scClipPoll(B, redraw) {
   const ids = B.lines.map((l) => l.clip?.job).filter(Boolean);
   if (!ids.length || !SCV?.admin) return;
   SC.clips = SC.clips || {};
-  const need = ids.filter((id) => !SC.clips[id] || ['queued', 'running'].includes(SC.clips[id].status));
+  const need = ids.filter((id) => !SC.clips[id] || ['waiting', 'queued', 'running'].includes(SC.clips[id].status));
   if (!need.length) return;
   SC.clipT = setTimeout(async () => {
     if (!location.hash.includes('&ep=')) return;
@@ -1106,7 +1106,7 @@ function drawScriptEp() {
   app.querySelectorAll('[data-ltn]').forEach((e) => e.oninput = () => { const L = B.lines[Number(e.dataset.ltn)]; L.tone = e.value; if (L.audio) L.stale = true; ch(); });
   app.querySelectorAll('[data-lclip]').forEach((b) => b.onclick = async () => { const L = B.lines[Number(b.dataset.lclip)];
     b.disabled = true; b.textContent = 'กำลังส่งงาน…';
-    try { await scSave(true); const x = await api('api/comfy/run-line', { method: 'POST', body: { itemId: SC.id, lineId: L.id } }); L.clip = { job: x.job.id, at: Date.now() }; SC.clips = SC.clips || {}; SC.clips[x.job.id] = x.job; ch(); toast('ส่งงานเข้า ComfyUI แล้ว · คลิปจะขึ้นที่บรรทัดนี้เมื่อเสร็จ'); }
+    try { await scSave(true); const x = await api('api/comfy/run-line', { method: 'POST', body: { itemId: SC.id, lineId: L.id } }); L.clip = { job: x.job.id, at: Date.now() }; SC.clips = SC.clips || {}; SC.clips[x.job.id] = x.job; ch(); toast(x.job.status === 'waiting' ? '🕒 pod ยังไม่เปิด · เก็บเข้าคิวแล้ว จะส่งเองเมื่อ pod เปิด' : 'ส่งงานเข้า ComfyUI แล้ว · คลิปจะขึ้นที่บรรทัดนี้เมื่อเสร็จ'); }
     catch (e) { toast(e.message); }
     redraw(); });
   scClipPoll(B, redraw);
@@ -1143,7 +1143,7 @@ function drawScriptEp() {
 let CF = { sel: '', jobs: [], test: null, t: 0 };
 const cfKind = { image: '🖼️ ภาพ', audio: '🔊 เสียง', video: '🎞️ วิดีโอ', text: '✏️ ข้อความ', seed: '🎲 seed', number: '🔢 ตัวเลข' };
 const cfOut = (j, o) => `api/comfy/out/${j.id}/${o.f}`;
-const cfStatus = (j) => ({ queued: `⏳ รอคิว${j.queue ? ` (ลำดับ ${j.queue})` : ''}`, running: '⚙️ กำลังรัน', done: '✅ เสร็จ', error: '❌ ไม่สำเร็จ' }[j.status] || j.status);
+const cfStatus = (j) => ({ waiting: '🕒 รอ pod เปิด (ส่งเองอัตโนมัติ)', queued: `⏳ รอคิว${j.queue ? ` (ลำดับ ${j.queue})` : ''}`, running: '⚙️ กำลังรัน', done: '✅ เสร็จ', error: '❌ ไม่สำเร็จ' }[j.status] || j.status);
 function cfMedia(j, poseBtn) {
   return (j.outputs || []).map((o) => `<div style="display:flex;flex-direction:column;gap:4px">${o.kind === 'video' ? (/\.gif$/i.test(o.f) ? `<img src="${cfOut(j, o)}" alt="" style="width:100%;border-radius:10px">` : `<video controls playsinline preload="metadata" src="${cfOut(j, o)}" style="width:100%;border-radius:10px;background:#000"></video>`) : o.kind === 'audio' ? `<audio controls preload="none" src="${cfOut(j, o)}" style="width:100%"></audio>` : `<img src="${cfOut(j, o)}" alt="" style="width:100%;border-radius:10px">`}<a class="btn ghost sm" href="${cfOut(j, o)}?dl=1" download="${esc(o.dl || o.src || o.f)}" style="text-decoration:none">⬇️ ดาวน์โหลด ${esc(o.dl || o.src || o.f)}</a>${poseBtn && o.kind === 'image' ? (DM.add?.where === `job:${j.id}|${o.f}` ? dmForm(DM.add) : `<button type="button" class="btn ghost sm" data-cfpose="${j.id}|${o.f}">🧍 ตั้งเป็นท่าตัวละคร</button>`) : ''}</div>`).join('');
 }
@@ -1157,6 +1157,7 @@ async function comfyView() {
 function drawComfy() {
   const c = CF.cfg, W = CF.wfs.find((x) => x.id === CF.sel);
   app.innerHTML = `${topbar('Prompt Studio', 'home')}<main>${PS_TABS('comfy')}
+    ${(() => { const n = CF.jobs.filter((j) => j.status === 'waiting').length; return n ? `<section class="card" style="gap:4px;padding:12px;border:1px solid #c80"><b>🕒 มี ${n} งานรอ pod เปิด</b><span class="muted" style="font-size:13px">เปิด pod + รัน ComfyUI แล้วระบบส่งงานให้เองตามลำดับภายใน ~15 วิ (กด "ทดสอบการเชื่อมต่อ" เพื่อส่งทันที) · ปิดแอปได้ งานไม่หาย</span></section>` : ''; })()}
     <section class="card" style="gap:8px"><b>🔌 เชื่อมต่อ ComfyUI (RunPod)</b>
       <div style="display:flex;gap:6px"><input id="cfbase" type="text" maxlength="200" value="${esc(c.base)}" placeholder="Pod ID เช่น abc123xyz หรือ URL เต็ม" style="flex:1;min-width:0"><button type="button" class="btn sm" id="cfsave">บันทึก</button></div>
       <span class="muted" style="font-size:12px">${c.url ? `ที่อยู่: ${esc(c.url)}` : 'ใส่ Pod ID จากหน้า My Pods (เปลี่ยนเครื่องก็แก้ตรงนี้)'} · รหัสผ่าน: ${c.hasPass ? 'ตั้งไว้แล้ว' : 'ไม่มี'}</span>
@@ -1192,7 +1193,7 @@ function cfJobsHtml() {
       ${CF.jobs.length ? CF.jobs.map((j) => `<div class="card" style="padding:10px;gap:6px;background:var(--s2)"><div class="row between" style="gap:6px;flex-wrap:wrap"><b style="font-size:14px">${esc(j.label || j.wfName)}</b><span style="font-size:12px">${cfStatus(j)}</span></div>
         <span class="muted" style="font-size:12px">${esc(j.wfName)} · ${new Date(j.at).toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' })}${j.done ? ` · ใช้ ${Math.max(1, Math.round((j.done - j.at) / 1000))} วิ` : ''}</span>
         ${j.error ? `<span style="font-size:12px;color:#c33">${esc(j.error)}</span>` : ''}${cfMedia(j, true)}
-        <button type="button" class="btn ghost sm" data-cfjdel="${j.id}" style="align-self:flex-end">${j.status === 'queued' || j.status === 'running' ? 'ยกเลิก' : 'ลบ'}</button></div>`).join('') : '<span class="muted" style="font-size:13px">ยังไม่มีงาน</span>'}`;
+        <button type="button" class="btn ghost sm" data-cfjdel="${j.id}" style="align-self:flex-end">${['waiting', 'queued', 'running'].includes(j.status) ? 'ยกเลิก' : 'ลบ'}</button></div>`).join('') : '<span class="muted" style="font-size:13px">ยังไม่มีงาน</span>'}`;
 }
 function cfBindJobs() {
   const sure = (b, m) => { if (b.dataset.sure === '1') return true; b.dataset.sure = '1'; b.textContent = m; return false; };
@@ -1200,7 +1201,7 @@ function cfBindJobs() {
   app.querySelectorAll('[data-cfpose]').forEach((b) => b.onclick = () => { const [job, f] = b.dataset.cfpose.split('|'); DM.add = dmNew(`job:${job}|${f}`, '', { askSlug: true, src: { job, f }, preview: `api/comfy/out/${job}/${f}` }); cfRenderJobs(); });
   dmBindForm(cfRenderJobs);
   app.querySelectorAll('[data-cfjdel]').forEach((b) => b.onclick = async () => { if (!sure(b, 'แตะอีกครั้ง')) return; try { await api(`api/comfy/jobs/${b.dataset.cfjdel}`, { method: 'DELETE' }); CF.jobs = CF.jobs.filter((j) => j.id !== b.dataset.cfjdel); cfRenderJobs(); } catch (e) { toast(e.message); } });
-  clearTimeout(CF.t); if (CF.jobs.some((j) => j.status === 'queued' || j.status === 'running')) CF.t = setTimeout(() => cfPoll(), 5000);
+  clearTimeout(CF.t); if (CF.jobs.some((j) => ['waiting', 'queued', 'running'].includes(j.status))) CF.t = setTimeout(() => cfPoll(), 5000);
 }
 function cfRenderJobs() { const el = $('#cfjobs'); if (!el) return; el.innerHTML = cfJobsHtml(); cfBindJobs(); }
 function CF_REST(W, c, sure) {
@@ -1215,7 +1216,7 @@ function CF_REST(W, c, sure) {
     const fd = new FormData(); fd.append('wf', W.id); fd.append('label', $('#cflab').value); const vals = {};
     app.querySelectorAll('[data-cfi]').forEach((el) => { const i = W.inputs[Number(el.dataset.cfi)]; if (el.type === 'file') { if (el.files[0]) fd.append(`f:${i.key}`, el.files[0]); } else vals[i.key] = el.value; });
     fd.append('values', JSON.stringify(vals)); run.disabled = true; run.textContent = 'กำลังส่งงาน… (อัปโหลดไฟล์)';
-    try { const x = await api('api/comfy/run', { method: 'POST', body: fd }); CF.jobs.unshift(x.job); toast('ส่งงานแล้ว · รอผลด้านล่าง'); } catch (e) { toast(e.message); }
+    try { const x = await api('api/comfy/run', { method: 'POST', body: fd }); CF.jobs.unshift(x.job); toast(x.job.status === 'waiting' ? '🕒 pod ยังไม่เปิด · เก็บงานเข้าคิวแล้ว ส่งเองเมื่อ pod เปิด' : 'ส่งงานแล้ว · รอผลด้านล่าง'); } catch (e) { toast(e.message); }
     run.disabled = false; run.textContent = 'ส่งงานเข้า ComfyUI'; cfRenderJobs();
   };
 }
@@ -1295,7 +1296,7 @@ function igFromLine(D, B, L, li, code) {
 const scFindLine = (lineId) => { for (const E of SC?.data?.eps || []) for (const S of E.scenes || []) for (const B of S.subs || []) for (const L of B.lines || []) if (L.id === lineId) return L; return null; };
 // ---------- 🎨 สร้างภาพตัวละคร/ฉาก (Qwen Image 2.1 บน ComfyUI) · ส่งพรอมต์ตามที่แก้ทุกตัวอักษร · ต้องกดยืนยันก่อนส่ง ----------
 const IG_RATIO = [['9:16', '9:16 แนวตั้ง'], ['16:9', '16:9 แนวนอน'], ['1:1', '1:1 จัตุรัส'], ['3:4', '3:4']];
-const IG_ST = { queued: ['รอคิว', 'warn'], running: ['กำลังสร้าง', 'warn'], done: ['เสร็จ', 'ok'], error: ['ไม่สำเร็จ', 'bad'] };
+const IG_ST = { waiting: ['รอ pod เปิด', 'warn'], queued: ['รอคิว', 'warn'], running: ['กำลังสร้าง', 'warn'], done: ['เสร็จ', 'ok'], error: ['ไม่สำเร็จ', 'bad'] };
 let IG = { fid: '', folders: [], chars: [], scenes: [], cards: [], refs: [], ratio: '9:16', count: 1, pick: 'char', jobs: [], locs: [], busy: false, src: '', seedLock: false, seed: '' };
 let IG_POLL = 0;
 const igId = () => Math.random().toString(36).slice(2, 9);
@@ -1452,7 +1453,7 @@ function igConfirm() {
     const fd = new FormData();
     fd.append('data', JSON.stringify({ prompts: on.map((c) => ({ text: c.text, label: c.label, hint: c.hint, ...(c.ctx ? { ctx: c.ctx } : {}) })), refs: IG.refs.map((r) => (r.t === 'up' ? { t: 'up', key: r.key } : r.t === 'job' ? { t: 'job', job: r.job, f: r.f } : { t: r.t, slug: r.slug, id: r.id })), ratio: IG.ratio, count: IG.count, src: IG.src, ...(IG.seedLock && IG.seed !== '' ? { seed: Number(IG.seed) } : {}) }));
     for (const r of IG.refs) if (r.t === 'up') fd.append(`ref_${r.key}`, r.file, r.file.name);
-    try { const x = await api('api/comfy/imagine', { method: 'POST', body: fd }); IG.jobs.unshift(...x.jobs); close(); toast(`ส่งแล้ว ${x.jobs.length} งาน · รอผลด้านล่าง`); IG.busy = false; drawImg(); setTimeout(() => $('#igjobs')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80); }
+    try { const x = await api('api/comfy/imagine', { method: 'POST', body: fd }); IG.jobs.unshift(...x.jobs); close(); toast(x.jobs.some((j) => j.status === 'waiting') ? `🕒 pod ยังไม่เปิด · เก็บ ${x.jobs.length} งานเข้าคิว ส่งเองเมื่อ pod เปิด` : `ส่งแล้ว ${x.jobs.length} งาน · รอผลด้านล่าง`); IG.busy = false; drawImg(); setTimeout(() => $('#igjobs')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80); }
     catch (x) { IG.busy = false; close(); toast(x.message); drawImg(); }
   };
 }
@@ -1514,7 +1515,7 @@ async function igRefresh(force) {
 }
 function igPoll() {
   clearTimeout(IG_POLL);
-  if (!IG.jobs.some((j) => j.status === 'queued' || j.status === 'running')) return;
+  if (!IG.jobs.some((j) => ['waiting', 'queued', 'running'].includes(j.status))) return;
   IG_POLL = setTimeout(async () => { if (!location.hash.includes('tab=img')) return; await igRefresh(); igPoll(); }, 6000);
 }
 function psWriteForm() {

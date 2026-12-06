@@ -102,13 +102,16 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama }) {
     const p = process.env.COMFYUI_PASSWORD || '';
     return p ? { authorization: `Basic ${Buffer.from(`${cfg().user || process.env.COMFYUI_USER || 'admin'}:${p}`).toString('base64')}` } : {};
   };
+  const offline = (m) => Object.assign(new Error(m), { offline: true });
   const cf = async (p, init = {}) => {
-    const b = base(); if (!b) throw new Error('ยังไม่ได้ตั้งที่อยู่ ComfyUI (Pod ID)');
+    const b = base(); if (!b) throw offline('ยังไม่ได้ตั้งที่อยู่ ComfyUI (Pod ID)');
     let r;
     try { r = await fetch(`${b}${p}`, { ...init, headers: { ...headers(), ...(init.headers || {}) }, signal: AbortSignal.timeout(init.timeout || 30000) }); }
-    catch (e) { throw new Error(/abort|timeout/i.test(String(e)) ? 'ComfyUI ไม่ตอบ (pod ปิดอยู่ หรือ ComfyUI ยังไม่พร้อม)' : `ต่อ ComfyUI ไม่ได้: ${String(e.message || e).slice(0, 80)}`); }
+    catch (e) { throw offline(/abort|timeout/i.test(String(e)) ? 'ComfyUI ไม่ตอบ (pod ปิดอยู่ หรือ ComfyUI ยังไม่พร้อม)' : `ต่อ ComfyUI ไม่ได้: ${String(e.message || e).slice(0, 80)}`); }
     if (r.status === 401 || r.status === 403) throw new Error(`ComfyUI ขอรหัสผ่าน (${r.status}) · ตั้ง COMFYUI_PASSWORD ตอนติดตั้ง`);
-    if (r.status === 502 || r.status === 503 || r.status === 404 && p === '/system_stats') throw new Error(`ComfyUI ยังไม่พร้อม (${r.status}) · pod เปิดอยู่และรัน ComfyUI แล้วหรือยัง`);
+    // pod ปิด/ComfyUI ยังไม่ขึ้น: proxy ของ RunPod ตอบ 404/5xx เป็นหน้า HTML
+    const html = /text\/html/i.test(r.headers.get('content-type') || '');
+    if ([502, 503, 504, 520, 521, 522, 523, 524].includes(r.status) || (r.status === 404 && (p === '/system_stats' || html))) throw offline(`ComfyUI ยังไม่พร้อม (${r.status}) · pod เปิดอยู่และรัน ComfyUI แล้วหรือยัง`);
     return r;
   };
   const isAdmin = async (uid) => !!(await q('SELECT is_admin FROM users WHERE id=$1', [uid])).rows[0]?.is_admin;
@@ -117,7 +120,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama }) {
   const wfList = () => fs.readdirSync(WF).filter((f) => f.endsWith('.json')).map((f) => readJ(path.join(WF, f))).filter(Boolean).sort((a, b) => b.at - a.at);
   const wfGet = (id) => (/^[\w-]{4,40}$/.test(id || '') ? readJ(path.join(WF, `${id}.json`)) : null);
   const jobGet = (id) => (/^[\w-]{4,40}$/.test(id || '') ? readJ(path.join(JOBS, `${id}.json`)) : null);
-  const jobView = (j) => j && ({ id: j.id, wf: j.wf, wfName: j.wfName, status: j.status, error: j.error, at: j.at, done: j.done, outputs: j.outputs || [], ref: j.ref || null, queue: j.queue ?? null, label: j.label || '', code: j.code || '' });
+  const jobView = (j) => j && ({ id: j.id, wf: j.wf, wfName: j.wfName, status: j.status, error: j.error, at: j.at, done: j.done, outputs: j.outputs || [], ref: j.ref || null, queue: j.queue ?? null, label: j.label || '', code: j.code || '', why: j.status === 'waiting' ? j.why || '' : '', made: j.made || j.at });
 
   // ---- ตั้งค่า / ทดสอบ ----
   app.get('/api/comfy/config', auth, admin(async (_req, res) => {
@@ -137,7 +140,8 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama }) {
     const s = await r.json().catch(() => ({}));
     let queue = null; try { const qq = await (await cf('/queue')).json(); queue = { running: (qq.queue_running || []).length, pending: (qq.queue_pending || []).length }; } catch {}
     const d = (s.devices || [])[0] || {};
-    res.json({ ok: true, version: s.system?.comfyui_version || '', gpu: d.name || '', vram: d.vram_total ? Math.round(d.vram_total / 2 ** 30) : null, vramFree: d.vram_free ? Math.round(d.vram_free / 2 ** 30) : null, queue });
+    lastCheck = 0; setTimeout(tick, 500); // pod เพิ่งเปิด → ส่งงานที่รอทันที
+    res.json({ ok: true, waiting: waitingJobs().length, version: s.system?.comfyui_version || '', gpu: d.name || '', vram: d.vram_total ? Math.round(d.vram_total / 2 ** 30) : null, vramFree: d.vram_free ? Math.round(d.vram_free / 2 ** 30) : null, queue });
   }));
 
   // ---- workflow ----
@@ -179,7 +183,8 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama }) {
     if (!r.ok) throw new Error(`อัปโหลดไฟล์เข้า ComfyUI ไม่สำเร็จ (${r.status})`);
     const j = await r.json(); return j.subfolder ? `${j.subfolder}/${j.name}` : j.name;
   };
-  async function submit({ w, values = {}, files = {}, ref = null, label = '', uid = 0, code = '', prefix = '', talkSecs = 0 }) {
+  async function submit({ w, values = {}, files = {}, ref = null, label = '', uid = 0, code = '', prefix = '', talkSecs = 0, uploads = [], jobId = '' }) {
+    for (const u of uploads) await uploadTo(u.path, u.as, u.sub); // ไฟล์อ้างอิงที่ต้องขึ้น pod ก่อน (เช่น ภาพอ้างอิงของ 🎨 สร้างภาพ)
     const api = JSON.parse(JSON.stringify(w.api));
     if (talkSecs) setTalkLength(api, talkSecs);
     // ไฟล์ผลลัพธ์บน Runpod ลง output/<prefix> ตามรหัสบรรทัด (โหนด Save/Video Combine ที่มีช่อง filename_prefix)
@@ -202,10 +207,45 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama }) {
       const ne = Object.values(j.node_errors || {}).flatMap((e) => (e.errors || []).map((x) => `${e.class_type}: ${x.message}${x.details ? ` (${x.details})` : ''}`));
       throw new Error(`ComfyUI ไม่รับงาน: ${clean(ne.join(' · ') || j.error?.message || r.status, 300)}`);
     }
-    const id = crypto.randomBytes(6).toString('hex');
-    const job = { id, pid: j.prompt_id, wf: w.id, wfName: w.name, status: 'queued', at: Date.now(), ref, label, outputs: [], uid: Number(uid) || 0, code };
+    const id = jobId || crypto.randomBytes(6).toString('hex');
+    const old = jobId ? jobGet(jobId) : null;
+    const job = { id, pid: j.prompt_id, wf: w.id, wfName: w.name, status: 'queued', at: Date.now(), made: old?.made || Date.now(), ref, label, outputs: [], uid: Number(uid) || 0, code };
     writeJ(path.join(JOBS, `${id}.json`), job);
     return job;
+  }
+  // ---- คิวรอ pod: pod ปิด/ออฟไลน์ → เก็บงาน + ไฟล์ไว้ในเซิร์ฟเวอร์ แล้วส่งเองทันทีที่ pod เปิด (เรียงตามลำดับที่สั่ง) ----
+  const PEND = path.join(DIR, 'pending'); fs.mkdirSync(PEND, { recursive: true });
+  const waitingJobs = () => fs.readdirSync(JOBS).filter((f) => f.endsWith('.json')).map((f) => readJ(path.join(JOBS, f))).filter((j) => j?.status === 'waiting').sort((a, b) => a.made - b.made);
+  function park(args, why = '') {
+    const id = crypto.randomBytes(6).toString('hex'); const d = path.join(PEND, id); fs.mkdirSync(d, { recursive: true });
+    const keep = (f, i) => { if (!f?.path || !fs.existsSync(f.path)) return f; const dst = path.join(d, `${i}${path.extname(f.path) || path.extname(f.name || '') || ''}`); fs.copyFileSync(f.path, dst); return { ...f, path: dst }; };
+    let n = 0;
+    const files = Object.fromEntries(Object.entries(args.files || {}).map(([k, f]) => [k, keep(f, `f${n++}`)]));
+    const uploads = (args.uploads || []).map((u) => keep(u, `u${n++}`));
+    const spec = { ...args, files, uploads, w: { id: args.w.id, name: args.w.name, api: args.w.api, inputs: args.w.inputs } };
+    const job = { id, wf: args.w.id, wfName: args.w.name, status: 'waiting', at: Date.now(), made: Date.now(), ref: args.ref || null, label: args.label || '', outputs: [], uid: Number(args.uid) || 0, code: args.code || '', spec, why };
+    writeJ(path.join(JOBS, `${id}.json`), job);
+    return job;
+  }
+  // ส่งงานทันทีถ้า pod ออนไลน์ · ถ้า pod ปิด หรือมีงานรอคิวอยู่แล้ว → ต่อท้ายคิว (ลำดับไม่สลับ)
+  async function submitOrWait(args) {
+    if (waitingJobs().length) return park(args, 'มีงานรอคิวอยู่ก่อน');
+    try { return await submit(args); } catch (e) { if (e.offline) return park(args, e.message); throw e; }
+  }
+  let lastCheck = 0;
+  async function dispatchWaiting() {
+    const list = waitingJobs(); if (!list.length) return;
+    if (Date.now() - lastCheck < 15000) return; lastCheck = Date.now();
+    try { const r = await cf('/system_stats', { timeout: 10000 }); if (!r.ok) return; } catch { return; } // pod ยังไม่เปิด
+    log('comfy queue', `pod ออนไลน์ · ส่งงานที่รอ ${list.length} งาน`);
+    for (const j of list) {
+      try { await submit({ ...j.spec, jobId: j.id }); fs.rmSync(path.join(PEND, j.id), { recursive: true, force: true }); }
+      catch (e) {
+        if (e.offline) { log('comfy queue', 'pod หลุดระหว่างส่ง · รอรอบถัดไป'); return; }
+        const cur = jobGet(j.id) || j; cur.status = 'error'; cur.error = clean(e.message, 300); delete cur.spec; writeJ(path.join(JOBS, `${j.id}.json`), cur);
+        fs.rmSync(path.join(PEND, j.id), { recursive: true, force: true });
+      }
+    }
   }
   app.post('/api/comfy/run', auth, up.any(), admin(async (req, res) => {
     const files = {};
@@ -213,7 +253,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama }) {
       const w = wfGet(req.body?.wf); if (!w) return res.status(404).json({ error: 'ไม่พบ workflow' });
       for (const f of req.files || []) files[f.fieldname.replace(/^f:/, '')] = { path: f.path, name: f.originalname };
       let values = {}; try { values = JSON.parse(req.body?.values || '{}'); } catch {}
-      const job = await submit({ w, values, files, label: clean(req.body?.label, 80), uid: req.uid });
+      const job = await submitOrWait({ w, values, files, label: clean(req.body?.label, 80), uid: req.uid });
       res.json({ job: jobView(job) });
     } catch (e) { res.status(502).json({ error: e.message }); }
     finally { for (const f of req.files || []) fs.rm(f.path, { force: true }, () => {}); }
@@ -293,7 +333,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama }) {
       const imgFile = pose ? { path: img, name: pose.name, as: pose.name, sub: pose.sub } : { path: img, name: `cast${ext}`, ...(code ? { as: `${slug}_legacy${ext}`, sub: `char/${slug}` } : {}) };
       const audFile = { path: audio, name: 'line.mp3', ...(code ? { as: `${code}.mp3`, sub: dir } : {}) };
       const talkSecs = await audioSecs(audio);
-      const job = await submit({ w, values, talkSecs, files: { [imgIn.key]: imgFile, [audIn.key]: audFile }, ref: { itemId: it.id, lineId: L.id }, label: `${code || E0?.title || ''} · ${clean(L.text, 40)}`, uid: req.uid, code, prefix: code ? `${dir}/${code}` : '' });
+      const job = await submitOrWait({ w, values, talkSecs, files: { [imgIn.key]: imgFile, [audIn.key]: audFile }, ref: { itemId: it.id, lineId: L.id }, label: `${code || E0?.title || ''} · ${clean(L.text, 40)}`, uid: req.uid, code, prefix: code ? `${dir}/${code}` : '' });
       res.json({ job: jobView(job) });
     } catch (e) { res.status(502).json({ error: e.message }); }
     finally { if (audio === padOut) fs.rm(padOut, { force: true }, () => {}); }
@@ -321,14 +361,15 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama }) {
         else if (r?.t === 'job') { const j = /^[\w-]{4,40}$/.test(String(r.job || '')) ? jobGet(r.job) : null; const o = j && (j.outputs || []).find((x) => x.f === r.f && x.kind === 'image'); const f = o && path.join(OUT, j.id, o.f); if (!f || !fs.existsSync(f)) return res.status(400).json({ error: 'ไม่พบภาพผลงานนี้ (หมดอายุ?)' }); refs.push({ path: f, as: `out_${j.id}_${o.f}`, sub: 'mcrich/ref', label: 'ผลงาน' }); }
         else if (r?.t === 'up') { const f = files[`ref_${String(r.key || '').replace(/\W/g, '')}`]; if (!f || !/^image\//.test(f.mimetype || '')) return res.status(400).json({ error: 'ไฟล์ภาพอ้างอิงไม่ถูกต้อง' }); refs.push({ path: f.path, as: `ref_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}${path.extname(f.originalname || '') || '.png'}`, sub: 'mcrich/ref', label: 'อัปเอง' }); }
       }
-      const names = []; for (const r of refs) names.push(await uploadTo(r.path, r.as, r.sub));
+      // ชื่อไฟล์บน pod รู้ล่วงหน้า (input/<sub>/<as>) · อัปโหลดจริงตอนส่งงาน จึงรอคิวได้แม้ pod ปิด
+      const names = refs.map((r) => (r.sub ? `${r.sub}/${r.as}` : r.as)); const uploads = refs.map((r) => ({ path: r.path, as: r.as, sub: r.sub }));
       const day = new Date().toISOString().slice(2, 10).replace(/-/g, '');
       const jobs = [];
       for (const p of prompts) {
         const seed = lock ?? Math.floor(Math.random() * 2 ** 48);
         const api = qwenGraph({ prompt: p.text, refs: names, ratio, batch: count, seed, prefix: `mcrich/img/${day}/${String(p.hint || 'img').replace(/[^\w-]/g, '') || 'img'}` });
         const w = { id: 'imagine', name: '🎨 สร้างภาพ (Qwen Image 2.1)', api, inputs: [] };
-        jobs.push(await submit({ w, ref: { kind: 'imagine', hint: p.hint, prompt: p.text.slice(0, 4000), refs: refs.map((r) => r.label), ratio, count, seed, src: clean(b.src, 80), ...(p.ctx ? { ctx: p.ctx } : {}) }, label: p.label || clean(p.text, 50), uid: req.uid }));
+        jobs.push(await submitOrWait({ w, uploads, ref: { kind: 'imagine', hint: p.hint, prompt: p.text.slice(0, 4000), refs: refs.map((r) => r.label), ratio, count, seed, src: clean(b.src, 80), ...(p.ctx ? { ctx: p.ctx } : {}) }, label: p.label || clean(p.text, 50), uid: req.uid }));
       }
       res.json({ jobs: jobs.map(jobView) });
     } catch (e) { res.status(502).json({ error: e.message }); }
@@ -343,7 +384,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama }) {
   app.delete('/api/comfy/jobs/:id', auth, admin(async (req, res) => {
     const j = jobGet(req.params.id); if (!j) return res.json({ ok: true });
     if (j.status === 'queued' || j.status === 'running') { try { await cf('/queue', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ delete: [j.pid] }) }); await cf('/interrupt', { method: 'POST' }); } catch {} }
-    fs.rmSync(path.join(OUT, j.id), { recursive: true, force: true }); fs.rmSync(path.join(JOBS, `${j.id}.json`), { force: true });
+    fs.rmSync(path.join(OUT, j.id), { recursive: true, force: true }); fs.rmSync(path.join(PEND, j.id), { recursive: true, force: true }); fs.rmSync(path.join(JOBS, `${j.id}.json`), { force: true });
     res.json({ ok: true });
   }));
   app.get('/api/comfy/out/:job/:file', auth, admin(async (req, res) => {
@@ -366,6 +407,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama }) {
   const tick = async () => {
     if (ticking || !base()) return; ticking = true;
     try {
+      await dispatchWaiting();
       const open = fs.readdirSync(JOBS).filter((f) => f.endsWith('.json')).map((f) => readJ(path.join(JOBS, f))).filter((j) => j && (j.status === 'queued' || j.status === 'running'));
       if (!open.length) return;
       let qq = null; try { qq = await (await cf('/queue', { timeout: 15000 })).json(); } catch {}

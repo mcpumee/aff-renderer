@@ -111,7 +111,8 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama }) {
     if (r.status === 401 || r.status === 403) throw new Error(`ComfyUI ขอรหัสผ่าน (${r.status}) · ตั้ง COMFYUI_PASSWORD ตอนติดตั้ง`);
     // pod ปิด/ComfyUI ยังไม่ขึ้น: proxy ของ RunPod ตอบ 404/5xx เป็นหน้า HTML
     const html = /text\/html/i.test(r.headers.get('content-type') || '');
-    if ([502, 503, 504, 520, 521, 522, 523, 524].includes(r.status) || (r.status === 404 && (p === '/system_stats' || html))) throw offline(`ComfyUI ยังไม่พร้อม (${r.status}) · pod เปิดอยู่และรัน ComfyUI แล้วหรือยัง`);
+    // 404 จาก /prompt, /upload ฯลฯ = เส้นทางของ ComfyUI ที่มีอยู่จริง → แปลว่า proxy หา pod ไม่เจอ (pod ปิด) · ยกเว้น /view ที่ 404 ได้จริงเมื่อไม่มีไฟล์
+    if ([502, 503, 504, 520, 521, 522, 523, 524].includes(r.status) || (r.status === 404 && (!p.startsWith('/view') || html))) throw offline(`ComfyUI ยังไม่พร้อม (${r.status}) · pod เปิดอยู่และรัน ComfyUI แล้วหรือยัง`);
     return r;
   };
   const isAdmin = async (uid) => !!(await q('SELECT is_admin FROM users WHERE id=$1', [uid])).rows[0]?.is_admin;

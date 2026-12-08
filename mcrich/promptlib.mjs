@@ -66,12 +66,42 @@ export function registerPromptLib(app, { q, auth, wrap, onScript }) {
     const cur = (await q('SELECT id, kind, folder_id FROM prompt_items WHERE id=$1 AND user_id=$2', [req.params.id, req.uid])).rows[0];
     if (!cur) return res.status(404).json({ error: 'ไม่พบรายการ' });
     const data = b.data && typeof b.data === 'object' ? b.data : null;
+    // เหตุการณ์ฉากย่อย (B.plan) แก้ได้ทางแท็บเขียนเรื่องเท่านั้น: คงค่าเดิมในฐานข้อมูลไว้เสมอ กันหน้าบทที่เปิดค้างทับ
+    if (data && cur.kind === 'script') {
+      const old = (await q('SELECT data FROM prompt_items WHERE id=$1', [cur.id])).rows[0]?.data || {}; const pl = new Map();
+      for (const E of old.eps || []) for (const S of E.scenes || []) for (const B of S.subs || []) if (B?.plan) pl.set(B.id, B.plan);
+      for (const E of data.eps || []) for (const S of E?.scenes || []) for (const B of S?.subs || []) { if (!B || typeof B !== 'object') continue; if (pl.has(B.id)) B.plan = pl.get(B.id); else delete B.plan; }
+    }
     if (data && JSON.stringify(data).length > (cur.kind === 'script' ? 1500000 : 200000)) return res.status(400).json({ error: 'ข้อมูลใหญ่เกินไป' });
     const title = b.title != null ? clean(b.title, 120) || 'ไม่มีชื่อ' : null;
     await q('UPDATE prompt_items SET data=COALESCE($3, data), title=COALESCE($4, title) WHERE id=$1 AND user_id=$2', [cur.id, req.uid, data, title]);
     await q('UPDATE prompt_folders SET updated_at=now() WHERE id=$1', [cur.folder_id]);
     scriptTouched(req.uid, cur.kind);
     res.json({ ok: true });
+  }));
+  // รายการตามหมวดจากทุกโฟลเดอร์ (เช่น เลือกละครในแท็บเขียนเรื่อง)
+  app.get('/api/plib/items', auth, wrap(async (req, res) => {
+    const kind = PLIB_KINDS.includes(req.query.kind) ? req.query.kind : 'script';
+    const { rows } = await q(`SELECT i.id, i.kind, i.title, i.folder_id, f.name AS folder FROM prompt_items i JOIN prompt_folders f ON f.id=i.folder_id
+      WHERE i.user_id=$1 AND i.kind=$2 ORDER BY i.id DESC LIMIT 300`, [req.uid, kind]);
+    res.json({ items: rows });
+  }));
+  // เหตุการณ์ของฉากย่อย (แท็บเขียนเรื่อง) · รวมเข้าบทละครตาม id ฉากย่อย ไม่ทับส่วนอื่นของบท
+  app.put('/api/plib/items/:id/plans', auth, wrap(async (req, res) => {
+    const cur = (await q('SELECT id, kind, folder_id, data FROM prompt_items WHERE id=$1 AND user_id=$2', [req.params.id, req.uid])).rows[0];
+    if (!cur || cur.kind !== 'script') return res.status(404).json({ error: 'ไม่พบบทละคร' });
+    const plans = req.body?.plans && typeof req.body.plans === 'object' ? req.body.plans : {};
+    const data = cur.data || {}; let n = 0;
+    for (const E of data.eps || []) for (const S of E.scenes || []) for (const B of S.subs || []) {
+      if (!Object.prototype.hasOwnProperty.call(plans, B.id)) continue;
+      const p = plans[B.id]; n++;
+      if (!p || !clean(p.text, 400)) delete B.plan; else B.plan = { text: clean(p.text, 400), ok: !!p.ok };
+    }
+    if (!n) return res.status(400).json({ error: 'ไม่พบฉากย่อยในบท (บทอาจถูกแก้ ลองโหลดใหม่)' });
+    await q('UPDATE prompt_items SET data=$3 WHERE id=$1 AND user_id=$2', [cur.id, req.uid, data]);
+    await q('UPDATE prompt_folders SET updated_at=now() WHERE id=$1', [cur.folder_id]);
+    scriptTouched(req.uid, 'script');
+    res.json({ ok: true, n });
   }));
   app.get('/api/plib/items/:id', auth, wrap(async (req, res) => {
     const { rows } = await q('SELECT id, folder_id, kind, title, data, created_at FROM prompt_items WHERE id=$1 AND user_id=$2', [req.params.id, req.uid]);

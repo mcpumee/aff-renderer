@@ -1386,7 +1386,8 @@ storyboard: 3-6 shots that ${write ? 'tell this scene' : 'continue this moment'}
     for (const c of (Array.isArray(b.cast) ? b.cast : []).slice(0, 8)) {
       const name = clean(c?.name, 40); if (!name) continue;
       if (/^image[1-9]$/.test(c?.slot || '')) { ents.push({ tag: name, type: 'character', ref: c.slot, desc: `the character shown in reference ${c.slot} (keep exact face, hair, body and outfit from ${c.slot})` }); continue; }
-      const it = byId.get(String(c?.id)); if (!it || it.kind !== 'char') continue;
+      const it = byId.get(String(c?.id));
+      if (!it || it.kind !== 'char') { if (!c?.id) ents.push({ tag: name, type: 'character', desc: clean(c?.desc, 400) || `a fictional character named ${name}` }); continue; }
       ents.push({ tag: name, type: 'character', desc: clean(it.data?.base, 1500) });
     }
     for (const x of (Array.isArray(b.scenes) ? b.scenes : []).slice(0, 6)) {
@@ -1396,6 +1397,11 @@ storyboard: 3-6 shots that ${write ? 'tell this scene' : 'continue this moment'}
     }
     for (const v of (Array.isArray(b.vehicles) ? b.vehicles : []).slice(0, 6)) {
       const name = clean(v?.name, 40); if (name) ents.push({ tag: name, type: 'vehicle', desc: clean(v?.desc, 300) || name });
+    }
+    // 📦 สินค้าจริง (product placement): ต้องเห็นชัด รูปทรง/สี/ลาย/โลโก้ตามภาพจริง
+    for (const v of (Array.isArray(b.props) ? b.props : []).slice(0, 4)) {
+      const name = clean(v?.name, 60); if (!name) continue;
+      ents.push({ tag: name, type: 'product', ref: /^image[1-9]$/.test(v?.slot || '') ? v.slot : '', desc: `${clean(v?.desc, 300) || name}${v?.use ? ` (the character ${clean(v.use, 80)})` : ''}; a real product placement — show it clearly and keep its exact shape, colors, pattern and branding` });
     }
     const ar = ST_AR.includes(b.aspect) ? b.aspect : '';
     const sec = ST_SEC.includes(Number(b.duration)) ? Number(b.duration) : 0;
@@ -1412,7 +1418,7 @@ Rules:
 - OUTPUT MUST BE 100% ENGLISH. No Thai characters anywhere. Translate Thai names into romanized English (e.g. "Somchai").
 - ${nShots ? `Exactly ${nShots} shot(s).` : 'Choose a sensible number of shots (1-8) that covers the story.'}
 - Each shot prompt is self-contained: subject (full description), action, location, time/lighting, camera (shot size, angle, movement), mood.${ar ? ` Aspect ratio ${ar} — mention it at the end of every prompt as "aspect ratio ${ar}".` : ' Do not mention aspect ratio.'}${sec ? ` Each shot lasts ${sec} seconds — describe motion that fits ${sec} seconds and end each prompt with "${sec} seconds".` : ' Do not mention duration.'}
-- Characters must be fictional. No text, logos or watermarks in the frame.
+- Characters must be fictional. No text, logos or watermarks in the frame${ents.some((e) => e.type === 'product') ? ', except the real branding printed on the product entities, which must stay exactly as on the product' : ''}.
 Return ONLY JSON: {"title":"","logline":"","shots":[{"shot":1,"summary":"one short English line","prompt":"","camera":"","motion":"video motion prompt for image-to-video"}],"negative":"","full_story_prompt":"one paragraph prompt covering the whole sequence"}`;
     const ask = async (text, temp) => {
       const j = await gpost(`${API()}/v1beta/models/${TEXT_MODEL}:generateContent`, { contents: [{ role: 'user', parts: [{ text }] }], generationConfig: { responseMimeType: 'application/json', temperature: temp } }, 90000);
@@ -1430,10 +1436,47 @@ Return ONLY JSON: {"title":"","logline":"","shots":[{"shot":1,"summary":"one sho
       shots: (Array.isArray(o.shots) ? o.shots : []).slice(0, 8).map((x, i) => ({ shot: i + 1, summary: S(x?.summary, 200), prompt: S(x?.prompt, 2000), camera: S(x?.camera, 200), motion: S(x?.motion, 600) })).filter((x) => x.prompt),
       negative: S(o.negative, 600), full_story_prompt: S(o.full_story_prompt, 3000),
       settings: { aspect: ar, duration: sec, shots: nShots },
-      input: { story, sceneExtra: extra, cast: (b.cast || []).slice(0, 8), scenes: (b.scenes || []).slice(0, 6), vehicles: (b.vehicles || []).slice(0, 6), style },
+      input: { story, sceneExtra: extra, cast: (b.cast || []).slice(0, 8), scenes: (b.scenes || []).slice(0, 6), vehicles: (b.vehicles || []).slice(0, 6), props: (Array.isArray(b.props) ? b.props : []).slice(0, 4), style },
     };
     if (!out.shots.length) { STORY_USE.set(req.uid, { day, n: used }); return res.status(502).json({ error: 'AI ตอบไม่ครบ ลองใหม่อีกครั้ง' }); }
     res.json({ result: out, left: LIM - used - 1 });
+  }));
+
+  // ---------- เขียนเรื่องจากบทละคร: สรุป "เหตุการณ์" ของแต่ละฉากย่อย (สั้น ระดับฉากย่อย ไม่ลงรายละเอียดช็อต) · ผู้ใช้อนุมัติ/แก้ก่อนใช้ ----------
+  app.post('/api/prompts/story-plan', auth, wrap(async (req, res) => {
+    if (!KEY()) return res.status(503).json({ error: 'ระบบ AI กำลังตั้งค่า' });
+    const b = req.body || {};
+    const subs = (Array.isArray(b.subs) ? b.subs : []).slice(0, 40).map((x) => ({
+      key: clean(x?.key, 40), title: clean(x?.title, 120), scene: clean(x?.scene, 120), loc: clean(x?.loc, 80), props: (Array.isArray(x?.props) ? x.props : []).slice(0, 4).map((v) => clean(v, 80)).filter(Boolean),
+      lines: (Array.isArray(x?.lines) ? x.lines : []).slice(0, 40).map((l) => `${clean(l?.who, 40) || 'บรรยาย'}: ${clean(l?.text, 300)}`).filter((t) => !t.endsWith(': ')),
+    })).filter((x) => x.key);
+    if (!subs.length) return res.status(400).json({ error: 'ไม่มีฉากย่อยให้สรุป' });
+    const day = thaiToday(), u = STORY_USE.get(req.uid), used = u && u.day === day ? u.n : 0;
+    const LIM = Number(process.env.STORY_PER_DAY) || 30;
+    if (used >= LIM) return res.status(429).json({ error: `วันนี้ใช้ AI เขียนเรื่องครบ ${LIM} ครั้งแล้ว พรุ่งนี้ใช้ต่อได้` });
+    const cast = (Array.isArray(b.cast) ? b.cast : []).slice(0, 12).map((c) => `- ${clean(c?.name, 40)}${c?.detail ? `: ${clean(c.detail, 200)}` : ''}`).join('\n');
+    STORY_USE.set(req.uid, { day, n: used + 1 });
+    const prompt = `คุณคือผู้กำกับละคร อ่านบทพูดของแต่ละ "ฉากย่อย" แล้วสรุปว่า "ในภาพเกิดอะไรขึ้น" ของฉากย่อยนั้น
+เรื่อง: ${clean(b.title, 120) || '-'}
+ตัวละคร:
+${cast || '-'}
+กติกา:
+- ภาษาไทย 1–2 ประโยคต่อฉากย่อย (ไม่เกิน 220 ตัวอักษร) ระดับฉากย่อยเท่านั้น ไม่แตกเป็นช็อต ไม่ใส่มุมกล้อง
+- บอกว่าใครอยู่ในฉาก ทำอะไร อยู่ที่ไหน อารมณ์/สถานการณ์ เหตุการณ์ต่อเนื่องจากฉากย่อยก่อนหน้า
+- ถ้าฉากย่อยมีสินค้า ให้ตัวละครใช้/ถือ/วางสินค้านั้นอย่างเป็นธรรมชาติในเหตุการณ์ (ห้ามเหมือนโฆษณา)
+- ห้ามแต่งบทพูดใหม่ ห้ามเปลี่ยนเนื้อเรื่อง
+ฉากย่อย:
+${subs.map((x) => `[${x.key}] ${x.scene ? `${x.scene} › ` : ''}${x.title}${x.loc ? ` · สถานที่: ${x.loc}` : ''}${x.props.length ? ` · สินค้า: ${x.props.join(', ')}` : ''}\n${x.lines.join('\n') || '(ยังไม่มีบทพูด)'}`).join('\n\n')}
+ตอบเป็น JSON เท่านั้น: {"plans":[{"key":"","plan":""}]} ครบทุกฉากย่อย ตาม key เดิม`;
+    let o;
+    try {
+      const j = await gpost(`${API()}/v1beta/models/${TEXT_MODEL}:generateContent`, { contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { responseMimeType: 'application/json', temperature: 0.5 } }, 120000);
+      o = JSON.parse(findText(j.candidates?.[0]?.content || j).replace(/^```(json)?|```$/g, '').trim());
+    } catch (e) { STORY_USE.set(req.uid, { day, n: used }); log('story plan fail', String(e.message).slice(0, 160)); return res.status(502).json({ error: 'AI สรุปเหตุการณ์ไม่สำเร็จ ลองใหม่อีกครั้ง' }); }
+    const keys = new Set(subs.map((x) => x.key));
+    const plans = (Array.isArray(o?.plans) ? o.plans : []).map((x) => ({ key: clean(x?.key, 40), plan: clean(x?.plan, 400) })).filter((x) => keys.has(x.key) && x.plan);
+    if (!plans.length) { STORY_USE.set(req.uid, { day, n: used }); return res.status(502).json({ error: 'AI ตอบไม่ครบ ลองใหม่อีกครั้ง' }); }
+    res.json({ plans, left: LIM - used - 1 });
   }));
 
   // ---------- บทละคร: ปุ่ม AI เติมบทพูดถัดไปของตัวละคร (สั้น ≤ 80 ตัวอักษร ตามนิสัย) ----------

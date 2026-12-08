@@ -1,0 +1,221 @@
+// 🎞️ ต่อคลิปละคร (ffmpeg บนเซิร์ฟเวอร์ Mc Rich ไม่ใช้ pod)
+// ฉากย่อย: คลิปพูดรายบรรทัดเรียงตามบท · บรรทัดบรรยาย = ภาพฉากซูมช้า + เสียง · บรรทัดที่ยังไม่มีคลิป = ภาพนิ่งชั่วคราว + เสียง (ร่าง)
+// EP: ต่อทุกฉากย่อย เฟดดำสั้นๆ ระหว่างฉากย่อย · ทุกไฟล์มีซับ .srt คู่กัน · ขึ้น Drive โฟลเดอร์เดียวกับเสียง/คลิป
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { storyCode, seasonNo, p2, castSlug } from './drama.mjs';
+import { speedFile, lineSpeed } from './scriptvoice.mjs';
+
+export const W = 720, H = 1280, FPS = 25, FADE = 0.15;
+export const subBase = (D, ei, si, bi) => `${storyCode(D)}-s${p2(seasonNo(D))}e${p2(ei + 1)}-sc${p2(si + 1)}-sub${p2(bi + 1)}`;
+export const epBase = (D, ei) => `${storyCode(D)}-s${p2(seasonNo(D))}e${p2(ei + 1)}`;
+const readJ = (f, d = null) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
+const writeJ = (f, o) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(`${f}.tmp`, JSON.stringify(o)); fs.renameSync(`${f}.tmp`, f); };
+const sh = (bin, args, timeout = 600000) => new Promise((ok, no) => execFile(bin, args, { timeout, maxBuffer: 8 << 20 }, (e, out, err) => (e ? no(new Error(String(err || e.message).trim().split('\n').slice(-2).join(' ').slice(0, 300))) : ok(String(out)))));
+const ff = (args, t) => sh('ffmpeg', ['-v', 'error', '-y', ...args], t);
+async function probe(f) {
+  const j = JSON.parse(await sh('ffprobe', ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type', '-of', 'json', f], 30000));
+  return { dur: Number(j.format?.duration) || 0, audio: (j.streams || []).some((s) => s.codec_type === 'audio'), video: (j.streams || []).some((s) => s.codec_type === 'video') };
+}
+const ENC = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-pix_fmt', 'yuv420p', '-r', String(FPS), '-c:a', 'aac', '-b:a', '128k', '-ar', '48000', '-ac', '2', '-movflags', '+faststart'];
+const AF = 'aresample=48000,aformat=channel_layouts=stereo,loudnorm=I=-16:TP=-1.5:LRA=11';
+const FIT = `scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,fps=${FPS},format=yuv420p`;
+// ภาพนิ่ง: เต็มจอ 9:16 ซูมเข้าช้าๆ
+const KB = (frames) => `scale=${W * 2}:${H * 2}:force_original_aspect_ratio=increase,crop=${W * 2}:${H * 2},zoompan=z='min(1+0.0006*on,1.12)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=${W}x${H}:fps=${FPS},trim=end_frame=${frames},setsar=1,format=yuv420p`;
+const srtT = (s) => { const ms = Math.max(0, Math.round(s * 1000)); const h = Math.floor(ms / 3600000), m = Math.floor(ms / 60000) % 60, sec = Math.floor(ms / 1000) % 60; return `${p2(h)}:${p2(m)}:${p2(sec)},${String(ms % 1000).padStart(3, '0')}`; };
+export const srtOf = (cues) => `${cues.map((c, i) => `${i + 1}\n${srtT(c.a)} --> ${srtT(c.b)}\n${c.t}`).join('\n\n')}\n`;
+
+export function registerAssemble(app, { q, auth, wrap, log, DATA_DIR, drama }) {
+  const ROOT = path.join(DATA_DIR, 'assemble'); const SEG = path.join(ROOT, '_seg'); const TMP = path.join(ROOT, '_tmp');
+  for (const d of [ROOT, SEG, TMP]) fs.mkdirSync(d, { recursive: true });
+  const dirOf = (itemId) => path.join(ROOT, String(Number(itemId)));
+  const metaF = (itemId, key) => path.join(dirOf(itemId), `${key}.json`);
+  const JOBS = path.join(DATA_DIR, 'comfy', 'jobs'); const OUT = path.join(DATA_DIR, 'comfy', 'out');
+  const job = (id) => (/^[\w-]{4,40}$/.test(String(id || '')) ? readJ(path.join(JOBS, `${id}.json`)) : null);
+  const tail = () => { const n = Number(readJ(path.join(DATA_DIR, 'comfy', 'config.json'), {})?.tail); return Number.isFinite(n) ? Math.max(0, Math.min(1.5, n)) : 0.6; };
+  const isAdmin = async (uid) => !!(await q('SELECT is_admin FROM users WHERE id=$1', [uid])).rows[0]?.is_admin;
+  const admin = (fn) => wrap(async (req, res) => { if (!(await isAdmin(req.uid))) return res.status(403).json({ error: 'เฉพาะแอดมิน' }); return fn(req, res); });
+  const getItem = async (uid, itemId) => (await q("SELECT id, data FROM prompt_items WHERE id=$1 AND user_id=$2 AND kind='script'", [itemId, uid])).rows[0];
+  const findSub = (D, subId) => { for (const [ei, E] of (D.eps || []).entries()) for (const [si, S] of (E.scenes || []).entries()) for (const [bi, B] of (S.subs || []).entries()) if (B.id === subId) return { E, S, B, ei, si, bi }; return null; };
+  const stamp = (f) => { try { return `${f}@${fs.statSync(f).mtimeMs}`; } catch { return f; } };
+
+  // ---- แผนฉากย่อย: ชิ้นส่วนรายบรรทัด ----
+  function subPlan(uid, it, at) {
+    const D = it.data || {}; const { B } = at; const segs = []; const warn = []; let draft = false;
+    const loc = B.loc?.slug ? drama?.locFor?.(uid, String(B.loc.slug), String(B.loc.id || '')) : null;
+    const chars = new Map((drama?.charList?.(uid) || []).map((m) => [m.slug, m]));
+    for (const [li, L] of (B.lines || []).entries()) {
+      const text = String(L.text || '').trim(); if (!text) continue;
+      const n = li + 1; const nar = !L.c || L.c === '_nar';
+      const aSrc = L.audio?.f && /^[\w-]+\.mp3$/.test(L.audio.f) ? path.join(DATA_DIR, 'script-audio', String(it.id), L.audio.f) : null;
+      if (!aSrc || !fs.existsSync(aSrc)) { warn.push(`บรรทัด ${n} ไม่มีเสียง (ข้าม)`); draft = true; continue; }
+      if (L.stale) warn.push(`บรรทัด ${n} แก้บทหลังสร้างเสียง (ใช้เสียงเดิม)`);
+      const who = nar ? '' : (D.cast || []).find((c) => c.id === L.c)?.name || '';
+      const cj = !nar && L.clip?.job ? job(L.clip.job) : null; const co = cj?.status === 'done' ? (cj.outputs || []).find((o) => o.kind === 'video') : null;
+      const cf = co && path.join(OUT, cj.id, co.f);
+      if (cf && fs.existsSync(cf)) { segs.push({ kind: 'clip', n, file: cf, audio: aSrc, speed: lineSpeed(D, L), text, who, key: { k: 'clip', f: stamp(cf), a: L.audio.f, sp: lineSpeed(D, L), t: tail() } }); continue; }
+      if (!nar) { warn.push(`บรรทัด ${n} ยังไม่มีคลิป (ใช้ภาพนิ่งชั่วคราว)`); draft = true; }
+      // ภาพนิ่ง: บรรยาย = ภาพฉาก · ตัวละคร = ภาพช็อต › ท่า ⭐ › ภาพฉาก
+      let img = null;
+      if (!nar) {
+        const sj = job(L.clip?.shot); const so = sj?.status === 'done' ? (sj.outputs || []).find((o) => o.kind === 'image') : null;
+        if (so && fs.existsSync(path.join(OUT, sj.id, so.f))) img = path.join(OUT, sj.id, so.f);
+        if (!img) { const slug = castSlug(D, L.c); const m = chars.get(slug); const p = (m?.poses || []).find((x) => x.id === m.main) ? m.main : L.pose; img = drama?.poseFor?.(uid, slug, p)?.file || null; }
+      }
+      if (!img && loc) img = loc.file;
+      if (img && !fs.existsSync(img)) img = null;
+      if (nar && !img) warn.push(`บรรทัด ${n} บรรยาย: ฉากย่อยยังไม่มีภาพฉาก (ใช้จอดำ)`);
+      segs.push({ kind: 'still', n, img, audio: aSrc, speed: lineSpeed(D, L), text, who, key: { k: 'still', i: img ? stamp(img) : 'black', a: L.audio.f, sp: lineSpeed(D, L), t: tail() } });
+    }
+    const ver = crypto.createHash('sha1').update(JSON.stringify([W, H, FPS, segs.map((s) => s.key)])).digest('hex').slice(0, 16);
+    return { segs, warn, draft, ver };
+  }
+
+  async function renderSeg(s) {
+    const h = crypto.createHash('sha1').update(JSON.stringify([W, H, FPS, s.key])).digest('hex').slice(0, 20);
+    const out = path.join(SEG, `${h}.mp4`); if (fs.existsSync(out)) return out;
+    const tmp = path.join(TMP, `${h}_${crypto.randomBytes(3).toString('hex')}`); fs.mkdirSync(tmp, { recursive: true });
+    try {
+      // เสียงตามความเร็วบรรทัด + ช่วงค้างท้าย
+      const sped = await speedFile(s.audio, s.speed).catch(() => s.audio);
+      const aud = path.join(tmp, 'a.wav'); const tl = tail();
+      await ff(['-i', sped, '-af', `apad=pad_dur=${tl}`, '-ar', '48000', '-ac', '2', aud]);
+      const adur = (await probe(aud)).dur || 1;
+      const part = path.join(tmp, 'p.mp4');
+      if (s.kind === 'clip') {
+        const p = await probe(s.file);
+        if (p.audio) await ff(['-i', s.file, '-filter_complex', `[0:v]${FIT}[v];[0:a]${AF}[a]`, '-map', '[v]', '-map', '[a]', ...ENC, part]);
+        else await ff(['-i', s.file, '-i', aud, '-filter_complex', `[0:v]${FIT}[v];[1:a]${AF}[a]`, '-map', '[v]', '-map', '[a]', '-shortest', ...ENC, part]);
+      } else {
+        const frames = Math.max(1, Math.ceil(adur * FPS));
+        const vin = s.img ? ['-loop', '1', '-framerate', String(FPS), '-i', s.img] : ['-f', 'lavfi', '-i', `color=c=black:s=${W}x${H}:r=${FPS}`];
+        const vf = s.img ? KB(frames) : `setsar=1,format=yuv420p,trim=end_frame=${frames}`;
+        await ff([...vin, '-i', aud, '-filter_complex', `[0:v]${vf}[v];[1:a]${AF}[a]`, '-map', '[v]', '-map', '[a]', '-t', adur.toFixed(3), ...ENC, part]);
+      }
+      fs.renameSync(part, out); return out;
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  }
+  async function concat(files, out) {
+    const list = path.join(TMP, `l_${crypto.randomBytes(4).toString('hex')}.txt`);
+    fs.writeFileSync(list, files.map((f) => `file '${f.replace(/'/g, "'\\''")}'`).join('\n'));
+    try { await ff(['-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', '-movflags', '+faststart', `${out}.tmp.mp4`]); fs.renameSync(`${out}.tmp.mp4`, out); } finally { fs.rmSync(list, { force: true }); }
+  }
+
+  async function buildSub(uid, itemId, subId, force = false) {
+    const it = await getItem(uid, itemId); if (!it) throw new Error('ไม่พบบท');
+    const at = findSub(it.data || {}, subId); if (!at) throw new Error('ไม่พบฉากย่อย');
+    const plan = subPlan(uid, it, at); const mf = metaF(itemId, `sub-${subId}`); const old = readJ(mf, {});
+    const mp4 = path.join(dirOf(itemId), `sub-${subId}.mp4`);
+    if (!plan.segs.length) { writeJ(mf, { status: 'error', at: Date.now(), err: 'ฉากย่อยนี้ยังไม่มีบรรทัดที่มีเสียง', warn: plan.warn }); return null; }
+    if (!force && old.status === 'done' && old.ver === plan.ver && fs.existsSync(mp4)) { const { pending, ...o } = old; writeJ(mf, o); return o; }
+    writeJ(mf, { ...old, pending: 'running' });
+    const files = []; const cues = []; let t = 0;
+    for (const s of plan.segs) { const f = await renderSeg(s); const d = (await probe(f)).dur; files.push(f); cues.push({ a: t, b: t + Math.max(0.3, d - tail() * 0.8), t: s.text }); t += d; }
+    fs.mkdirSync(dirOf(itemId), { recursive: true }); await concat(files, mp4);
+    fs.writeFileSync(path.join(dirOf(itemId), `sub-${subId}.srt`), srtOf(cues));
+    const m = { status: 'done', at: Date.now(), ver: plan.ver, dur: Math.round(t * 10) / 10, lines: plan.segs.length, draft: plan.draft, warn: plan.warn };
+    writeJ(mf, m); drama?.touch?.(uid); return m;
+  }
+  async function buildEp(uid, itemId, epId) {
+    const it = await getItem(uid, itemId); if (!it) throw new Error('ไม่พบบท');
+    const D = it.data || {}; const E = (D.eps || []).find((e) => e.id === epId); if (!E) throw new Error('ไม่พบ EP');
+    const mf = metaF(itemId, `ep-${epId}`); writeJ(mf, { ...readJ(mf, {}), pending: 'running' });
+    const parts = []; const cues = []; const warn = []; let t = 0; let draft = false;
+    for (const [si, S] of (E.scenes || []).entries()) for (const [bi, B] of (S.subs || []).entries()) {
+      let m; try { m = await buildSub(uid, itemId, B.id); } catch (e) { warn.push(`ฉาก ${si + 1}.${bi + 1}: ${e.message}`); continue; }
+      if (!m || m.status !== 'done') { warn.push(`ฉาก ${si + 1}.${bi + 1}: ยังไม่มีบรรทัดที่มีเสียง (ข้าม)`); continue; }
+      if (m.draft) { draft = true; warn.push(`ฉาก ${si + 1}.${bi + 1}: ยังเป็นร่าง`); }
+      const src = path.join(dirOf(itemId), `sub-${B.id}.mp4`); const d = (await probe(src)).dur;
+      // เฟดเข้า/ออกสั้นๆ ระหว่างฉากย่อย (แคชตามเวอร์ชันฉากย่อย)
+      const fx = path.join(SEG, `fade_${crypto.createHash('sha1').update(`${m.ver}|${FADE}|${W}`).digest('hex').slice(0, 20)}.mp4`);
+      if (!fs.existsSync(fx)) {
+        const st = Math.max(0, d - FADE).toFixed(3);
+        await ff(['-i', src, '-vf', `fade=t=in:st=0:d=${FADE},fade=t=out:st=${st}:d=${FADE}`, '-af', `afade=t=in:st=0:d=${FADE},afade=t=out:st=${st}:d=${FADE}`, ...ENC, `${fx}.tmp.mp4`]);
+        fs.renameSync(`${fx}.tmp.mp4`, fx);
+      }
+      parts.push(fx);
+      const srt = fs.existsSync(path.join(dirOf(itemId), `sub-${B.id}.srt`)) ? fs.readFileSync(path.join(dirOf(itemId), `sub-${B.id}.srt`), 'utf8') : '';
+      for (const blk of srt.split(/\n\n+/)) { const mm = blk.match(/(\d+):(\d+):(\d+),(\d+) --> (\d+):(\d+):(\d+),(\d+)\n([\s\S]+)/); if (!mm) continue; const s2 = (a) => Number(a[0]) * 3600 + Number(a[1]) * 60 + Number(a[2]) + Number(a[3]) / 1000; cues.push({ a: t + s2(mm.slice(1, 5)), b: t + s2(mm.slice(5, 9)), t: mm[9].trim() }); }
+      t += (await probe(fx)).dur;
+    }
+    if (!parts.length) { const m = { status: 'error', at: Date.now(), err: 'EP นี้ยังไม่มีฉากย่อยที่ต่อได้ (ต้องมีเสียงอย่างน้อย 1 บรรทัด)', warn }; writeJ(mf, m); return m; }
+    const mp4 = path.join(dirOf(itemId), `ep-${epId}.mp4`); await concat(parts, mp4);
+    fs.writeFileSync(path.join(dirOf(itemId), `ep-${epId}.srt`), srtOf(cues));
+    const m = { status: 'done', at: Date.now(), ver: crypto.createHash('sha1').update(parts.join('|')).digest('hex').slice(0, 16), dur: Math.round(t * 10) / 10, subs: parts.length, draft, warn };
+    writeJ(mf, m); drama?.touch?.(uid); return m;
+  }
+
+  // ---- คิว: ทีละงาน (กันเครื่องหนัก) ----
+  const queue = []; let busy = false;
+  const keyOf = (x) => `${x.type}:${x.itemId}:${x.id}`;
+  function enqueue(x) {
+    if (!queue.some((y) => keyOf(y) === keyOf(x))) { queue.push(x); const mf = metaF(x.itemId, `${x.type}-${x.id}`); const m = readJ(mf, {}); if (m.pending !== 'running') writeJ(mf, { ...m, pending: 'queued' }); }
+    pump();
+  }
+  async function pump() {
+    if (busy) return; const x = queue.shift(); if (!x) return; busy = true;
+    try { if (x.type === 'sub') await buildSub(x.uid, x.itemId, x.id, x.force); else await buildEp(x.uid, x.itemId, x.id); }
+    catch (e) { log('assemble fail', keyOf(x), String(e.message).slice(0, 200)); const { pending, ...o } = readJ(metaF(x.itemId, `${x.type}-${x.id}`), {}); writeJ(metaF(x.itemId, `${x.type}-${x.id}`), { ...o, status: 'error', at: Date.now(), err: String(e.message).slice(0, 300) }); }
+    finally { busy = false; setImmediate(pump); }
+  }
+  // งานค้างตอนเซิร์ฟเวอร์ดับ → ไม่ค้างเป็น running
+  for (const d of fs.readdirSync(ROOT).filter((x) => /^\d+$/.test(x))) for (const f of fs.readdirSync(path.join(ROOT, d)).filter((x) => x.endsWith('.json'))) { const { pending, ...m } = readJ(path.join(ROOT, d, f), {}); if (pending) writeJ(path.join(ROOT, d, f), m.status ? m : { status: 'error', err: 'เซิร์ฟเวอร์รีสตาร์ตระหว่างต่อคลิป · กดต่อใหม่' }); }
+
+  // คลิปพูดเสร็จ → ถ้าทุกบรรทัดตัวละครในฉากย่อยมีคลิปครบ ต่อฉากย่อยให้เอง (รอ 20 วิ รวมงานที่เสร็จติดกัน)
+  const autoT = new Map();
+  function onClip(uid, itemId, lineId) {
+    const k = `${uid}:${itemId}:${lineId}`; clearTimeout(autoT.get(k));
+    autoT.set(k, setTimeout(async () => {
+      autoT.delete(k);
+      try {
+        const it = await getItem(uid, itemId); if (!it) return; const D = it.data || {};
+        for (const [, E] of (D.eps || []).entries()) for (const S of E.scenes || []) for (const B of S.subs || []) {
+          if (!(B.lines || []).some((L) => L.id === lineId)) continue;
+          const talk = (B.lines || []).filter((L) => L.c && L.c !== '_nar' && String(L.text || '').trim());
+          const done = talk.every((L) => { const j = job(L.clip?.job); return j?.status === 'done'; });
+          if (talk.length && done) enqueue({ type: 'sub', uid, itemId: it.id, id: B.id });
+        }
+      } catch (e) { log('assemble auto', String(e.message).slice(0, 160)); }
+    }, 20000));
+  }
+
+  app.post('/api/assemble/sub', auth, admin(async (req, res) => {
+    const it = await getItem(req.uid, req.body?.itemId); if (!it) return res.status(404).json({ error: 'ไม่พบบท' });
+    if (!findSub(it.data || {}, String(req.body?.subId || ''))) return res.status(404).json({ error: 'ไม่พบฉากย่อย' });
+    enqueue({ type: 'sub', uid: req.uid, itemId: it.id, id: String(req.body.subId), force: !!req.body.force }); res.json({ ok: true });
+  }));
+  app.post('/api/assemble/ep', auth, admin(async (req, res) => {
+    const it = await getItem(req.uid, req.body?.itemId); if (!it) return res.status(404).json({ error: 'ไม่พบบท' });
+    if (!(it.data?.eps || []).some((e) => e.id === String(req.body?.epId || ''))) return res.status(404).json({ error: 'ไม่พบ EP' });
+    enqueue({ type: 'ep', uid: req.uid, itemId: it.id, id: String(req.body.epId) }); res.json({ ok: true });
+  }));
+  app.get('/api/assemble/status', auth, admin(async (req, res) => {
+    const it = await getItem(req.uid, req.query.itemId); if (!it) return res.status(404).json({ error: 'ไม่พบบท' });
+    const d = dirOf(it.id); const out = { subs: {}, eps: {} };
+    if (fs.existsSync(d)) for (const f of fs.readdirSync(d).filter((x) => x.endsWith('.json'))) { const m = readJ(path.join(d, f), {}); const mm = f.match(/^(sub|ep)-([\w-]+)\.json$/); if (mm) out[mm[1] === 'sub' ? 'subs' : 'eps'][mm[2]] = m; }
+    res.json(out);
+  }));
+  app.get('/api/assemble/file/:itemId/:name', auth, admin(async (req, res) => {
+    const it = await getItem(req.uid, req.params.itemId); const nm = String(req.params.name);
+    const f = it && /^(sub|ep)-[\w-]+\.(mp4|srt)$/.test(nm) ? path.join(dirOf(it.id), nm) : null;
+    if (!f || !fs.existsSync(f)) return res.status(404).json({ error: 'ยังไม่มีไฟล์' });
+    const isSrt = nm.endsWith('.srt'); res.setHeader('content-type', isSrt ? 'text/plain; charset=utf-8' : 'video/mp4');
+    if (req.query.dl) res.setHeader('content-disposition', `attachment; filename="${String(req.query.dl).replace(/[^\w.-]/g, '') || nm}"`);
+    const st = fs.statSync(f); const range = req.headers.range;
+    if (!isSrt && range && /^bytes=\d*-\d*$/.test(range)) {
+      let [s, e] = range.slice(6).split('-').map((x) => (x === '' ? NaN : Number(x)));
+      if (Number.isNaN(s)) { s = st.size - e; e = st.size - 1; } if (Number.isNaN(e) || e >= st.size) e = st.size - 1;
+      res.status(206).setHeader('content-range', `bytes ${s}-${e}/${st.size}`); res.setHeader('accept-ranges', 'bytes'); res.setHeader('content-length', e - s + 1);
+      return fs.createReadStream(f, { start: s, end: e }).pipe(res);
+    }
+    res.setHeader('content-length', st.size); fs.createReadStream(f).pipe(res);
+  }));
+  // ทำความสะอาดชิ้นส่วนแคชที่ไม่ได้ใช้เกิน 14 วัน
+  setInterval(() => { try { const lim = Date.now() - 14 * 864e5; for (const f of fs.readdirSync(SEG)) { const p = path.join(SEG, f); if (fs.statSync(p).mtimeMs < lim) fs.rmSync(p, { force: true }); } } catch {} }, 6 * 3600e3).unref();
+
+  // ไฟล์ที่ต่อแล้ว (ให้ Drive ซิงก์)
+  const fileFor = (itemId, key) => { const m = readJ(metaF(itemId, key), null); const f = path.join(dirOf(itemId), `${key}.mp4`); return m?.status === 'done' && fs.existsSync(f) ? { m, mp4: f, srt: path.join(dirOf(itemId), `${key}.srt`) } : null; };
+  return { enqueue, onClip, buildSub, buildEp, fileFor, ROOT };
+}

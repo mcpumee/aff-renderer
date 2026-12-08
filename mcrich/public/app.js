@@ -640,7 +640,7 @@ function stCheck(D, B) {
   return { c, miss, ready: !miss.length, prep: miss.every((m) => m.k === 'shot'), talk, clips };
 }
 const ST_FIX = { ev: 'แก้ด้านล่าง', line: 'เปิดบท', char: 'ไปสร้างภาพ', loc: 'เลือกฉากในบท', prop: 'ไปคลังสินค้า', voice: 'เปิดบท', shot: 'เขียนด้านล่าง' };
-let ST_JOBS = {}; let ST_POLL = 0; let ST_ARM = '';
+let ST_JOBS = {}; let ST_POLL = 0; let ST_ARM = ''; let ST_ASM = { subs: {}, eps: {} };
 function stDramaHtml() {
   const list = ST_DRAMAS || []; const D = ST.drama?.data;
   const head = `<section class="card" style="gap:8px"><b>🎙️ เขียนจากบทละคร <span class="muted" style="font-weight:400;font-size:13px">สถานะความพร้อม · ไม่บังคับ</span></b>
@@ -658,6 +658,11 @@ function stDramaHtml() {
     <div class="st-sum"><b>ทั้งเรื่อง: พร้อมผลิต ${ready}/${all} ฉากย่อย</b><div class="st-bar"><i style="width:${all ? Math.round((ready / all) * 100) : 0}%"></i></div>
       ${agg.size ? `<span class="muted" style="font-size:12px">ยังขาด:</span><ul class="st-miss">${[...agg].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([t, n]) => `<li>${esc(t)} <span class="muted">· ${n} ฉากย่อย</span></li>`).join('')}</ul>` : '<span style="font-size:13px">🟢 ครบทุกฉากย่อยแล้ว</span>'}</div>
     <div class="chips">${(D.eps || []).map((e, i) => { const r = epSubs(e); return `<button type="button" class="chip" data-step="${i}" aria-pressed="${i === ST.dEp}">${esc(e.title || `EP ${i + 1}`)} · ${r.filter((x) => x.ready).length}/${r.length}</button>`; }).join('')}</div>
+    ${(() => { const em = ST_ASM.eps?.[E.id]; const notReady = subs.filter((x) => !stCheck(D, x.B).ready).length; const code = String(D.code || '').toLowerCase();
+      return `<div class="card" style="padding:10px;gap:6px;background:var(--s2)"><b style="font-size:14px">🎞️ คลิปทั้ง ${esc(E.title || `EP ${ST.dEp + 1}`)}</b>
+        ${stAsmLine(em, `ep-${E.id}`, `${code}-e${p2c(ST.dEp + 1)}-full`) || '<span class="muted" style="font-size:12px">ยังไม่ได้ต่อ · ต่อจากคลิปฉากย่อยทั้งหมด เฟดสั้นๆ ระหว่างฉากย่อย</span>'}
+        ${em?.warn?.length && !em.pending ? `<ul class="st-miss">${em.warn.slice(0, 6).map((w) => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}
+        <button type="button" class="btn ${notReady ? 'ghost' : ''}" id="stasmep" ${em?.pending ? 'disabled' : ''}>${ST_ARM === `ep:${E.id}` ? `⚠️ ยังไม่พร้อม ${notReady} ฉากย่อย · กดอีกครั้งเพื่อต่อแบบร่าง` : '🎞️ ต่อทั้ง EP'}</button></div>`; })()}
     <div class="grid2"><button type="button" class="btn" id="stplanall" ${ST.planBusy || !subs.length ? 'disabled' : ''}>${ST.planBusy ? 'AI กำลังสรุป… (10–40 วิ)' : '✨ สรุปเหตุการณ์ทั้งหมด'}</button><button type="button" class="btn ghost" id="stokall" ${nPend ? '' : 'disabled'}>✔️ อนุมัติเหตุการณ์ทั้งหมด (${nPend})</button></div>
     ${(E.scenes || []).map((S, si) => `<div style="display:flex;flex-direction:column;gap:6px"><b style="font-size:14px">🎬 ฉาก ${si + 1} · ${esc(S.title || '')}</b>
       ${(S.subs || []).map((B, bi) => { const P = B.plan; const r = stCheck(D, B); const c = r.c; const sel = ST.sub === B.id; const open = ST.open?.[B.id];
@@ -674,9 +679,16 @@ function stDramaHtml() {
             <button type="button" class="btn ghost sm" data-stuse="${B.id}" ${P?.ok ? '' : 'disabled title="อนุมัติเหตุการณ์ก่อน"'}>📝 ไปตัวเขียนพรอมต์วิดีโอ</button></div>
           ${stShotsHtml(D, B, r, open)}
           ${runs.length ? `<div class="st-runs">${runs.map((x) => `<div><span>${esc(x.who)}: ${esc(x.text.slice(0, 26))}</span> <span>🎨 ${x.shot ? stSt(x.shot) : '—'}</span> <span>🎬 ${x.clip ? `${stSt(x.clip)}${x.clip.status === 'done' && x.clip.outputs?.[0] ? ` <a href="api/comfy/out/${x.clip.id}/${x.clip.outputs[0].f}" target="_blank" rel="noopener">▶ ดู</a>` : ''}` : x.shot?.chainErr ? `❌ ${esc(x.shot.chainErr)}` : '—'}</span></div>`).join('')}</div>` : ''}
+          ${(() => { const am = ST_ASM.subs?.[B.id]; const code = String(D.code || '').toLowerCase();
+            return `<div class="st-runs"><div><span>🎞️ คลิปฉากย่อย:</span> ${stAsmLine(am, `sub-${B.id}`, `${code}-e${p2c(ST.dEp + 1)}-sc${p2c(si + 1)}-sub${p2c(bi + 1)}-full`) || '<span class="muted">ยังไม่ได้ต่อ</span>'}
+              <button type="button" class="btn ghost sm" data-stasm="${B.id}" ${am?.pending ? 'disabled' : ''}>🎞️ ${am?.status === 'done' ? 'ต่อใหม่' : 'ต่อคลิป'}</button></div></div>`; })()}
           <button type="button" class="btn ${r.ready ? '' : 'ghost'}" data-strun="${B.id}" ${r.ready && !busy ? '' : 'disabled'}>${ST_ARM === B.id ? `⚠️ กดอีกครั้งเพื่อยืนยัน · ${r.talk.length} ภาพช็อต + ${r.talk.length} คลิปพูด` : busy ? '⚙️ อยู่ในคิว pod' : r.ready ? `🚀 ส่งเข้าคิว pod (${r.talk.length} บรรทัด)` : '🚀 ส่งเข้าคิว pod · ยังไม่พร้อม'}</button></div>`; }).join('')}</div>`).join('')}
   </section>`;
 }
+const stAsmLine = (m, file, dl) => (!m ? '' : m.pending ? `<span>${m.pending === 'running' ? '⚙️ กำลังต่อคลิป…' : '⏳ รอคิวต่อคลิป'}</span>`
+  : m.status === 'error' ? `<span class="ig-warn">❌ ${esc(m.err || 'ต่อไม่สำเร็จ')}</span>`
+  : `<span>✅ ${Math.floor(m.dur / 60)}:${p2c(Math.round(m.dur % 60))}${m.draft ? ' · <b>ร่าง</b>' : ''} <a href="api/assemble/file/${ST.drama.id}/${file}.mp4" target="_blank" rel="noopener">▶ ดู</a> · <a href="api/assemble/file/${ST.drama.id}/${file}.srt?dl=${dl}.srt">⬇ ซับ .srt</a></span>`);
+const p2c = (n) => String(n).padStart(2, '0');
 const stSt = (j) => (j ? `${cfStatus(j)}` : '—');
 // งานของฉากย่อย: ภาพช็อต (จากคิว) + คลิปพูด (L.clip หรือที่ต่อจากภาพช็อต)
 function stRuns(B) {
@@ -701,7 +713,7 @@ function stDramaBind(folders, keep) {
   const sel = $('#stdr'); if (!sel) return;
   sel.onchange = async () => {
     keep(); if (!sel.value) { ST.drama = null; ST.sub = null; return drawStory(folders); }
-    try { const it = await api(`api/plib/items/${sel.value}`); ST.drama = { id: it.id, title: it.title, folderId: it.folder_id, data: it.data || {} }; ST.dEp = 0; ST.sub = null; ST_JOBS = {};
+    try { const it = await api(`api/plib/items/${sel.value}`); ST.drama = { id: it.id, title: it.title, folderId: it.folder_id, data: it.data || {} }; ST.dEp = 0; ST.sub = null; ST_JOBS = {}; ST_ASM = { subs: {}, eps: {} };
       if (it.folder_id) ST.folderId = String(it.folder_id); storyView(); } catch (e) { toast(e.message); }
   };
   if (!ST.drama) return;
@@ -749,6 +761,16 @@ function stDramaBind(folders, keep) {
   app.querySelectorAll('[data-stsok]').forEach((b) => b.onclick = async () => { const x = find(b.dataset.stsok); if (!x?.B.shots) return;
     const lines = { ...x.B.shots.lines }; for (const t of app.querySelectorAll(`[data-stsp^="${x.B.id}|"]`)) lines[t.dataset.stsp.split('|')[1]] = t.value;
     try { await saveShots(x.B.id, { ok: true, lines }); toast('อนุมัติพรอมต์แล้ว'); } catch (e) { toast(e.message); } redraw(); });
+  // 🎞️ ต่อคลิปฉากย่อย / ทั้ง EP (เซิร์ฟเวอร์ Mc Rich · ไม่ใช้ pod)
+  app.querySelectorAll('[data-stasm]').forEach((b) => b.onclick = async () => { b.disabled = true;
+    try { await api('api/assemble/sub', { method: 'POST', body: { itemId: ST.drama.id, subId: b.dataset.stasm } }); ST_ASM.subs[b.dataset.stasm] = { ...(ST_ASM.subs[b.dataset.stasm] || {}), pending: 'queued' }; toast('เริ่มต่อคลิปฉากย่อย · ไม่กี่วินาที–1 นาที'); } catch (e) { toast(e.message); }
+    redraw(); stPoll(folders, true); });
+  const ae = $('#stasmep'); if (ae) ae.onclick = async () => {
+    const notReady = all.filter((x) => !stCheck(D, x.B).ready).length; const k = `ep:${E.id}`;
+    if (notReady && ST_ARM !== k) { ST_ARM = k; redraw(); setTimeout(() => { if (ST_ARM === k) { ST_ARM = ''; if (location.hash.startsWith('#prompts?tab=story')) redraw(); } }, 6000); return; }
+    ST_ARM = ''; ae.disabled = true;
+    try { await api('api/assemble/ep', { method: 'POST', body: { itemId: ST.drama.id, epId: E.id } }); ST_ASM.eps[E.id] = { ...(ST_ASM.eps[E.id] || {}), pending: 'queued' }; toast('เริ่มต่อทั้ง EP · ฉากย่อยที่ยังไม่ได้ต่อจะต่อให้ก่อน'); } catch (e) { toast(e.message); }
+    redraw(); stPoll(folders, true); };
   // 🚀 ส่งเข้าคิว pod (กด 2 ครั้งเพื่อยืนยัน)
   app.querySelectorAll('[data-strun]').forEach((b) => b.onclick = async () => {
     const id = b.dataset.strun; if (ST_ARM !== id) { ST_ARM = id; redraw(); setTimeout(() => { if (ST_ARM === id) { ST_ARM = ''; if (location.hash.startsWith('#prompts?tab=story')) redraw(); } }, 6000); return; }
@@ -780,13 +802,16 @@ async function stPoll(folders, again) {
   clearTimeout(ST_POLL); if (!ST.drama || !SCV?.admin || !location.hash.startsWith('#prompts?tab=story')) return;
   try {
     if (!again) { const x = await api('api/comfy/jobs'); for (const j of x.items) if (j.ref?.ctx?.itemId === String(ST.drama.id) || j.ref?.itemId === ST.drama.id) ST_JOBS[j.id] = j; }
-    const D = ST.drama.data; const ids = new Set();
-    for (const j of Object.values(ST_JOBS)) { if (['waiting', 'queued', 'running'].includes(j.status) || (j.ref?.chain && j.status === 'done' && !j.chained && !j.chainErr)) ids.add(j.id); if (j.chained && !ST_JOBS[j.chained]?.status) ids.add(j.chained); else if (j.chained && ['waiting', 'queued', 'running'].includes(ST_JOBS[j.chained].status)) ids.add(j.chained); }
-    for (const E of D.eps || []) for (const S of E.scenes || []) for (const B of S.subs || []) for (const L of B.lines || []) if (L.clip?.job && (!ST_JOBS[L.clip.job]?.status || ['waiting', 'queued', 'running'].includes(ST_JOBS[L.clip.job].status))) ids.add(L.clip.job);
-    if (ids.size) { const before = JSON.stringify([...ids].map((i) => [ST_JOBS[i]?.status, ST_JOBS[i]?.chained])); const x = await api(`api/comfy/jobs?ids=${[...ids].slice(0, 100).join(',')}`); for (const j of x.items) ST_JOBS[j.id] = j;
-      if (JSON.stringify([...ids].map((i) => [ST_JOBS[i]?.status, ST_JOBS[i]?.chained])) !== before && location.hash.startsWith('#prompts?tab=story') && !document.activeElement?.matches?.('textarea,input')) drawStory(folders);
-      if (!again) drawStory(folders); ST_POLL = setTimeout(() => stPoll(folders, true), 8000); }
-    else if (!again) drawStory(folders);
+    const D = ST.drama.data; const ids = new Set(); const act = (st) => ['waiting', 'queued', 'running'].includes(st);
+    for (const j of Object.values(ST_JOBS)) { if (act(j.status) || (j.ref?.chain && j.status === 'done' && !j.chained && !j.chainErr)) ids.add(j.id); if (j.chained && (!ST_JOBS[j.chained]?.status || act(ST_JOBS[j.chained].status))) ids.add(j.chained); }
+    for (const E of D.eps || []) for (const S of E.scenes || []) for (const B of S.subs || []) for (const L of B.lines || []) if (L.clip?.job && (!ST_JOBS[L.clip.job]?.status || act(ST_JOBS[L.clip.job].status))) ids.add(L.clip.job);
+    const sig = () => JSON.stringify([[...ids].map((i) => [ST_JOBS[i]?.status, ST_JOBS[i]?.chained]), ST_ASM]);
+    const before = sig();
+    if (ids.size) { const x = await api(`api/comfy/jobs?ids=${[...ids].slice(0, 100).join(',')}`); for (const j of x.items) ST_JOBS[j.id] = j; }
+    try { ST_ASM = await api(`api/assemble/status?itemId=${ST.drama.id}`); } catch {}
+    const busy = ids.size || Object.values({ ...ST_ASM.subs, ...ST_ASM.eps }).some((m) => m.pending);
+    if (!again || (sig() !== before && !document.activeElement?.matches?.('textarea,input'))) { if (location.hash.startsWith('#prompts?tab=story')) drawStory(folders); }
+    if (busy) ST_POLL = setTimeout(() => stPoll(folders, true), 8000);
   } catch {}
 }
 const stItems = (r) => [

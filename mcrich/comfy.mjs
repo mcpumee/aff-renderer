@@ -84,7 +84,7 @@ export function qwenGraph({ prompt, neg = '', refs = [], ratio = '9:16', batch =
   return g;
 }
 
-export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama }) {
+export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemble = null }) {
   const DIR = path.join(DATA_DIR, 'comfy');
   const WF = path.join(DIR, 'workflows'), JOBS = path.join(DIR, 'jobs'), OUT = path.join(DIR, 'out'), CAST = path.join(DIR, 'cast'), TMP = path.join(DIR, 'tmp');
   for (const d of [WF, JOBS, OUT, CAST, TMP]) fs.mkdirSync(d, { recursive: true });
@@ -504,6 +504,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama }) {
             j.status = j.outputs.length ? 'done' : 'error'; if (!j.outputs.length) j.error = 'รันเสร็จแต่ไม่มีไฟล์ผลลัพธ์ (มีโหนด Save/Video Combine ไหม)';
             j.done = Date.now();
             if (j.status === 'done' && j.uid && j.ref) drama?.touch(j.uid); // คลิปพูดเสร็จ → ส่งเข้า Drive
+            if (j.status === 'done' && j.uid && j.ref?.itemId && j.ref?.lineId && !j.ref.kind) assemble?.onClip(j.uid, j.ref.itemId, j.ref.lineId); // คลิปพูดเสร็จ → ต่อฉากย่อยเองเมื่อครบ
             if (j.status === 'done' && j.ref?.keep?.t === 'loc' && !j.kept) { let n = 0; for (const o of j.outputs || []) if (o.kind === 'image' && drama?.locKeep?.(j.uid, j.ref.keep.slug, j, o.f, j.ref.keep.name)) n++; j.kept = n || -1; }
             if (j.status === 'done' && j.ref?.chain === 'talk' && !j.chained) { try { j.chained = (await chainTalk(j)).id; } catch (e) { j.chainErr = clean(e.message, 200); log('comfy chain', j.id, j.chainErr); } }
           }

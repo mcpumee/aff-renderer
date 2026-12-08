@@ -10,6 +10,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import multer from 'multer';
 import { speedFile, lineSpeed } from './scriptvoice.mjs';
+const ASM = { m: null }; // ตัวต่อคลิป (assemble.mjs) ผูกทีหลัง
 
 // ---------- ชื่อไฟล์ (ฟังก์ชันล้วน ทดสอบได้) ----------
 export const p2 = (n) => String(n).padStart(2, '0');
@@ -328,6 +329,11 @@ export function registerDrama(app, { q, auth, wrap, log, DATA_DIR, drive }) {
           const sc = { no: si + 1, title: S.title || '', subs: [] }; ep.scenes.push(sc); txt.push(`--- ฉาก ${si + 1} ${S.title || ''} ---`);
           for (const [bi, B] of (S.subs || []).entries()) {
             const dir = subDir(D, ei, si, bi); const sb = { no: bi + 1, title: B.title || '', dir, lines: [] }; sc.subs.push(sb); txt.push(`[ฉากย่อย ${bi + 1}] ${B.title || ''}`);
+            // 🎞️ คลิปฉากย่อยที่ต่อแล้ว + ซับ
+            const af = ASM.m?.fileFor(it.id, `sub-${B.id}`);
+            if (af) { const base = `${code}-s${p2(seasonNo(D))}e${p2(ei + 1)}-sc${p2(si + 1)}-sub${p2(bi + 1)}-full`; sb.full = `${base}.mp4`;
+              want.set(`asub:${it.id}:${B.id}`, { dir, name: `${base}.mp4`, ver: af.m.ver, load: () => (fs.existsSync(af.mp4) ? fs.readFileSync(af.mp4) : null) });
+              want.set(`asrt:${it.id}:${B.id}`, { dir, name: `${base}.srt`, ver: af.m.ver, load: () => (fs.existsSync(af.srt) ? fs.readFileSync(af.srt) : null) }); }
             for (const [li, L] of (B.lines || []).entries()) {
               const slug = castSlug(D, L.c); const lc = lineCode(D, ei, si, bi, li, slug);
               const row = { code: lc, no: li + 1, who: slug, name: L.c === '_nar' ? 'บรรยาย' : (D.cast || []).find((c) => c.id === L.c)?.name || '', text: L.text || '', tone: L.tone || '', speed: lineSpeed(D, L), audio: null, clip: null, pose: null };
@@ -355,6 +361,10 @@ export function registerDrama(app, { q, auth, wrap, log, DATA_DIR, drive }) {
         }
         const js = Buffer.from(JSON.stringify(ep, null, 2), 'utf8'); const tx = Buffer.from(`﻿${txt.join('\r\n')}`, 'utf8');
         const h = (b) => crypto.createHash('sha1').update(b).digest('hex').slice(0, 16);
+        const ef = ASM.m?.fileFor(it.id, `ep-${E.id}`);
+        if (ef) { const base = `${code}-s${p2(seasonNo(D))}e${p2(ei + 1)}-full`;
+          want.set(`aep:${it.id}:${E.id}`, { dir: ep.dir, name: `${base}.mp4`, ver: ef.m.ver, load: () => (fs.existsSync(ef.mp4) ? fs.readFileSync(ef.mp4) : null) });
+          want.set(`aeps:${it.id}:${E.id}`, { dir: ep.dir, name: `${base}.srt`, ver: ef.m.ver, load: () => (fs.existsSync(ef.srt) ? fs.readFileSync(ef.srt) : null) }); }
         want.set(`epj:${it.id}:${E.id}`, { dir: ep.dir, name: 'ep.json', ver: h(js), load: () => js });
         want.set(`ept:${it.id}:${E.id}`, { dir: ep.dir, name: 'script.txt', ver: h(tx), load: () => tx });
       }
@@ -421,5 +431,5 @@ export function registerDrama(app, { q, auth, wrap, log, DATA_DIR, drive }) {
   }));
   app.post('/api/drama/sync', auth, admin(async (req, res) => { touch(req.uid, 500); res.json({ ok: true }); }));
 
-  return { touch, poseFor, poseExact, locFor, propFor, charList, locList, importPose, locKeep };
+  return { touch, poseFor, poseExact, locFor, propFor, charList, locList, importPose, locKeep, setAssemble: (m) => { ASM.m = m; } };
 }

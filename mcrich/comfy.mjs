@@ -121,7 +121,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama }) {
   const wfList = () => fs.readdirSync(WF).filter((f) => f.endsWith('.json')).map((f) => readJ(path.join(WF, f))).filter(Boolean).sort((a, b) => b.at - a.at);
   const wfGet = (id) => (/^[\w-]{4,40}$/.test(id || '') ? readJ(path.join(WF, `${id}.json`)) : null);
   const jobGet = (id) => (/^[\w-]{4,40}$/.test(id || '') ? readJ(path.join(JOBS, `${id}.json`)) : null);
-  const jobView = (j) => j && ({ id: j.id, wf: j.wf, wfName: j.wfName, status: j.status, error: j.error, at: j.at, done: j.done, outputs: j.outputs || [], ref: j.ref || null, queue: j.queue ?? null, label: j.label || '', code: j.code || '', why: j.status === 'waiting' ? j.why || '' : '', made: j.made || j.at });
+  const jobView = (j) => j && ({ chained: j.chained || '', chainErr: j.chainErr || '', id: j.id, wf: j.wf, wfName: j.wfName, status: j.status, error: j.error, at: j.at, done: j.done, outputs: j.outputs || [], ref: j.ref || null, queue: j.queue ?? null, label: j.label || '', code: j.code || '', why: j.status === 'waiting' ? j.why || '' : '', made: j.made || j.at });
 
   // ---- ตั้งค่า / ทดสอบ ----
   app.get('/api/comfy/config', auth, admin(async (_req, res) => {
@@ -301,45 +301,103 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama }) {
     }
     res.json({ ...n, bad: bad.slice(0, 20) });
   }));
-  app.post('/api/comfy/run-line', auth, admin(async (req, res) => {
-    const b = req.body || {};
-    const it = (await q("SELECT id, data FROM prompt_items WHERE id=$1 AND user_id=$2 AND kind='script'", [b.itemId, req.uid])).rows[0];
-    if (!it) return res.status(404).json({ error: 'ไม่พบบท' });
+  // คลิปพูด 1 บรรทัด: ภาพ (ท่าในคลัง หรือภาพช็อตที่ส่งมา) + เสียงบรรทัด → InfiniteTalk · คืนงาน หรือ throw { status, message }
+  const bad = (status, message) => Object.assign(new Error(message), { status });
+  async function talkJob({ uid, it, lineId, wf = '', prompt = '', img: shot = null }) {
     const D = it.data || {};
-    const at = locate(D, b.lineId);
-    if (!at) return res.status(404).json({ error: 'ไม่พบบรรทัดนี้ (บันทึกบทก่อน)' });
+    const at = locate(D, lineId);
+    if (!at) throw bad(404, 'ไม่พบบรรทัดนี้ (บันทึกบทก่อน)');
     const L = at.L, E0 = at.E;
-    const w = wfGet(b.wf || cfg().lipsync); if (!w) return res.status(400).json({ error: 'ยังไม่ได้เลือก workflow คลิปพูด (ตั้งในหน้า ComfyUI)' });
+    const w = wfGet(wf || cfg().lipsync); if (!w) throw bad(400, 'ยังไม่ได้เลือก workflow คลิปพูด (ตั้งในหน้า ComfyUI)');
     const aSrc = L.audio?.f && /^[\w-]+\.mp3$/.test(L.audio.f) ? path.join(DATA_DIR, 'script-audio', String(it.id), L.audio.f) : null;
-    if (!aSrc || !fs.existsSync(aSrc)) return res.status(400).json({ error: 'บรรทัดนี้ยังไม่มีเสียง (สร้างเสียงก่อน)' });
-    if (L.c === '_nar') return res.status(400).json({ error: 'บรรทัดผู้บรรยายไม่มีตัวละครในภาพ' });
-    // ภาพ: ท่าจากคลังตัวละครกลาง (ตามชื่ออังกฤษ) ก่อน · ไม่มีค่อยใช้ภาพเดิมของบท
+    if (!aSrc || !fs.existsSync(aSrc)) throw bad(400, 'บรรทัดนี้ยังไม่มีเสียง (สร้างเสียงก่อน)');
+    if (L.c === '_nar') throw bad(400, 'บรรทัดผู้บรรยายไม่มีตัวละครในภาพ');
+    // ภาพ: ภาพช็อตที่ส่งมา › ท่าจากคลังตัวละครกลาง (ตามชื่ออังกฤษ) › ภาพเดิมของบท
     const slug = castSlug(D, L.c);
-    const pose = drama?.poseFor(req.uid, slug, L.pose);
-    const img = pose?.file || castImg(it.id, L.c);
-    if (!fs.existsSync(img)) return res.status(400).json({ error: 'ตัวละครนี้ยังไม่มีภาพ (เพิ่มท่าที่หน้าแรกของบท)' });
+    const pose = shot ? null : drama?.poseFor(uid, slug, L.pose);
+    const img = shot || pose?.file || castImg(it.id, L.c);
+    if (!fs.existsSync(img)) throw bad(400, 'ตัวละครนี้ยังไม่มีภาพ (เพิ่มท่าที่หน้าแรกของบท)');
     const sped = await speedFile(aSrc, lineSpeed(D, L)).catch(() => aSrc);
     const tl = cfg().tail === undefined ? TAIL_DEF : tailSec(cfg().tail);
     const padOut = path.join(TMP, `pad_${crypto.randomBytes(5).toString('hex')}.mp3`);
     const audio = await padAudio(sped, tl, padOut);
-    const code = storyCode(D) ? lineCode(D, at.ei, at.si, at.bi, at.li, slug) : '';
-    const dir = code ? subDir(D, at.ei, at.si, at.bi) : 'mcrich';
-    const imgIn = w.inputs.find((x) => x.kind === 'image'), audIn = w.inputs.find((x) => x.kind === 'audio');
-    if (!imgIn || !audIn) return res.status(400).json({ error: 'workflow นี้ไม่มีช่องรับภาพ (Load Image) และเสียง (Load Audio)' });
-    const ext = fs.existsSync(`${img}.ext`) ? fs.readFileSync(`${img}.ext`, 'utf8') : '.png';
-    const values = {};
-    const txt = w.inputs.find((x) => x.kind === 'text' && !/neg/i.test(`${x.input} ${x.title}`));
-    if (txt && b.prompt) values[txt.key] = clean(b.prompt, 1000);
     try {
-      const imgFile = pose ? { path: img, name: pose.name, as: pose.name, sub: pose.sub } : { path: img, name: `cast${ext}`, ...(code ? { as: `${slug}_legacy${ext}`, sub: `char/${slug}` } : {}) };
+      const code = storyCode(D) ? lineCode(D, at.ei, at.si, at.bi, at.li, slug) : '';
+      const dir = code ? subDir(D, at.ei, at.si, at.bi) : 'mcrich';
+      const imgIn = w.inputs.find((x) => x.kind === 'image'), audIn = w.inputs.find((x) => x.kind === 'audio');
+      if (!imgIn || !audIn) throw bad(400, 'workflow นี้ไม่มีช่องรับภาพ (Load Image) และเสียง (Load Audio)');
+      const ext = shot ? (path.extname(shot) || '.png') : fs.existsSync(`${img}.ext`) ? fs.readFileSync(`${img}.ext`, 'utf8') : '.png';
+      const values = {};
+      const txt = w.inputs.find((x) => x.kind === 'text' && !/neg/i.test(`${x.input} ${x.title}`));
+      if (txt && prompt) values[txt.key] = clean(prompt, 1000);
+      const imgFile = shot ? { path: img, name: `shot${ext}`, as: `${code || `shot_${crypto.randomBytes(3).toString('hex')}`}_shot${ext}`, sub: dir }
+        : pose ? { path: img, name: pose.name, as: pose.name, sub: pose.sub } : { path: img, name: `cast${ext}`, ...(code ? { as: `${slug}_legacy${ext}`, sub: `char/${slug}` } : {}) };
       const audFile = { path: audio, name: 'line.mp3', ...(code ? { as: `${code}.mp3`, sub: dir } : {}) };
       const talkSecs = await audioSecs(audio);
-      const job = await submitOrWait({ w, values, talkSecs, files: { [imgIn.key]: imgFile, [audIn.key]: audFile }, ref: { itemId: it.id, lineId: L.id }, label: `${code || E0?.title || ''} · ${clean(L.text, 40)}`, uid: req.uid, code, prefix: code ? `${dir}/${code}` : '' });
-      res.json({ job: jobView(job) });
-    } catch (e) { res.status(502).json({ error: e.message }); }
-    finally { if (audio === padOut) fs.rm(padOut, { force: true }, () => {}); }
+      return await submitOrWait({ w, values, talkSecs, files: { [imgIn.key]: imgFile, [audIn.key]: audFile }, ref: { itemId: it.id, lineId: L.id }, label: `${code || E0?.title || ''} · ${clean(L.text, 40)}`, uid, code, prefix: code ? `${dir}/${code}` : '' });
+    } finally { if (audio === padOut) fs.rm(padOut, { force: true }, () => {}); }
+  }
+  app.post('/api/comfy/run-line', auth, admin(async (req, res) => {
+    const b = req.body || {};
+    const it = (await q("SELECT id, data FROM prompt_items WHERE id=$1 AND user_id=$2 AND kind='script'", [b.itemId, req.uid])).rows[0];
+    if (!it) return res.status(404).json({ error: 'ไม่พบบท' });
+    try { const job = await talkJob({ uid: req.uid, it, lineId: b.lineId, wf: b.wf, prompt: b.prompt }); res.json({ job: jobView(job) }); }
+    catch (e) { res.status(e.status || 502).json({ error: e.message }); }
   }));
 
+  // ---- 🚀 ฉากย่อยพร้อมผลิต: ภาพช็อตทุกบรรทัด (พรอมต์ที่อนุมัติแล้ว) → คลิปพูดต่ออัตโนมัติเมื่อภาพเสร็จ ----
+  // ลำดับภาพอ้างอิง (ต้องตรงกับฝั่งแอป): image1 ท่าตัวละคร · image2 ภาพฉาก (ถ้ามี) · ถัดไป สินค้าที่ตัวละครใช้ · สินค้าในฉาก
+  const subFind = (D, subId) => { for (const [ei, E] of (D.eps || []).entries()) for (const [si, S] of (E.scenes || []).entries()) for (const [bi, B] of (S.subs || []).entries()) if (B.id === subId) return { E, S, B, ei, si, bi }; return null; };
+  app.post('/api/comfy/run-sub', auth, admin(async (req, res) => {
+    const b = req.body || {};
+    const it = (await q("SELECT id, data FROM prompt_items WHERE id=$1 AND user_id=$2 AND kind='script'", [b.itemId, req.uid])).rows[0];
+    if (!it) return res.status(404).json({ error: 'ไม่พบบท' });
+    const D = it.data || {}; const at = subFind(D, String(b.subId || ''));
+    if (!at) return res.status(404).json({ error: 'ไม่พบฉากย่อยนี้' });
+    const { B } = at;
+    if (!B.shots?.ok) return res.status(400).json({ error: 'อนุมัติพรอมต์ช็อตของฉากย่อยนี้ก่อน' });
+    if (!wfGet(cfg().lipsync)) return res.status(400).json({ error: 'ยังไม่ได้เลือก workflow คลิปพูด (ตั้งในหน้า ComfyUI)' });
+    const lines = (B.lines || []).filter((L) => L.c && L.c !== '_nar' && String(L.text || '').trim());
+    if (!lines.length) return res.status(400).json({ error: 'ฉากย่อยนี้ไม่มีบทพูดของตัวละคร' });
+    const loc = B.loc?.slug ? drama?.locFor?.(req.uid, String(B.loc.slug), String(B.loc.id || '')) : null;
+    const chars = new Map((drama?.charList?.(req.uid) || []).map((m) => [m.slug, m]));
+    const plan = []; const miss = [];
+    for (const L of lines) {
+      const n = (B.lines || []).indexOf(L) + 1; const prompt = String(B.shots.lines?.[L.id] ?? '').slice(0, 8000);
+      const slug = castSlug(D, L.c); const m = chars.get(slug);
+      const pose = drama?.poseFor(req.uid, slug, (m?.poses || []).some((p) => p.id === m.main) ? m.main : L.pose);
+      const aOk = L.audio?.f && /^[\w-]+\.mp3$/.test(L.audio.f) && fs.existsSync(path.join(DATA_DIR, 'script-audio', String(it.id), L.audio.f)) && !L.stale;
+      if (!prompt.trim()) miss.push(`บรรทัด ${n}: ไม่มีพรอมต์ช็อต`);
+      if (!pose) miss.push(`บรรทัด ${n}: ตัวละคร ${slug || '?'} ยังไม่มีภาพ`);
+      if (!aOk) miss.push(`บรรทัด ${n}: ยังไม่มีเสียง/เสียงเก่า`);
+      const props = [...new Set([L.prop?.slug, B.prop].filter(Boolean))].map((ps) => [ps, drama?.propFor?.(req.uid, String(ps), '')]);
+      for (const [ps, x] of props) if (!x) miss.push(`บรรทัด ${n}: สินค้า ${ps} ยังไม่มีภาพ`);
+      const refs = [pose && { ...pose, label: slug }, loc && { ...loc, label: B.loc.slug }, ...props.map(([ps, x]) => x && { ...x, label: ps })].filter(Boolean).slice(0, 4);
+      plan.push({ L, prompt, slug, refs });
+    }
+    if (miss.length) return res.status(400).json({ error: `ยังไม่พร้อม: ${miss.slice(0, 6).join(' · ')}${miss.length > 6 ? ` (+${miss.length - 6})` : ''}` });
+    const day = new Date().toISOString().slice(2, 10).replace(/-/g, '');
+    const jobs = [];
+    for (const x of plan) {
+      const names = x.refs.map((r) => `${r.sub}/${r.name}`); const uploads = x.refs.map((r) => ({ path: r.file, as: r.name, sub: r.sub }));
+      const seed = Math.floor(Math.random() * 2 ** 48);
+      const code = storyCode(D) ? lineCode(D, at.ei, at.si, at.bi, (B.lines || []).indexOf(x.L), x.slug) : '';
+      const api = qwenGraph({ prompt: x.prompt, refs: names, ratio: '9:16', batch: 1, seed, prefix: code ? `${subDir(D, at.ei, at.si, at.bi)}/${code}_shot` : `mcrich/img/${day}/shot` });
+      const w = { id: 'imagine', name: '🎨 ภาพช็อต → 🎬 คลิปพูด', api, inputs: [] };
+      jobs.push(await submitOrWait({ w, uploads, ref: { kind: 'imagine', hint: 'shot', prompt: x.prompt.slice(0, 4000), refs: x.refs.map((r) => r.label), ratio: '9:16', count: 1, seed, src: 'run-sub', chain: 'talk', ctx: { itemId: String(it.id), lineId: x.L.id, slug: x.slug, mood: B.loc?.slug || '', subId: B.id } }, label: `${code || 'shot'} · ภาพช็อต`, uid: req.uid, code }));
+    }
+    res.json({ jobs: jobs.map(jobView) });
+  }));
+  // ภาพช็อตเสร็จ → ส่งคลิปพูดของบรรทัดนั้นต่อ + บันทึก L.clip ลงบท
+  async function chainTalk(j) {
+    const c = j.ref?.ctx || {}; const o = (j.outputs || []).find((x) => x.kind === 'image'); if (!o) throw new Error('ไม่มีภาพช็อต');
+    const it = (await q("SELECT id, data FROM prompt_items WHERE id=$1 AND user_id=$2 AND kind='script'", [Number(c.itemId), j.uid])).rows[0];
+    if (!it) throw new Error('ไม่พบบท');
+    const t = await talkJob({ uid: j.uid, it, lineId: c.lineId, img: path.join(OUT, j.id, o.f) });
+    const fresh = (await q('SELECT data FROM prompt_items WHERE id=$1 AND user_id=$2', [it.id, j.uid])).rows[0]?.data || it.data;
+    const at = locate(fresh, c.lineId); if (at) { at.L.clip = { job: t.id, at: Date.now(), shot: j.id }; await q('UPDATE prompt_items SET data=$3 WHERE id=$1 AND user_id=$2', [it.id, j.uid, fresh]); }
+    return t;
+  }
 
   // ---- 🎨 สร้างภาพ: พรอมต์ (แก้เองแล้ว) + ภาพอ้างอิงจากคลังตัวละคร/ฉาก/อัปเอง → 1 งานต่อ 1 พรอมต์ ----
   app.post('/api/comfy/imagine', auth, up.any(), admin(async (req, res) => {
@@ -443,6 +501,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama }) {
             j.status = j.outputs.length ? 'done' : 'error'; if (!j.outputs.length) j.error = 'รันเสร็จแต่ไม่มีไฟล์ผลลัพธ์ (มีโหนด Save/Video Combine ไหม)';
             j.done = Date.now();
             if (j.status === 'done' && j.uid && j.ref) drama?.touch(j.uid); // คลิปพูดเสร็จ → ส่งเข้า Drive
+            if (j.status === 'done' && j.ref?.chain === 'talk' && !j.chained) { try { j.chained = (await chainTalk(j)).id; } catch (e) { j.chainErr = clean(e.message, 200); log('comfy chain', j.id, j.chainErr); } }
           }
           writeJ(path.join(JOBS, `${j.id}.json`), j);
         } catch (e) { log('comfy tick', j.id, String(e.message).slice(0, 120)); }

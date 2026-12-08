@@ -1479,6 +1479,35 @@ ${subs.map((x) => `[${x.key}] ${x.scene ? `${x.scene} › ` : ''}${x.title}${x.l
     res.json({ plans, left: LIM - used - 1 });
   }));
 
+  // ---------- ฉากย่อย → ท่าทาง/การจัดภาพของแต่ละบรรทัด (อังกฤษ 1–2 ประโยค) · แอปประกอบเป็นพรอมต์ภาพช็อตเต็ม ผู้ใช้แก้/อนุมัติก่อนส่ง ----------
+  app.post('/api/prompts/sub-shots', auth, wrap(async (req, res) => {
+    if (!KEY()) return res.status(503).json({ error: 'ระบบ AI กำลังตั้งค่า' });
+    const b = req.body || {};
+    const lines = (Array.isArray(b.lines) ? b.lines : []).slice(0, 40).map((l) => ({ key: clean(l?.key, 40), who: clean(l?.who, 40), text: clean(l?.text, 300), tone: clean(l?.tone, 60), prop: clean(l?.prop, 120) })).filter((l) => l.key && l.text);
+    if (!lines.length) return res.status(400).json({ error: 'ฉากย่อยนี้ไม่มีบทพูดของตัวละคร' });
+    const day = thaiToday(), u = STORY_USE.get(req.uid), used = u && u.day === day ? u.n : 0;
+    const LIM = Number(process.env.STORY_PER_DAY) || 30;
+    if (used >= LIM) return res.status(429).json({ error: `วันนี้ใช้ AI เขียนเรื่องครบ ${LIM} ครั้งแล้ว พรุ่งนี้ใช้ต่อได้` });
+    STORY_USE.set(req.uid, { day, n: used + 1 });
+    const prompt = `You are a film director planning one talking shot per dialogue line for a vertical 9:16 drama. Each shot shows ONLY the speaker.
+Sub-scene event (Thai): ${clean(b.plan, 400) || '-'}
+Location: ${clean(b.loc, 80) || '-'}
+Lighting/look of this sub-scene (keep identical in every shot): ${clean(b.style, 600) || '-'}
+Lines in order (speaker: dialogue [tone] {product}):
+${lines.map((l) => `[${l.key}] ${l.who}: ${l.text}${l.tone ? ` [${l.tone}]` : ''}${l.prop ? ` {${l.prop}}` : ''}`).join('\n')}
+For EACH line write "action": 1-2 English sentences describing the speaker's shot — framing (vary medium / medium close-up / close-up to keep it cinematic), body position and gesture, facial expression matching the line, where the eyes look (toward the other person off-camera, left or right consistently with who they talk to). Mouth open naturally as if speaking. Do NOT describe face, hair, outfit, the location, lighting or the product's look (those are added separately). No Thai, no names, no quotes of dialogue.
+Return ONLY JSON: {"shots":[{"key":"","action":""}]}`;
+    let o;
+    try {
+      const j = await gpost(`${API()}/v1beta/models/${TEXT_MODEL}:generateContent`, { contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { responseMimeType: 'application/json', temperature: 0.6 } }, 90000);
+      o = JSON.parse(findText(j.candidates?.[0]?.content || j).replace(/^```(json)?|```$/g, '').trim());
+    } catch (e) { STORY_USE.set(req.uid, { day, n: used }); log('sub shots fail', String(e.message).slice(0, 160)); return res.status(502).json({ error: 'AI เขียนพรอมต์ช็อตไม่สำเร็จ ลองใหม่อีกครั้ง' }); }
+    const keys = new Set(lines.map((l) => l.key));
+    const shots = (Array.isArray(o?.shots) ? o.shots : []).map((x) => ({ key: clean(x?.key, 40), action: clean(String(x?.action ?? '').replace(/[฀-๿]+/g, ' ').replace(/\s{2,}/g, ' '), 500) })).filter((x) => keys.has(x.key) && x.action);
+    if (!shots.length) { STORY_USE.set(req.uid, { day, n: used }); return res.status(502).json({ error: 'AI ตอบไม่ครบ ลองใหม่อีกครั้ง' }); }
+    res.json({ shots, left: LIM - used - 1 });
+  }));
+
   // ---------- บทละคร: ปุ่ม AI เติมบทพูดถัดไปของตัวละคร (สั้น ≤ 80 ตัวอักษร ตามนิสัย) ----------
   const LINE_USE = new Map();
   app.post('/api/prompts/script-line', auth, wrap(async (req, res) => {

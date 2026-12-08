@@ -68,9 +68,14 @@ export function registerPromptLib(app, { q, auth, wrap, onScript }) {
     const data = b.data && typeof b.data === 'object' ? b.data : null;
     // เหตุการณ์ฉากย่อย (B.plan) แก้ได้ทางแท็บเขียนเรื่องเท่านั้น: คงค่าเดิมในฐานข้อมูลไว้เสมอ กันหน้าบทที่เปิดค้างทับ
     if (data && cur.kind === 'script') {
-      const old = (await q('SELECT data FROM prompt_items WHERE id=$1', [cur.id])).rows[0]?.data || {}; const pl = new Map();
-      for (const E of old.eps || []) for (const S of E.scenes || []) for (const B of S.subs || []) if (B?.plan) pl.set(B.id, B.plan);
-      for (const E of data.eps || []) for (const S of E?.scenes || []) for (const B of S?.subs || []) { if (!B || typeof B !== 'object') continue; if (pl.has(B.id)) B.plan = pl.get(B.id); else delete B.plan; }
+      // เหมือนกันกับพรอมต์ช็อต (B.shots) · คลิปพูด (L.clip) ที่ระบบคิวบันทึกเอง: อันที่ใหม่กว่าชนะ
+      const old = (await q('SELECT data FROM prompt_items WHERE id=$1', [cur.id])).rows[0]?.data || {}; const keep = new Map(); const clips = new Map();
+      for (const E of old.eps || []) for (const S of E.scenes || []) for (const B of S.subs || []) { keep.set(B.id, { plan: B.plan, shots: B.shots }); for (const L of B.lines || []) if (L?.clip) clips.set(L.id, L.clip); }
+      for (const E of data.eps || []) for (const S of E?.scenes || []) for (const B of S?.subs || []) {
+        if (!B || typeof B !== 'object') continue; const k = keep.get(B.id) || {};
+        for (const f of ['plan', 'shots']) { if (k[f]) B[f] = k[f]; else delete B[f]; }
+        for (const L of Array.isArray(B.lines) ? B.lines : []) { const c = L && clips.get(L.id); if (c && (!L.clip || (Number(c.at) || 0) > (Number(L.clip.at) || 0))) L.clip = c; }
+      }
     }
     if (data && JSON.stringify(data).length > (cur.kind === 'script' ? 1500000 : 200000)) return res.status(400).json({ error: 'ข้อมูลใหญ่เกินไป' });
     const title = b.title != null ? clean(b.title, 120) || 'ไม่มีชื่อ' : null;
@@ -91,8 +96,14 @@ export function registerPromptLib(app, { q, auth, wrap, onScript }) {
     const cur = (await q('SELECT id, kind, folder_id, data FROM prompt_items WHERE id=$1 AND user_id=$2', [req.params.id, req.uid])).rows[0];
     if (!cur || cur.kind !== 'script') return res.status(404).json({ error: 'ไม่พบบทละคร' });
     const plans = req.body?.plans && typeof req.body.plans === 'object' ? req.body.plans : {};
+    const shots = req.body?.shots && typeof req.body.shots === 'object' ? req.body.shots : {};
     const data = cur.data || {}; let n = 0;
     for (const E of data.eps || []) for (const S of E.scenes || []) for (const B of S.subs || []) {
+      if (Object.prototype.hasOwnProperty.call(shots, B.id)) {
+        const x = shots[B.id]; n++;
+        if (!x || typeof x !== 'object') delete B.shots;
+        else B.shots = { ok: !!x.ok, at: Date.now(), lines: Object.fromEntries(Object.entries(x.lines && typeof x.lines === 'object' ? x.lines : {}).slice(0, 80).map(([k, v]) => [clean(k, 40), String(v ?? '').slice(0, 4000)])) };
+      }
       if (!Object.prototype.hasOwnProperty.call(plans, B.id)) continue;
       const p = plans[B.id]; n++;
       if (!p || !clean(p.text, 400)) delete B.plan; else B.plan = { text: clean(p.text, 400), ok: !!p.ok };

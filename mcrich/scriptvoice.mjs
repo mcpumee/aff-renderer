@@ -192,7 +192,7 @@ export function registerScriptVoice(app, { q, auth, wrap, log, DATA_DIR }) {
     const f = `${lineId}-${crypto.randomBytes(4).toString('hex')}.mp3`;
     fs.writeFileSync(path.join(d, f), buf);
     if (b.oldFile && b.oldFile !== f) { const o = fileOf(it.id, b.oldFile); if (o) { const base = path.basename(o, '.mp3'); for (const x of fs.readdirSync(d)) if (x === `${base}.mp3` || x.startsWith(`${base}-x`)) fs.rm(path.join(d, x), { force: true }, () => {}); } }
-    res.json({ audio: { f, at: Date.now(), chars: [...input].length, tags } });
+    res.json({ audio: { f, at: Date.now(), chars: [...input].length, tags, v: voiceId } });
   }));
   app.get('/api/script-voice/audio/:id/:f', auth, admin(async (req, res) => {
     const it = await own(req.uid, req.params.id);

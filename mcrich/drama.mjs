@@ -331,6 +331,10 @@ export function registerDrama(app, { q, auth, wrap, log, DATA_DIR, drive }) {
                 if (!n) row.clip = name;
                 want.set(`clip:${it.id}:${L.id}:${n}`, { dir, name, ver: `${j.id}/${o.f}`, load: () => { const f = path.join(DATA_DIR, 'comfy', 'out', j.id, o.f); return fs.existsSync(f) ? fs.readFileSync(f) : null; } });
               }
+              // ภาพช็อตที่ใช้ทำคลิป (จาก 🚀 ส่งฉากย่อยเข้าคิว)
+              const sj = L.clip?.shot && /^[\w-]{4,40}$/.test(L.clip.shot) ? readJ(path.join(DATA_DIR, 'comfy', 'jobs', `${L.clip.shot}.json`)) : null;
+              const so = sj?.status === 'done' ? (sj.outputs || []).find((o) => o.kind === 'image') : null;
+              if (so) { row.shot = `${lc}-shot${path.extname(so.f).toLowerCase()}`; want.set(`shot:${it.id}:${L.id}`, { dir, name: row.shot, ver: `${sj.id}/${so.f}`, load: () => { const f = path.join(DATA_DIR, 'comfy', 'out', sj.id, so.f); return fs.existsSync(f) ? fs.readFileSync(f) : null; } }); }
               sb.lines.push(row);
               txt.push(`${lc} ${row.name || slug}${L.tone ? ` (${L.tone})` : ''}: ${L.text || ''}${row.audio ? '' : '  (ยังไม่มีเสียง)'}`);
             }

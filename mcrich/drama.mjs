@@ -164,21 +164,89 @@ export function registerDrama(app, { q, auth, wrap, log, DATA_DIR, drive }) {
     res.json({ char: charView(m) });
   }));
 
-  // ---------- คลังฉาก (สถานที่) ใช้เป็นภาพอ้างอิง/ฉากหลัง · loc/<slug>/<slug>_<nn>.png ----------
-  const LOCS = path.join(DIR, 'locs'); fs.mkdirSync(LOCS, { recursive: true });
-  const lUDir = (uid) => path.join(LOCS, String(Number(uid)));
-  const lDir = (uid, slug) => path.join(lUDir(uid), slug);
-  const lmeta = (uid, slug) => readJ(path.join(lDir(uid, slug), 'meta.json'), null) || { slug, name: '', imgs: [] };
-  const saveLmeta = (uid, m) => writeJ(path.join(lDir(uid, m.slug), 'meta.json'), m);
-  const locList = (uid) => (fs.existsSync(lUDir(uid)) ? fs.readdirSync(lUDir(uid)) : []).filter((s) => toSlug(s) === s).map((s) => lmeta(uid, s)).filter((m) => m.imgs.length || m.name);
-  const locView = (m) => { const names = locNames(m.slug, m.imgs); return { slug: m.slug, name: m.name || '', imgs: m.imgs.map((im) => ({ ...im, file: names[im.id], url: `api/drama/locs/${m.slug}/${im.id}?v=${im.at}` })) }; };
-  const locFile = (uid, slug, im) => path.join(lDir(uid, slug), `${im.id}${im.ext || '.png'}`);
-  function locFor(uid, slug, id) {
-    if (!slug || toSlug(slug) !== slug) return null;
-    const m = lmeta(uid, slug); const im = m.imgs.find((x) => x.id === id) || m.imgs[0]; if (!im) return null;
-    const f = locFile(uid, slug, im); if (!fs.existsSync(f)) return null;
-    return { file: f, name: locNames(slug, m.imgs)[im.id], sub: `loc/${slug}`, id: im.id };
+  // ---------- คลังภาพแบบชื่อเดียว (ฉาก loc/ · สินค้า prop/) · <drive>/<slug>/<slug>_<nn>.png ----------
+  // ใช้ร่วม: เพิ่มจากไฟล์/ผลงาน ComfyUI · ลบ · ⭐ ภาพต้นแบบ · ใช้เป็นภาพอ้างอิงใน 🎨
+  function imgLib({ dir, route, drive, what, max = 60 }) {
+    const root = path.join(DIR, dir); fs.mkdirSync(root, { recursive: true });
+    const uDir = (uid) => path.join(root, String(Number(uid)));
+    const sDir = (uid, slug) => path.join(uDir(uid), slug);
+    const meta = (uid, slug) => readJ(path.join(sDir(uid, slug), 'meta.json'), null) || { slug, name: '', imgs: [] };
+    const save = (uid, m) => writeJ(path.join(sDir(uid, m.slug), 'meta.json'), m);
+    const list = (uid) => (fs.existsSync(uDir(uid)) ? fs.readdirSync(uDir(uid)) : []).filter((s) => toSlug(s) === s).map((s) => meta(uid, s)).filter((m) => m.imgs.length || m.name);
+    const view = (m) => { const names = locNames(m.slug, m.imgs); return { slug: m.slug, name: m.name || '', main: m.imgs.some((x) => x.id === m.main) ? m.main : '', imgs: m.imgs.map((im) => ({ ...im, file: names[im.id], url: `api/drama/${route}/${m.slug}/${im.id}?v=${im.at}` })) }; };
+    const file = (uid, slug, im) => path.join(sDir(uid, slug), `${im.id}${im.ext || '.png'}`);
+    function forRef(uid, slug, id) {
+      if (!slug || toSlug(slug) !== slug) return null;
+      const m = meta(uid, slug); const im = m.imgs.find((x) => x.id === id) || m.imgs.find((x) => x.id === m.main) || m.imgs[0]; if (!im) return null;
+      const f = file(uid, slug, im); if (!fs.existsSync(f)) return null;
+      return { file: f, name: locNames(slug, m.imgs)[im.id], sub: `${drive}/${slug}`, id: im.id };
+    }
+    app.get(`/api/drama/${route}`, auth, admin(async (req, res) => { res.json({ items: list(req.uid).map(view) }); }));
+    app.get(`/api/drama/${route}/:slug/:img`, auth, admin(async (req, res) => {
+      const slug = toSlug(req.params.slug); const m = meta(req.uid, slug); const im = m.imgs.find((x) => x.id === req.params.img);
+      const f = im && file(req.uid, slug, im);
+      if (!f || !fs.existsSync(f)) return res.status(404).json({ error: 'ไม่พบภาพ' });
+      res.setHeader('content-type', MIME[im.ext] || 'image/png'); res.setHeader('cache-control', 'private, max-age=86400'); fs.createReadStream(f).pipe(res);
+    }));
+    // เพิ่มภาพ: อัปไฟล์ (img) · จากผลงาน ComfyUI (job + f) · main=1 ตั้งเป็นภาพต้นแบบ
+    app.post(`/api/drama/${route}/:slug/imgs`, auth, up.single('img'), admin(async (req, res) => {
+      const tmp = req.file?.path;
+      try {
+        const slug = toSlug(req.params.slug);
+        if (!slug || slug !== String(req.params.slug)) return res.status(400).json({ error: `ชื่ออังกฤษของ${what}ใช้ได้แค่ a-z 0-9 และ - เช่น ${drive === 'prop' ? 'pakaoma' : 'boy-room'}` });
+        const b = req.body || {}; let src = null, ext = '.png';
+        if (req.file) { if (!IMG_EXT[req.file.mimetype]) return res.status(400).json({ error: 'ใช้ไฟล์ภาพ PNG / JPG / WEBP' }); src = req.file.path; ext = IMG_EXT[req.file.mimetype]; }
+        else if (b.job) {
+          const j = /^[\w-]{4,40}$/.test(b.job) ? readJ(path.join(DATA_DIR, 'comfy', 'jobs', `${b.job}.json`)) : null;
+          const o = j && (j.outputs || []).find((x) => x.f === b.f && x.kind === 'image');
+          const f = o && path.join(DATA_DIR, 'comfy', 'out', j.id, o.f);
+          if (!f || !fs.existsSync(f)) return res.status(404).json({ error: 'ไม่พบภาพในงาน ComfyUI (หมดอายุ?)' });
+          src = f; ext = (path.extname(f) || '.png').toLowerCase();
+        } else return res.status(400).json({ error: 'เลือกภาพก่อน' });
+        if (!MIME[ext] || !/^image\//.test(MIME[ext])) ext = '.png';
+        const m = meta(req.uid, slug); if (b.name) m.name = clean(b.name, 40);
+        if (m.imgs.length >= max) return res.status(400).json({ error: `${what}นี้มีครบ ${max} ภาพแล้ว ลบภาพที่ไม่ใช้ก่อน` });
+        const im = { id: crypto.randomBytes(4).toString('hex'), ext, at: Date.now(), ...(req.file ? { orig: true } : {}) };
+        fs.mkdirSync(sDir(req.uid, slug), { recursive: true }); fs.copyFileSync(src, file(req.uid, slug, im));
+        m.imgs.push(im); if (String(b.main) === '1' || (!m.main && req.file && drive === 'prop')) m.main = im.id;
+        save(req.uid, m); touch(req.uid);
+        res.json({ [route === 'locs' ? 'loc' : 'item']: view(m), img: im.id });
+      } finally { if (tmp) fs.rm(tmp, { force: true }, () => {}); }
+    }));
+    app.delete(`/api/drama/${route}/:slug/imgs/:img`, auth, admin(async (req, res) => {
+      const slug = toSlug(req.params.slug); const m = meta(req.uid, slug); const im = m.imgs.find((x) => x.id === req.params.img);
+      if (im) { fs.rmSync(file(req.uid, slug, im), { force: true }); m.imgs = m.imgs.filter((x) => x !== im); if (m.main === im.id) delete m.main; save(req.uid, m); touch(req.uid); }
+      res.json({ [route === 'locs' ? 'loc' : 'item']: view(m) });
+    }));
+    app.put(`/api/drama/${route}/:slug/main`, auth, admin(async (req, res) => {
+      const slug = toSlug(req.params.slug); const m = meta(req.uid, slug); const id = String(req.body?.img || '');
+      if (id && !m.imgs.some((x) => x.id === id)) return res.status(404).json({ error: 'ไม่พบภาพนี้' });
+      if (id) m.main = id; else delete m.main; save(req.uid, m);
+      res.json({ [route === 'locs' ? 'loc' : 'item']: view(m) });
+    }));
+    // Drive: ทุกภาพ + ไฟล์ข้อความเพิ่ม (เช่น ลิงก์สินค้า) จาก extra(uid) → [{ slug, name, text }]
+    const want = async (uid, w, extra) => {
+      for (const m of list(uid)) { const names = locNames(m.slug, m.imgs); for (const im of m.imgs) w.set(`${drive}:${m.slug}:${im.id}`, { dir: `${drive}/${m.slug}`, name: names[im.id], ver: String(im.at), load: () => { const f = file(uid, m.slug, im); return fs.existsSync(f) ? fs.readFileSync(f) : null; } }); }
+      for (const x of (await extra?.(uid)) || []) { const buf = Buffer.from(x.text, 'utf8'); w.set(`${drive}:${x.slug}:${x.name}`, { dir: `${drive}/${x.slug}`, name: x.name, ver: crypto.createHash('md5').update(buf).digest('hex').slice(0, 12), load: () => buf }); }
+    };
+    return { list, view, forRef, want };
   }
+  const LOC = imgLib({ dir: 'locs', route: 'locs', drive: 'loc', what: 'ฉาก' });
+  const PROP = imgLib({ dir: 'props', route: 'props', drive: 'prop', what: 'สินค้า' });
+  const locFor = LOC.forRef; const locList = LOC.list; const propFor = PROP.forRef;
+  // ข้อมูลสินค้า (ชื่อ ลิงก์ จุดขาย วิธีใช้ โฟลเดอร์) อยู่ในคลังพรอมต์หมวด prop · ภาพอยู่ในคลังภาพ prop/<slug>
+  const LINKS = ['shopee', 'tiktok', 'lazada', 'facebook', 'google'];
+  async function propItems(uid) {
+    const rows = (await q("SELECT i.id, i.title, i.data, i.folder_id, f.name folder FROM prompt_items i LEFT JOIN prompt_folders f ON f.id=i.folder_id WHERE i.user_id=$1 AND i.kind='prop' ORDER BY i.id", [uid])).rows;
+    return rows.map((r) => { const d = typeof r.data === 'string' ? JSON.parse(r.data || '{}') : r.data || {}; return { itemId: r.id, title: r.title, folder: r.folder || '', folderId: r.folder_id, slug: toSlug(d.slug || ''), links: Object.fromEntries(LINKS.map((k) => [k, clean(d.links?.[k], 500)])), pitch: clean(d.pitch, 400), uses: (Array.isArray(d.uses) ? d.uses : []).map((u) => clean(u, 20)).filter(Boolean) }; }).filter((x) => x.slug);
+  }
+  // รายการสินค้าพร้อมภาพ (หน้า 📦 · หน้าบท · 🎨)
+  app.get('/api/drama/products', auth, admin(async (req, res) => {
+    const lib = Object.fromEntries(PROP.list(req.uid).map((m) => [m.slug, PROP.view(m)]));
+    res.json({ items: (await propItems(req.uid)).map((p) => ({ ...p, imgs: lib[p.slug]?.imgs || [], main: lib[p.slug]?.main || '' })) });
+  }));
+  const propLinksText = (p) => [`${p.title}`, p.pitch, '', ...LINKS.filter((k) => p.links[k]).map((k) => `${k[0].toUpperCase()}${k.slice(1)}: ${p.links[k]}`)].filter((x, i) => x || i === 2).join('\n').trim() + '\n';
+
   // ภาพท่าตามรหัสตรงตัว (ไม่เลือกท่าอื่นแทน) ใช้กับภาพอ้างอิง
   function poseExact(uid, slug, id) {
     if (!slug || toSlug(slug) !== slug) return null;
@@ -186,43 +254,6 @@ export function registerDrama(app, { q, auth, wrap, log, DATA_DIR, drive }) {
     const f = poseFile(uid, slug, p); if (!fs.existsSync(f)) return null;
     return { file: f, name: poseNames(slug, m.poses)[p.id], sub: `char/${slug}`, id: p.id };
   }
-  app.get('/api/drama/locs', auth, admin(async (req, res) => { res.json({ items: locList(req.uid).map(locView) }); }));
-  app.get('/api/drama/locs/:slug/:img', auth, admin(async (req, res) => {
-    const slug = toSlug(req.params.slug); const m = lmeta(req.uid, slug); const im = m.imgs.find((x) => x.id === req.params.img);
-    const f = im && locFile(req.uid, slug, im);
-    if (!f || !fs.existsSync(f)) return res.status(404).json({ error: 'ไม่พบภาพ' });
-    res.setHeader('content-type', MIME[im.ext] || 'image/png'); res.setHeader('cache-control', 'private, max-age=86400'); fs.createReadStream(f).pipe(res);
-  }));
-  // เพิ่มภาพฉาก: อัปไฟล์ (img) · จากผลงาน ComfyUI (job + f)
-  app.post('/api/drama/locs/:slug/imgs', auth, up.single('img'), admin(async (req, res) => {
-    const tmp = req.file?.path;
-    try {
-      const slug = toSlug(req.params.slug);
-      if (!slug || slug !== String(req.params.slug)) return res.status(400).json({ error: 'ชื่ออังกฤษของฉากใช้ได้แค่ a-z 0-9 และ - เช่น boy-room' });
-      const b = req.body || {}; let src = null, ext = '.png';
-      if (req.file) { if (!IMG_EXT[req.file.mimetype]) return res.status(400).json({ error: 'ใช้ไฟล์ภาพ PNG / JPG / WEBP' }); src = req.file.path; ext = IMG_EXT[req.file.mimetype]; }
-      else if (b.job) {
-        const j = /^[\w-]{4,40}$/.test(b.job) ? readJ(path.join(DATA_DIR, 'comfy', 'jobs', `${b.job}.json`)) : null;
-        const o = j && (j.outputs || []).find((x) => x.f === b.f && x.kind === 'image');
-        const f = o && path.join(DATA_DIR, 'comfy', 'out', j.id, o.f);
-        if (!f || !fs.existsSync(f)) return res.status(404).json({ error: 'ไม่พบภาพในงาน ComfyUI (หมดอายุ?)' });
-        src = f; ext = (path.extname(f) || '.png').toLowerCase();
-      } else return res.status(400).json({ error: 'เลือกภาพก่อน' });
-      if (!MIME[ext] || !/^image\//.test(MIME[ext])) ext = '.png';
-      const m = lmeta(req.uid, slug); if (b.name) m.name = clean(b.name, 40);
-      if (m.imgs.length >= 60) return res.status(400).json({ error: 'ฉากนี้มีครบ 60 ภาพแล้ว ลบภาพที่ไม่ใช้ก่อน' });
-      const im = { id: crypto.randomBytes(4).toString('hex'), ext, at: Date.now() };
-      fs.mkdirSync(lDir(req.uid, slug), { recursive: true }); fs.copyFileSync(src, locFile(req.uid, slug, im));
-      m.imgs.push(im); saveLmeta(req.uid, m); touch(req.uid);
-      res.json({ loc: locView(m), img: im.id });
-    } finally { if (tmp) fs.rm(tmp, { force: true }, () => {}); }
-  }));
-  app.delete('/api/drama/locs/:slug/imgs/:img', auth, admin(async (req, res) => {
-    const slug = toSlug(req.params.slug); const m = lmeta(req.uid, slug); const im = m.imgs.find((x) => x.id === req.params.img);
-    if (im) { fs.rmSync(locFile(req.uid, slug, im), { force: true }); m.imgs = m.imgs.filter((x) => x !== im); saveLmeta(req.uid, m); touch(req.uid); }
-    res.json({ loc: locView(m) });
-  }));
-
   // ---------- Google Drive ----------
   const G = 'https://www.googleapis.com';
   const gfetch = async (at, url, init = {}) => {
@@ -265,7 +296,8 @@ export function registerDrama(app, { q, auth, wrap, log, DATA_DIR, drive }) {
     const want = new Map(); const warn = [];
     const chars = charList(uid);
     for (const m of chars) { const names = poseNames(m.slug, m.poses); for (const p of m.poses) want.set(`pose:${m.slug}:${p.id}`, { dir: `char/${m.slug}`, name: names[p.id], ver: String(p.at), load: () => { const f = poseFile(uid, m.slug, p); return fs.existsSync(f) ? fs.readFileSync(f) : null; } }); }
-    for (const m of locList(uid)) { const names = locNames(m.slug, m.imgs); for (const im of m.imgs) want.set(`loc:${m.slug}:${im.id}`, { dir: `loc/${m.slug}`, name: names[im.id], ver: String(im.at), load: () => { const f = locFile(uid, m.slug, im); return fs.existsSync(f) ? fs.readFileSync(f) : null; } }); }
+    await LOC.want(uid, want);
+    await PROP.want(uid, want, async (u) => (await propItems(u)).filter((p) => p.pitch || Object.values(p.links).some(Boolean)).map((p) => ({ slug: p.slug, name: 'links.txt', text: propLinksText(p) })));
     const its = (await q("SELECT id, title, data FROM prompt_items WHERE user_id=$1 AND kind='script' ORDER BY id", [uid])).rows;
     const taken = new Map();
     for (const it of its) {
@@ -372,5 +404,5 @@ export function registerDrama(app, { q, auth, wrap, log, DATA_DIR, drive }) {
   }));
   app.post('/api/drama/sync', auth, admin(async (req, res) => { touch(req.uid, 500); res.json({ ok: true }); }));
 
-  return { touch, poseFor, poseExact, locFor, charList, locList, importPose };
+  return { touch, poseFor, poseExact, locFor, propFor, charList, locList, importPose };
 }

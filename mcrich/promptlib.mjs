@@ -1,5 +1,5 @@
 // คลังพรอมต์ (Prompt Studio): โฟลเดอร์ต่อเรื่อง → รายการตามหมวด (ฉาก/ตัวละคร/…) · เปิดกลับมาใช้ซ้ำได้
-export const PLIB_KINDS = ['script', 'story', 'scene', 'char', 'vehicle', 'tool', 'weapon', 'household'];
+export const PLIB_KINDS = ['script', 'story', 'scene', 'char', 'prop', 'vehicle', 'tool', 'weapon', 'household'];
 const clean = (v, n) => String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
 
 export function registerPromptLib(app, { q, auth, wrap, onScript }) {

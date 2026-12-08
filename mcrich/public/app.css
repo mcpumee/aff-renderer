@@ -448,3 +448,17 @@ nav.tab.hide { transform: translateY(calc(100% + 30px)); }
 .ig-seed input { max-width: 220px; }
 .ig-img .btn { width: 100%; }
 .ig-warn { font-size: 13.5px; line-height: 1.6; padding: 8px 10px; border-radius: 10px; background: var(--warn-bg); color: var(--warn); flex-shrink: 0; }
+/* 📦 คลังสินค้า */
+.pr-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+.pr-card { display: flex; flex-direction: column; gap: 6px; background: var(--s2); border: 1px solid var(--line); border-radius: 14px; padding: 8px; min-width: 0; }
+.pr-card b { font-size: 14px; overflow-wrap: anywhere; }
+.pr-img { display: flex; align-items: center; justify-content: center; aspect-ratio: 1; border-radius: 10px; overflow: hidden; background: #fff; color: var(--muted); font-size: 12px; text-decoration: none; }
+.pr-img img { width: 100%; height: 100%; object-fit: contain; }
+.pr-badges { display: flex; flex-wrap: wrap; gap: 4px; }
+.pr-badges span { font-size: 11px; padding: 2px 7px; border-radius: 999px; background: var(--s3); }
+.pr-photos { display: flex; flex-wrap: wrap; gap: 10px; }
+.pr-ph { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 104px; }
+.pr-ph img { width: 104px; height: 104px; object-fit: contain; background: #fff; border-radius: 10px; border: 1px solid var(--line); }
+.pr-ph.pending img { border: 2px dashed var(--lime-line); opacity: .85; }
+.pr-add { display: flex; flex-direction: column; align-items: center; justify-content: center; width: 104px; height: 104px; border: 2px dashed var(--line); border-radius: 10px; font-size: 26px; color: var(--muted); cursor: pointer; }
+.pr-add span { font-size: 12px; }

@@ -1900,6 +1900,78 @@ function psWriteForm() {
     <section style="display:flex;flex-direction:column;gap:8px"><h2>สไตล์ภาพ</h2>${ch('style', PSW_STYLE)}</section>
     <section style="display:flex;flex-direction:column;gap:8px"><h2>สัดส่วนภาพ</h2>${ch('ratio', [['9:16', '9:16 แนวตั้ง'], ['16:9', '16:9 แนวนอน'], ['1:1', '1:1 จัตุรัส']])}</section>`;
 }
+// ===== 🎬 สร้างฉาก → ส่งสร้างภาพฉากเข้าคิว pod (Qwen) · เสร็จแล้วเก็บเข้าคลังฉาก → Drive loc/<slug>/ =====
+let PSP = { pick: { bg: true }, txt: {}, custom: '', useRef: false, ratio: '', count: 1, slug: '', name: '', confirm: false, jobs: [], locs: null, busy: false };
+let PSP_POLL = 0;
+const psPodOpts = (r) => (r ? [['bg', '🏞️ ฉากเปล่า ไม่มีคน (แนะนำเก็บเข้าคลังฉาก)', r.production?.background_only], ['master', '01 Master Positive', r.prompts?.master_positive], ['recon', 'Scene Reconstruction', r.production?.scene_reconstruction], ['var', 'Scene Variation', r.production?.scene_variation]] : []).filter(([, , v]) => String(v || '').trim());
+const psPodFinal = (r) => [...psPodOpts(r).filter(([k]) => PSP.pick[k]).map(([k, l, v]) => ({ k, label: l.replace(/^\S+ /, ''), text: PSP.txt[k] ?? v })), ...(PSP.custom.trim() ? [{ k: 'custom', label: 'พรอมต์ที่เขียนเอง', text: PSP.custom }] : [])].filter((p) => p.text.trim());
+function psPodHtml(r) {
+  const opts = psPodOpts(r); const fin = psPodFinal(r); const locs = PSP.locs || [];
+  const ratio = PSP.ratio || (IG_RATIO.some(([v]) => v === (PS.W?.ratio || r?.technical?.aspect_ratio)) ? (PS.W?.ratio || r.technical.aspect_ratio) : '9:16');
+  const slugOk = /^[a-z0-9][a-z0-9-]{0,39}$/.test(PSP.slug); const exist = locs.find((m) => m.slug === PSP.slug);
+  const n = fin.length * PSP.count;
+  return `<section class="card" style="gap:10px" id="pspod"><b>🖥️ ส่งสร้างภาพฉากเข้าคิว pod <span class="muted" style="font-weight:400;font-size:13px">Qwen Image · เสร็จแล้วเก็บเข้าคลังฉาก + Drive</span></b>
+    ${opts.length ? `<span class="ig-cap">พรอมต์จากผล AI (เลือกได้หลายอัน · แก้ได้ทุกตัวอักษร ส่งตามที่เห็น)</span>
+      ${opts.map(([k, l, v]) => `<div style="display:flex;flex-direction:column;gap:4px"><label style="display:flex;gap:8px;align-items:center;font-size:14px"><input type="checkbox" data-ppk="${k}" ${PSP.pick[k] ? 'checked' : ''}> ${esc(l)}</label>
+        ${PSP.pick[k] ? `<textarea rows="4" class="ig-ta" data-ppt="${k}" style="font-size:12px">${esc(PSP.txt[k] ?? v)}</textarea>` : ''}</div>`).join('')}` : '<span class="muted" style="font-size:13px">ยังไม่มีผล AI · กดสร้างพรอมต์ด้านบน หรือเขียนพรอมต์เองด้านล่าง</span>'}
+    <label class="f" for="ppc">✍️ พรอมต์ที่เขียนเอง (ไม่บังคับ · อังกฤษ)<textarea id="ppc" rows="3" class="ig-ta" style="font-size:12px" placeholder="เช่น Empty modern office at night, rain on windows, no people">${esc(PSP.custom)}</textarea></label>
+    ${PS.mode === 'image' && PS.file ? `<label style="display:flex;gap:8px;align-items:center;font-size:14px"><input type="checkbox" id="ppref" ${PSP.useRef ? 'checked' : ''}> ใช้ภาพต้นฉบับเป็นภาพอ้างอิง (image1) <span class="muted" style="font-size:12px">ได้ฉากหน้าตาใกล้ภาพเดิม</span></label>` : ''}
+    <span class="ig-cap">สัดส่วน</span><div class="chips">${IG_RATIO.map(([v, l]) => `<button type="button" class="chip" data-ppr="${v}" aria-pressed="${ratio === v}">${l}</button>`).join('')}</div>
+    <span class="ig-cap">จำนวนภาพต่อพรอมต์</span><div class="chips">${[1, 2, 3, 4].map((x) => `<button type="button" class="chip" data-ppn="${x}" aria-pressed="${PSP.count === x}">${x}</button>`).join('')}</div>
+    <span class="ig-cap">🏞️ เก็บเข้าคลังฉาก (ขึ้น Drive loc/ชื่อ/ เรียกใช้ในบทและ 🎨 ได้)</span>
+    ${locs.length ? `<select id="pploc"><option value="">— ฉากใหม่ —</option>${locs.map((m) => `<option value="${esc(m.slug)}"${m.slug === PSP.slug ? ' selected' : ''}>${esc(m.name || m.slug)} (${esc(m.slug)} · ${m.imgs.length} ภาพ)</option>`).join('')}</select>` : ''}
+    ${exist ? '' : `<div class="grid2"><label class="f" for="ppslug">ชื่ออังกฤษ (ชื่อไฟล์)<input id="ppslug" type="text" maxlength="40" value="${esc(PSP.slug)}" placeholder="etech-office" autocapitalize="off"></label><label class="f" for="ppname">ชื่อไทย<input id="ppname" type="text" maxlength="40" value="${esc(PSP.name)}" placeholder="ออฟฟิศ E-tech"></label></div>`}
+    ${PSP.slug && !slugOk ? '<span class="ig-warn">ชื่ออังกฤษใช้ได้แค่ a-z 0-9 และ - (ขึ้นต้นด้วยตัวอักษรหรือตัวเลข)</span>' : ''}
+    ${PSP.confirm ? `<div class="card" style="gap:6px;background:var(--s2);padding:10px"><b>ยืนยันส่ง ${fin.length} พรอมต์ × ${PSP.count} ภาพ = ${n} ภาพ · ${ratio}${PSP.useRef && PS.file ? ' · มีภาพอ้างอิง' : ''}</b>
+        <span style="font-size:13px">เก็บเข้า 🏞️ ${esc(exist?.name || PSP.name || PSP.slug)} (${esc(PSP.slug)})</span>
+        ${fin.map((p, i) => `<div style="font-size:12px;white-space:pre-wrap;background:var(--s3);border-radius:8px;padding:6px"><b>${i + 1}. ${esc(p.label)}</b>\n${esc(p.text)}${/\[describe/i.test(p.text) ? '\n<span class="ig-warn">⚠️ ยังมีช่อง [describe…] ที่ยังไม่ได้แก้</span>' : ''}</div>`).join('')}
+        <div class="grid2"><button type="button" class="btn ghost" id="ppno">ยกเลิก</button><button type="button" class="btn" id="ppok" ${PSP.busy ? 'disabled' : ''}>${PSP.busy ? 'กำลังส่ง…' : '✅ ยืนยันส่ง'}</button></div></div>`
+      : `<button type="button" class="btn" id="ppgo" ${fin.length && slugOk ? '' : 'disabled'}>🚀 ส่งเข้าคิว pod (${n} ภาพ)</button>`}
+    ${PSP.jobs.length ? `<div style="display:flex;flex-direction:column;gap:8px">${PSP.jobs.map((j) => `<div style="display:flex;flex-direction:column;gap:4px"><span style="font-size:13px"><b>${esc(j.label || '')}</b> · ${cfStatus(j)}${j.kept > 0 ? ` · ✅ เก็บเข้าคลังฉาก ${esc(j.ref?.keep?.slug || '')} แล้ว ${j.kept} ภาพ` : ''}</span>
+        ${j.status === 'done' ? `<div class="ig-row">${(j.outputs || []).filter((o) => o.kind === 'image').map((o) => `<a href="api/comfy/out/${j.id}/${o.f}" target="_blank" rel="noopener"><img src="api/comfy/out/${j.id}/${o.f}" alt="" loading="lazy" style="width:96px;height:auto;border-radius:8px"></a>`).join('')}</div>` : ''}</div>`).join('')}</div>` : ''}
+  </section>`;
+}
+// เก็บค่าที่พิมพ์ค้างไว้ก่อนวาดหน้าใหม่ทุกครั้ง (โหลดคลังฉาก/อัปเดตสถานะงานจะวาดใหม่)
+function psPodKeep() { if (!$('#pspod')) return; app.querySelectorAll('[data-ppt]').forEach((t) => { PSP.txt[t.dataset.ppt] = t.value; }); const c = $('#ppc'); if (c) PSP.custom = c.value; const s = $('#ppslug'); if (s) PSP.slug = s.value.trim().toLowerCase(); const nm = $('#ppname'); if (nm) PSP.name = nm.value.trim(); const n = $('#psn'); if (n) PS.note = n.value; }
+function psPodBind(r) {
+  if (!$('#pspod')) return;
+  const keepTxt = psPodKeep;
+  const redraw = () => { keepTxt(); const y = scrollY; promptsView(); scrollTo(0, y); };
+  app.querySelectorAll('[data-ppk]').forEach((b) => b.onchange = () => { PSP.pick[b.dataset.ppk] = b.checked; PSP.confirm = false; redraw(); });
+  app.querySelectorAll('[data-ppr]').forEach((b) => b.onclick = () => { PSP.ratio = b.dataset.ppr; redraw(); });
+  app.querySelectorAll('[data-ppn]').forEach((b) => b.onclick = () => { PSP.count = Number(b.dataset.ppn); redraw(); });
+  const rf = $('#ppref'); if (rf) rf.onchange = () => { PSP.useRef = rf.checked; redraw(); };
+  const ls = $('#pploc'); if (ls) ls.onchange = () => { PSP.slug = ls.value; PSP.name = ''; redraw(); };
+  // พิมพ์แล้วไม่วาดหน้าใหม่ (กันช่องที่กำลังแตะหาย) · อัปเดตปุ่มส่งในที่
+  const sync = () => { keepTxt(); const b = $('#ppgo'); if (!b) return; const n = psPodFinal(r).length; const ok = n && /^[a-z0-9][a-z0-9-]{0,39}$/.test(PSP.slug); b.disabled = !ok; b.textContent = `🚀 ส่งเข้าคิว pod (${n * PSP.count} ภาพ)`; };
+  for (const id of ['#ppslug', '#ppc', '#ppname']) { const e = $(id); if (e) e.oninput = sync; }
+  app.querySelectorAll('[data-ppt]').forEach((t) => t.oninput = sync);
+  const go = $('#ppgo'); if (go) go.onclick = () => { keepTxt(); if (!psPodFinal(r).length) return toast('เลือกหรือเขียนพรอมต์ก่อน'); if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(PSP.slug)) return toast('ตั้งชื่ออังกฤษของฉากก่อน'); PSP.confirm = true; redraw(); };
+  const no = $('#ppno'); if (no) no.onclick = () => { PSP.confirm = false; redraw(); };
+  const ok = $('#ppok'); if (ok) ok.onclick = async () => {
+    keepTxt(); const fin = psPodFinal(r); PSP.busy = true; redraw();
+    try {
+      const ratio = PSP.ratio || (IG_RATIO.some(([v]) => v === (PS.W?.ratio || r?.technical?.aspect_ratio)) ? (PS.W?.ratio || r.technical.aspect_ratio) : '9:16');
+      const fd = new FormData(); const ref = PSP.useRef && PS.mode === 'image' && PS.file;
+      fd.append('data', JSON.stringify({ prompts: fin.map((p) => ({ text: p.text, label: `🏞️ ${PSP.slug} · ${p.label}`.slice(0, 80), hint: 'scene' })), refs: ref ? [{ t: 'up', key: 'src' }] : [], ratio, count: PSP.count, keep: { t: 'loc', slug: PSP.slug, name: PSP.name }, src: 'scene-page' }));
+      if (ref) fd.append('ref_src', PS.file);
+      const x = await api('api/comfy/imagine', { method: 'POST', body: fd });
+      PSP.jobs = [...x.jobs, ...PSP.jobs].slice(0, 12); PSP.confirm = false;
+      toast(x.jobs.some((j) => j.status === 'waiting') ? `เข้าคิวแล้ว ${x.jobs.length} งาน · pod ปิดอยู่ จะส่งเองเมื่อเปิด` : `ส่งเข้าคิว pod แล้ว ${x.jobs.length} งาน · เสร็จแล้วเก็บเข้าคลังฉากเอง`);
+    } catch (e) { toast(e.message); }
+    PSP.busy = false; if (location.hash.startsWith('#prompts') && (PS.tab || 'scene') === 'scene') redraw(); psPodPoll();
+  };
+}
+async function psPodPoll() {
+  clearTimeout(PSP_POLL);
+  const act = PSP.jobs.filter((j) => ['waiting', 'queued', 'running'].includes(j.status) || (j.status === 'done' && j.ref?.keep && !j.kept));
+  if (!act.length || !location.hash.startsWith('#prompts') || PS.tab !== 'scene') return;
+  try { const x = await api(`api/comfy/jobs?ids=${act.map((j) => j.id).join(',')}`); const before = JSON.stringify(act.map((j) => [j.status, j.kept]));
+    for (const j of x.items) { const i = PSP.jobs.findIndex((k) => k.id === j.id); if (i >= 0) PSP.jobs[i] = j; }
+    if (JSON.stringify(x.items.map((j) => [j.status, j.kept])) !== before && !document.activeElement?.matches?.('textarea,input')) { if (x.items.some((j) => j.kept > 0)) PSP.locs = null; psPodKeep(); const y = scrollY; promptsView(); scrollTo(0, y); }
+  } catch {}
+  PSP_POLL = setTimeout(psPodPoll, 8000);
+}
 function promptsView(qs) {
   // โหลดสิทธิ์แอดมินก่อน เพื่อให้แท็บ 🖥️ ComfyUI ขึ้นตั้งแต่เปิด Prompt Studio
   if (!SCV) return scVoiceInit().then(() => promptsView(qs));
@@ -1912,6 +1984,7 @@ function promptsView(qs) {
   if (PS.tab === 'script') return (q.get('id') ? scriptEdit(q.get('id'), q.get('ep'), q.get('sc'), q.get('sub')) : scriptList()).catch((e) => toast(e.message));
   if (PS.tab === 'char') { PS_TOCHAR = true; PS.tab = 'scene'; return go('avatars?from=prompts'); }
   const r = PS.res;
+  if (SCV?.admin && !PSP.locs) { PSP.locs = []; api('api/drama/locs').then((x) => { PSP.locs = x.items; if (location.hash.startsWith('#prompts') && PS.tab === 'scene') { psPodKeep(); const y = scrollY; promptsView(); scrollTo(0, y); } }).catch(() => {}); }
   const chips = (k, opts) => `<div class="chips">${opts.map(([v, l]) => `<button type="button" class="chip" data-ps="${k}" data-v="${v}" aria-pressed="${PS[k] === v}">${l}</button>`).join('')}</div>`;
   const items = r ? psItems(r) : [];
   app.innerHTML = `${topbar('Prompt Studio', 'home')}<main>
@@ -1932,7 +2005,9 @@ function promptsView(qs) {
       <button type="button" class="btn" id="pssave">📁 บันทึกลงโฟลเดอร์</button>
       ${items.map(([l, v], i) => `<div class="card" style="padding:12px;gap:6px;background:var(--s2)"><div class="row between"><b style="font-size:14px">${esc(l)}</b>${PS.rtab === 'analysis' ? '' : `<button type="button" class="btn ghost sm" data-pc="${i}">คัดลอก</button>`}</div><div style="white-space:pre-wrap;font-size:13px;line-height:1.5;${PS.rtab === 'analysis' ? '' : 'font-family:ui-monospace,monospace;'}${PS.rtab === 'json' ? 'max-height:420px;overflow:auto;' : ''}">${esc(v)}</div></div>`).join('')}
     </section>` : ''}
+    ${SCV?.admin ? psPodHtml(r) : ''}
   </main>${nav('profile')}`;
+  psPodBind(r); if (PSP.jobs.length) psPodPoll();
   app.querySelectorAll('[data-mode]').forEach((b) => b.onclick = () => { PS.note = $('#psn').value; PS.mode = b.dataset.mode; promptsView(); });
   app.querySelectorAll('[data-wsel]').forEach((e) => e.onchange = () => { const k = e.dataset.wsel; PS.note = $('#psn').value; if (e.value === '__o') { PS.WO[k] = true; PS.W[k] = ''; } else { PS.WO[k] = false; PS.W[k] = e.value; } promptsView(); if (e.value === '__o') setTimeout(() => $(`#pw-${k}`)?.focus(), 30); });
   app.querySelectorAll('[data-wtx]').forEach((e) => e.oninput = () => { PS.W[e.dataset.wtx] = e.value; });

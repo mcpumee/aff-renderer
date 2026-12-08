@@ -121,7 +121,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama }) {
   const wfList = () => fs.readdirSync(WF).filter((f) => f.endsWith('.json')).map((f) => readJ(path.join(WF, f))).filter(Boolean).sort((a, b) => b.at - a.at);
   const wfGet = (id) => (/^[\w-]{4,40}$/.test(id || '') ? readJ(path.join(WF, `${id}.json`)) : null);
   const jobGet = (id) => (/^[\w-]{4,40}$/.test(id || '') ? readJ(path.join(JOBS, `${id}.json`)) : null);
-  const jobView = (j) => j && ({ chained: j.chained || '', chainErr: j.chainErr || '', id: j.id, wf: j.wf, wfName: j.wfName, status: j.status, error: j.error, at: j.at, done: j.done, outputs: j.outputs || [], ref: j.ref || null, queue: j.queue ?? null, label: j.label || '', code: j.code || '', why: j.status === 'waiting' ? j.why || '' : '', made: j.made || j.at });
+  const jobView = (j) => j && ({ kept: j.kept || 0, chained: j.chained || '', chainErr: j.chainErr || '', id: j.id, wf: j.wf, wfName: j.wfName, status: j.status, error: j.error, at: j.at, done: j.done, outputs: j.outputs || [], ref: j.ref || null, queue: j.queue ?? null, label: j.label || '', code: j.code || '', why: j.status === 'waiting' ? j.why || '' : '', made: j.made || j.at });
 
   // ---- ตั้งค่า / ทดสอบ ----
   app.get('/api/comfy/config', auth, admin(async (_req, res) => {
@@ -410,6 +410,9 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama }) {
       if (prompts.length > 8) return res.status(400).json({ error: 'ส่งได้ครั้งละไม่เกิน 8 พรอมต์' });
       const ratio = IMG_SIZES[b.ratio] ? b.ratio : '9:16';
       const count = Math.max(1, Math.min(4, Math.round(Number(b.count) || 1)));
+      // เก็บผลเข้าคลังฉากอัตโนมัติเมื่อเสร็จ (หน้า 🎬 สร้างฉาก) → ขึ้น Drive loc/<slug>/
+      const keep = b.keep && typeof b.keep === 'object' && b.keep.t === 'loc' && /^[a-z0-9][a-z0-9-]{0,39}$/.test(String(b.keep.slug || '')) ? { t: 'loc', slug: String(b.keep.slug), name: clean(b.keep.name, 40) } : null;
+      if (b.keep && !keep) return res.status(400).json({ error: 'ชื่ออังกฤษของฉากใช้ได้แค่ a-z 0-9 และ - เช่น boy-room' });
       const lock = b.seed !== undefined && b.seed !== null && b.seed !== '' && Number.isFinite(Number(b.seed)) ? Math.max(0, Math.min(2 ** 48, Math.floor(Number(b.seed)))) : null;
       const refsIn = (Array.isArray(b.refs) ? b.refs : []).slice(0, 4);
       // ภาพอ้างอิง → ไฟล์บนเซิร์ฟเวอร์
@@ -429,7 +432,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama }) {
         const seed = lock ?? Math.floor(Math.random() * 2 ** 48);
         const api = qwenGraph({ prompt: p.text, refs: names, ratio, batch: count, seed, prefix: `mcrich/img/${day}/${String(p.hint || 'img').replace(/[^\w-]/g, '') || 'img'}` });
         const w = { id: 'imagine', name: '🎨 สร้างภาพ (Qwen Image 2.1)', api, inputs: [] };
-        jobs.push(await submitOrWait({ w, uploads, ref: { kind: 'imagine', hint: p.hint, prompt: p.text.slice(0, 4000), refs: refs.map((r) => r.label), ratio, count, seed, src: clean(b.src, 80), ...(p.ctx ? { ctx: p.ctx } : {}) }, label: p.label || clean(p.text, 50), uid: req.uid }));
+        jobs.push(await submitOrWait({ w, uploads, ref: { kind: 'imagine', hint: p.hint, prompt: p.text.slice(0, 4000), refs: refs.map((r) => r.label), ratio, count, seed, src: clean(b.src, 80), ...(p.ctx ? { ctx: p.ctx } : {}), ...(keep ? { keep } : {}) }, label: p.label || clean(p.text, 50), uid: req.uid }));
       }
       res.json({ jobs: jobs.map(jobView) });
     } catch (e) { res.status(502).json({ error: e.message }); }
@@ -501,6 +504,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama }) {
             j.status = j.outputs.length ? 'done' : 'error'; if (!j.outputs.length) j.error = 'รันเสร็จแต่ไม่มีไฟล์ผลลัพธ์ (มีโหนด Save/Video Combine ไหม)';
             j.done = Date.now();
             if (j.status === 'done' && j.uid && j.ref) drama?.touch(j.uid); // คลิปพูดเสร็จ → ส่งเข้า Drive
+            if (j.status === 'done' && j.ref?.keep?.t === 'loc' && !j.kept) { let n = 0; for (const o of j.outputs || []) if (o.kind === 'image' && drama?.locKeep?.(j.uid, j.ref.keep.slug, j, o.f, j.ref.keep.name)) n++; j.kept = n || -1; }
             if (j.status === 'done' && j.ref?.chain === 'talk' && !j.chained) { try { j.chained = (await chainTalk(j)).id; } catch (e) { j.chainErr = clean(e.message, 200); log('comfy chain', j.id, j.chainErr); } }
           }
           writeJ(path.join(JOBS, `${j.id}.json`), j);

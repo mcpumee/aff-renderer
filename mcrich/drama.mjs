@@ -229,11 +229,24 @@ export function registerDrama(app, { q, auth, wrap, log, DATA_DIR, drive }) {
       for (const m of list(uid)) { const names = locNames(m.slug, m.imgs); for (const im of m.imgs) w.set(`${drive}:${m.slug}:${im.id}`, { dir: `${drive}/${m.slug}`, name: names[im.id], ver: String(im.at), load: () => { const f = file(uid, m.slug, im); return fs.existsSync(f) ? fs.readFileSync(f) : null; } }); }
       for (const x of (await extra?.(uid)) || []) { const buf = Buffer.from(x.text, 'utf8'); w.set(`${drive}:${x.slug}:${x.name}`, { dir: `${drive}/${x.slug}`, name: x.name, ver: crypto.createHash('md5').update(buf).digest('hex').slice(0, 12), load: () => buf }); }
     };
-    return { list, view, forRef, want };
+    // เก็บภาพจากผลงาน ComfyUI เข้าคลังเอง (งานที่ส่งพร้อม "เก็บเข้าคลังฉาก") · กันซ้ำตาม job+f
+    function keepJob(uid, slug, j, f, name = '') {
+      slug = toSlug(slug); if (!slug) return null;
+      const o = (j.outputs || []).find((x) => x.f === f && x.kind === 'image'); const src = o && path.join(DATA_DIR, 'comfy', 'out', j.id, o.f);
+      if (!src || !fs.existsSync(src)) return null;
+      const m = meta(uid, slug); if (name && !m.name) m.name = clean(name, 40);
+      if (m.imgs.some((x) => x.src === `${j.id}/${f}`)) return null; if (m.imgs.length >= max) return null;
+      const ext = MIME[(path.extname(src) || '.png').toLowerCase()] ? (path.extname(src) || '.png').toLowerCase() : '.png';
+      const im = { id: crypto.randomBytes(4).toString('hex'), ext, at: Date.now(), src: `${j.id}/${f}` };
+      fs.mkdirSync(sDir(uid, slug), { recursive: true }); fs.copyFileSync(src, file(uid, slug, im));
+      m.imgs.push(im); save(uid, m); return im.id;
+    }
+    return { list, view, forRef, want, keepJob };
   }
   const LOC = imgLib({ dir: 'locs', route: 'locs', drive: 'loc', what: 'ฉาก' });
   const PROP = imgLib({ dir: 'props', route: 'props', drive: 'prop', what: 'สินค้า' });
   const locFor = LOC.forRef; const locList = LOC.list; const propFor = PROP.forRef;
+  const locKeep = (uid, slug, j, f, name) => { const id = LOC.keepJob(uid, slug, j, f, name); if (id) touch(uid); return id; };
   // ข้อมูลสินค้า (ชื่อ ลิงก์ จุดขาย วิธีใช้ โฟลเดอร์) อยู่ในคลังพรอมต์หมวด prop · ภาพอยู่ในคลังภาพ prop/<slug>
   const LINKS = ['shopee', 'tiktok', 'lazada', 'facebook', 'google'];
   async function propItems(uid) {
@@ -408,5 +421,5 @@ export function registerDrama(app, { q, auth, wrap, log, DATA_DIR, drive }) {
   }));
   app.post('/api/drama/sync', auth, admin(async (req, res) => { touch(req.uid, 500); res.json({ ok: true }); }));
 
-  return { touch, poseFor, poseExact, locFor, propFor, charList, locList, importPose };
+  return { touch, poseFor, poseExact, locFor, propFor, charList, locList, importPose, locKeep };
 }

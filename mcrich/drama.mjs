@@ -11,6 +11,7 @@ import crypto from 'node:crypto';
 import multer from 'multer';
 import { speedFile, lineSpeed } from './scriptvoice.mjs';
 const ASM = { m: null }; // ตัวต่อคลิป (assemble.mjs) ผูกทีหลัง
+const EXTRA = []; // แหล่งไฟล์เพิ่มเติมที่ต้องขึ้น Drive (เช่น review/ ของ 🧑‍🎤 รีวิวอวตาร): fn(uid, want)
 
 // ---------- ชื่อไฟล์ (ฟังก์ชันล้วน ทดสอบได้) ----------
 export const p2 = (n) => String(n).padStart(2, '0');
@@ -369,6 +370,7 @@ export function registerDrama(app, { q, auth, wrap, log, DATA_DIR, drive }) {
         want.set(`ept:${it.id}:${E.id}`, { dir: ep.dir, name: 'script.txt', ver: h(tx), load: () => tx });
       }
     }
+    for (const fn of EXTRA) { try { await fn(uid, want); } catch (e) { warn.push(`ไฟล์เพิ่มเติม: ${String(e.message).slice(0, 120)}`); } }
     return { want, warn };
   }
 
@@ -431,5 +433,5 @@ export function registerDrama(app, { q, auth, wrap, log, DATA_DIR, drive }) {
   }));
   app.post('/api/drama/sync', auth, admin(async (req, res) => { touch(req.uid, 500); res.json({ ok: true }); }));
 
-  return { touch, poseFor, poseExact, locFor, propFor, charList, locList, importPose, locKeep, setAssemble: (m) => { ASM.m = m; } };
+  return { touch, poseFor, poseExact, locFor, propFor, charList, locList, importPose, locKeep, setAssemble: (m) => { ASM.m = m; }, addSource: (fn) => EXTRA.push(fn) };
 }

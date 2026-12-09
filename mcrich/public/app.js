@@ -445,7 +445,7 @@ function psItems(r) {
 }
 // เมนู Studio: แถวเดียว เลื่อนซ้าย-ขวา ติดใต้แถบบน · เรียงตามลำดับงาน
 const PS_TABS = (cur) => {
-  const tabs = [...(SCV?.admin ? [['board', 'บอร์ดผลิต', '#prompts?tab=board']] : []), ['scene', 'สร้างฉาก', '#prompts?tab=scene'], ['char', 'สร้างตัวละคร', '#prompts?tab=char'], ...(SCV?.admin ? [['prop', 'สร้างสินค้า', '#prompts?tab=prop'], ['img', 'สร้างภาพ', '#prompts?tab=img']] : []), ['script', 'บทละคร', '#prompts?tab=script'], ['story', 'เขียนเรื่อง', '#prompts?tab=story'], ['lib', 'โฟลเดอร์', '#prompts?tab=lib'], ...(SCV?.admin ? [['comfy', 'ComfyUI', '#prompts?tab=comfy']] : [])];
+  const tabs = [...(SCV?.admin ? [['board', 'บอร์ดผลิต', '#prompts?tab=board']] : []), ['scene', 'สร้างฉาก', '#prompts?tab=scene'], ['char', 'สร้างตัวละคร', '#prompts?tab=char'], ...(SCV?.admin ? [['prop', 'สร้างสินค้า', '#prompts?tab=prop'], ['img', 'สร้างภาพ', '#prompts?tab=img'], ['avatar', 'รีวิวอวตาร', '#prompts?tab=avatar']] : []), ['script', 'บทละคร', '#prompts?tab=script'], ['story', 'เขียนเรื่อง', '#prompts?tab=story'], ['lib', 'โฟลเดอร์', '#prompts?tab=lib'], ...(SCV?.admin ? [['comfy', 'ComfyUI', '#prompts?tab=comfy']] : [])];
   setTimeout(() => { const a = document.querySelector('.ps-nav [aria-current="page"]'); const n = a?.parentElement; if (a && n) n.scrollLeft = a.offsetLeft - (n.clientWidth - a.offsetWidth) / 2; }, 0);
   return `<nav class="ps-nav" aria-label="เมนู Studio">${tabs.map(([k, l, h]) => `<a href="${h}"${cur === k ? ' aria-current="page"' : ''}>${l}</a>`).join('')}</nav>`;
 };
@@ -1990,6 +1990,122 @@ function psWriteForm() {
     <section style="display:flex;flex-direction:column;gap:8px"><h2>สไตล์ภาพ</h2>${ch('style', PSW_STYLE)}</section>
     <section style="display:flex;flex-direction:column;gap:8px"><h2>สัดส่วนภาพ</h2>${ch('ratio', [['9:16', '9:16 แนวตั้ง'], ['16:9', '16:9 แนวนอน'], ['1:1', '1:1 จัตุรัส']])}</section>`;
 }
+// ---------- 🧑‍🎤 รีวิวอวตาร: คลิปรีวิวที่ถ่ายเอง → อวตาร + ฉากใหม่ (Qwen Edit + Wan Animate บน pod) → ต่อคลิป + เสียง + ซับ → Drive ----------
+const avSure = (b, m) => { if (b.dataset.sure === '1') return true; b.dataset.sure = '1'; b.textContent = m; return false; };
+const AVR = { d: null, avs: [], chars: [], pick: null, open: '', timer: 0 };
+const AVR_STEP = { ref: '① รอเลือกรูปอวตาร', ready: '② พร้อมแปลงคลิป', animate: '② กำลังแปลงบน pod', finish: '③ กำลังต่อคลิป', done: '✅ เสร็จแล้ว', error: '⚠️ มีปัญหา' };
+const AVR_JS = { done: '✅', queued: '⏳', running: '🔄', waiting: '🕒', error: '❌', lost: '❌', new: '·' };
+async function avrView() {
+  await scVoiceInit();
+  if (!SCV?.admin) { app.innerHTML = `${topbar('Prompt Studio', 'home')}<main>${PS_TABS('avatar')}<section class="card"><b>เฉพาะแอดมิน</b></section></main>${nav('profile')}`; return; }
+  const [d, a, c] = await Promise.all([api('api/avr'), api('api/avatars').catch(() => ({ items: [] })), api('api/drama/chars').catch(() => ({ items: [] }))]);
+  AVR.d = d; AVR.avs = a.items || []; AVR.chars = c.items || [];
+  if (!AVR.open && d.items[0]) AVR.open = d.items[0].id;
+  drawAvr(); avrPoll();
+}
+function avrPoll() {
+  clearTimeout(AVR.timer);
+  const live = (AVR.d?.items || []).some((x) => ['animate', 'finish'].includes(x.step) || x.refs.some((r) => ['queued', 'running', 'waiting'].includes(r.status)));
+  if (!live) return;
+  AVR.timer = setTimeout(async () => {
+    if (!location.hash.startsWith('#prompts?tab=avatar') || document.querySelector('#avr textarea:focus, #avr input:focus')) return avrPoll();
+    try { const d = await api('api/avr'); AVR.d = d; drawAvr(); } catch {}
+    avrPoll();
+  }, 8000);
+}
+function avrCard(m) {
+  const wfs = AVR.d.wfs.filter((w) => w.ok); const wfSel = wfs.find((w) => w.id === AVR.d.wf) ? AVR.d.wf : wfs[0]?.id || '';
+  const busyRef = m.refs.some((r) => ['queued', 'running', 'waiting'].includes(r.status));
+  const pr = m.progress; const open = AVR.open === m.id;
+  const voices = [['', 'เสียงจริง (ไม่เปลี่ยน)'], ...AVR.d.voices.map((v) => [v.id, v.label])];
+  return `<details class="cf-fold" data-avopen="${m.id}"${open ? ' open' : ''}><summary><b>${esc(m.title)}</b><span>${AVR_STEP[m.step] || ''}${m.step === 'animate' && pr.n ? ` ${pr.done}/${pr.n}` : ''}</span></summary><section class="card" style="gap:10px">
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;font-size:11px;text-align:center">
+      <div><img src="${m.first}" alt="เฟรมแรก" style="width:100%;aspect-ratio:9/16;object-fit:cover;border-radius:8px;background:#8882">คลิปจริง</div>
+      <div><img src="${m.avatarImg}" alt="อวตาร" style="width:100%;aspect-ratio:9/16;object-fit:cover;border-radius:8px;background:#8882">${esc(m.avatar?.name || 'อวตาร')}</div>
+      <div>${m.refUrl ? `<img src="${m.refUrl}" alt="รูปที่เลือก" style="width:100%;aspect-ratio:9/16;object-fit:cover;border-radius:8px;outline:2px solid var(--accent,#c8f031)">รูปที่เลือก` : '<div style="width:100%;aspect-ratio:9/16;border-radius:8px;border:1px dashed #8886;display:grid;place-items:center">ยังไม่เลือก</div>'}</div>
+    </div>
+    <span class="muted" style="font-size:12px">${m.sec} วิ · ${m.voice ? 'เปลี่ยนเสียง' : 'เสียงจริง'} · ${m.subs ? 'มีซับ' : 'ไม่มีซับ'}${m.music ? ' · มีเพลง' : ''}</span>
+    ${m.error ? `<span style="color:#c33;font-size:13px">⚠️ ${esc(m.error)}</span>` : ''}
+
+    <b style="font-size:14px">① รูปอวตารในฉากใหม่ (Qwen Edit)</b>
+    <span class="muted" style="font-size:12px">image1 = เฟรมแรกของคลิป · image2 = อวตาร · แก้พรอมต์ได้ ส่งตามที่พิมพ์ทุกตัวอักษร (บอกฉากเป็นภาษาอังกฤษ)</span>
+    <textarea rows="6" data-avp="${m.id}">${esc(m.prompt)}</textarea>
+    <div style="display:flex;gap:6px;align-items:center"><select data-avn="${m.id}" style="width:auto">${[1, 2, 3, 4].map((n) => `<option value="${n}"${n === 2 ? ' selected' : ''}>${n} รูป</option>`).join('')}</select><button type="button" class="btn sm" data-avgen="${m.id}"${busyRef ? ' disabled' : ''}>${busyRef ? 'กำลังสร้าง…' : '🎨 ส่งสร้างรูป'}</button></div>
+    ${m.refs.map((r) => `<div style="display:flex;flex-direction:column;gap:4px"><span class="muted" style="font-size:12px">${AVR_JS[r.status] || ''} ${r.status === 'waiting' ? `รอ pod เปิด${r.why ? ` (${esc(r.why)})` : ''}` : r.status === 'error' ? esc(r.error) : r.status === 'done' ? 'แตะรูปเพื่อเลือก' : 'กำลังสร้าง'}</span>
+      ${r.imgs.length ? `<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px">${r.imgs.map((im) => `<button type="button" data-avref="${m.id}|${r.id}|${im.f}" style="padding:0;border:0;background:none;border-radius:8px;${m.ref?.job === r.id && m.ref?.f === im.f ? 'outline:3px solid var(--accent,#c8f031)' : ''}"><img src="${im.url}" alt="ตัวเลือก" loading="lazy" style="width:100%;aspect-ratio:9/16;object-fit:cover;border-radius:8px"></button>`).join('')}</div>` : ''}</div>`).join('')}
+
+    <b style="font-size:14px">② แปลงคลิปเป็นอวตาร (Wan Animate)</b>
+    ${wfs.length ? `<select data-avwf="${m.id}">${wfs.map((w) => `<option value="${w.id}"${w.id === wfSel ? ' selected' : ''}>${esc(w.name)}</option>`).join('')}</select>` : '<span style="color:#c33;font-size:13px">ยังไม่มี workflow ที่มีช่อง Load Video + Load Image · อัป Wan 2.2 Animate (Export API) ที่แท็บ ComfyUI ก่อน</span>'}
+    ${pr.n ? `<div style="display:flex;flex-wrap:wrap;gap:4px;font-size:12px">${m.chunks.map((c) => `<span class="chip" title="${esc(c.error)}">${AVR_JS[c.status] || ''} ${c.i}${c.status === 'queued' && c.queue ? ` (คิว ${c.queue})` : ''}</span>`).join('')}</div><span class="muted" style="font-size:12px">เสร็จ ${pr.done}/${pr.n} ท่อน${pr.bad ? ` · ล้ม ${pr.bad}` : ''} · ท่อนละ ${AVR.d.chunk} เฟรม (${(AVR.d.chunk / AVR.d.fps).toFixed(1)} วิ)</span>` : ''}
+    <div style="display:flex;gap:6px;flex-wrap:wrap">${!pr.n || m.chunks.some((c) => ['new', 'error', 'lost'].includes(c.status)) ? `<button type="button" class="btn sm" data-avgo="${m.id}"${!m.ref || !wfs.length ? ' disabled' : ''}>${pr.n ? (pr.bad ? '🔁 ส่งท่อนที่ล้มใหม่' : '▶ ส่งท่อนที่เหลือ') : '▶ เริ่มแปลงคลิป'}</button>` : ''}${pr.n ? `<button type="button" class="btn ghost sm" data-avall="${m.id}">ทำใหม่ทุกท่อน</button>` : ''}</div>
+
+    <b style="font-size:14px">③ เสียง ซับ และคลิปสุดท้าย</b>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"><select data-avv="${m.id}" style="flex:1;min-width:160px">${voices.map(([v, l]) => `<option value="${v}"${v === m.voice ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select><label style="font-size:13px;display:flex;gap:4px;align-items:center"><input type="checkbox" data-avs="${m.id}"${m.subs ? ' checked' : ''}> ซับไทย</label></div>
+    ${m.final ? `<video src="${m.final.url}" controls playsinline style="width:100%;max-height:70vh;border-radius:10px;background:#000"></video>
+      <div style="display:flex;gap:6px;flex-wrap:wrap"><a class="btn sm" href="${m.final.url}&dl=1">⬇️ MP4</a>${m.final.srt ? `<a class="btn ghost sm" href="${m.final.srt}&dl=1">⬇️ ซับ .srt</a>` : ''}<span class="muted" style="font-size:12px;align-self:center">${m.final.sec} วิ · ขึ้น Drive: review/${esc(m.slug)}/</span></div>` : ''}
+    ${pr.n && pr.done === pr.n && m.step !== 'finish' ? `<button type="button" class="btn ${m.final ? 'ghost ' : ''}sm" data-avfin="${m.id}">${m.final ? '🎞️ ต่อคลิปใหม่ (หลังเปลี่ยนเสียง/ซับ)' : '🎞️ ต่อคลิป'}</button>` : ''}
+    <button type="button" class="btn ghost sm" data-avdel="${m.id}" style="align-self:flex-start">ลบงานนี้</button>
+  </section></details>`;
+}
+function drawAvr() {
+  const d = AVR.d; if (!d) return;
+  const thumb = (key, url, label) => `<button type="button" data-avpick="${esc(key)}" style="padding:0;border:0;background:none;display:flex;flex-direction:column;gap:2px;font-size:10px;align-items:center;${AVR.pick?.key === key ? 'outline:3px solid var(--accent,#c8f031);border-radius:8px' : ''}"><img src="${url}" alt="" loading="lazy" style="width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:8px;background:#8882"><span>${esc(label)}</span></button>`;
+  const avs = [...AVR.avs.map((a) => thumb(`av|${a.id}`, a.img, a.name || `อวตาร ${a.id}`)), ...AVR.chars.flatMap((c) => c.poses.filter((p) => !c.main || p.id === c.main).slice(0, 1).map((p) => thumb(`pose|${c.slug}|${p.id}`, p.url, c.name || c.slug)))];
+  const scroll = window.scrollY;
+  app.innerHTML = `${topbar('Prompt Studio', 'home')}<main id="avr">${PS_TABS('avatar')}
+    <details class="cf-fold" id="avnewbox"${d.items.length && !AVR.newOpen ? '' : ' open'}><summary><b>🧑‍🎤 งานรีวิวอวตารใหม่</b><span>อัปคลิปที่ถ่ายเอง</span></summary><section class="card" style="gap:10px">
+      <span class="muted" style="font-size:12px">ถ่าย 9:16 ตั้งกล้องนิ่ง ไม่เกิน ${Math.round(d.maxSec / 60)} นาที · ความละเอียด 1080p (ไฟล์ไม่เกิน 200MB) · งานจะรอคิวถ้า pod ปิด</span>
+      <label class="f" style="font-size:13px">คลิปรีวิว<input type="file" id="avfile" accept="video/*"></label>
+      <input type="text" id="avtitle" maxlength="60" placeholder="ชื่องาน เช่น รีวิวกล้องติดรถ 70mai">
+      <b style="font-size:13px">เลือกอวตาร</b>
+      ${avs.length ? `<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px">${avs.join('')}</div>` : '<span class="muted" style="font-size:13px">ยังไม่มีอวตาร · สร้างที่เมนู อวตาร ก่อน</span>'}
+      <select id="avvoice">${[['', 'เสียงจริง (ไม่เปลี่ยน)'], ...d.voices.map((v) => [v.id, v.label])].map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select>
+      ${d.voices.length ? '' : '<span class="muted" style="font-size:12px">ยังไม่มีคีย์ ElevenLabs · ใช้เสียงจริงได้อย่างเดียว</span>'}
+      <label style="font-size:13px;display:flex;gap:6px;align-items:center"><input type="checkbox" id="avsubs" checked> ใส่ซับไทยจากเสียงพูด</label>
+      <label class="f" style="font-size:13px">เพลงประกอบเบาๆ (ไม่บังคับ .mp3)<input type="file" id="avmusic" accept="audio/*"></label>
+      <button type="button" class="btn" id="avnew">⬆️ อัปคลิป</button>
+    </section></details>
+    ${d.items.map(avrCard).join('') || ''}
+  </main>${nav('profile')}`;
+  window.scrollTo(0, scroll);
+  const one = (sel, fn) => app.querySelectorAll(sel).forEach(fn);
+  const upd = (m) => { const i = AVR.d.items.findIndex((x) => x.id === m.id); if (i >= 0) AVR.d.items[i] = m; else AVR.d.items.unshift(m); };
+  one('[data-avopen]', (el) => el.addEventListener('toggle', () => { if (el.open) AVR.open = el.dataset.avopen; }));
+  // เลือกอวตาร: ไม่วาดหน้าใหม่ (ไฟล์คลิปที่เลือกไว้จะได้ไม่หาย)
+  one('[data-avpick]', (b) => b.onclick = () => { const [t, x, y] = b.dataset.avpick.split('|'); AVR.pick = { key: b.dataset.avpick, ...(t === 'av' ? { t, id: x } : { t, slug: x, id: y }), name: b.textContent.trim() };
+    one('[data-avpick]', (o) => { const on = o === b; o.style.outline = on ? '3px solid var(--accent,#c8f031)' : ''; o.style.borderRadius = on ? '8px' : ''; o.setAttribute('aria-pressed', String(on)); }); });
+  $('#avnewbox')?.addEventListener('toggle', (e) => { AVR.newOpen = e.target.open; });
+  $('#avnew').onclick = async (e) => {
+    const f = $('#avfile').files[0]; if (!f) return toast('เลือกคลิปก่อน'); if (!AVR.pick) return toast('เลือกอวตารก่อน');
+    if (f.size > 200 * 1024 * 1024) return toast('ไฟล์เกิน 200MB · ถ่ายที่ 1080p หรือตัดให้สั้นลง');
+    const b = e.currentTarget; b.disabled = true; b.textContent = 'กำลังอัป…';
+    const fd = new FormData(); fd.append('video', f); const mu = $('#avmusic').files[0]; if (mu) fd.append('music', mu);
+    const { key, ...avatar } = AVR.pick;
+    fd.append('data', JSON.stringify({ title: $('#avtitle').value, avatar, voice: $('#avvoice').value, subs: $('#avsubs').checked }));
+    try { const x = await api('api/avr', { method: 'POST', body: fd }); upd(x.item); AVR.open = x.item.id; AVR.pick = null; AVR.newOpen = false; toast('อัปแล้ว · แก้พรอมต์ฉากแล้วกด 🎨 ส่งสร้างรูป'); drawAvr(); }
+    catch (x) { toast(x.message); b.disabled = false; b.textContent = '⬆️ อัปคลิป'; }
+  };
+  one('[data-avgen]', (b) => b.onclick = async () => {
+    const id = b.dataset.avgen; const prompt = app.querySelector(`[data-avp="${id}"]`).value;
+    if (!avSure(b, 'แตะอีกครั้งเพื่อยืนยันส่ง')) return;
+    b.disabled = true;
+    try { const x = await api(`api/avr/${id}/refgen`, { method: 'POST', body: { prompt, count: Number(app.querySelector(`[data-avn="${id}"]`).value) } }); upd(x.item); toast(x.waiting ? '🕒 pod ยังไม่เปิด · เก็บเข้าคิว ส่งเองเมื่อ pod เปิด' : 'ส่งแล้ว · รูปจะขึ้นในการ์ดนี้'); drawAvr(); avrPoll(); }
+    catch (x) { toast(x.message); b.disabled = false; }
+  });
+  one('[data-avref]', (b) => b.onclick = async () => { const [id, job, f] = b.dataset.avref.split('|'); try { const x = await api(`api/avr/${id}/ref`, { method: 'POST', body: { job, f } }); upd(x.item); drawAvr(); toast('เลือกรูปแล้ว · ต่อไปกด ▶ เริ่มแปลงคลิป'); } catch (x) { toast(x.message); } });
+  const start = async (b, all) => {
+    const id = b.dataset.avgo || b.dataset.avall; if (all && !avSure(b, 'แตะอีกครั้ง · ทำใหม่ทุกท่อน')) return;
+    b.disabled = true;
+    try { const x = await api(`api/avr/${id}/start`, { method: 'POST', body: { wf: app.querySelector(`[data-avwf="${id}"]`)?.value || '', all: !!all } }); upd(x.item); toast(x.sent ? (x.waiting ? `🕒 pod ยังไม่เปิด · เก็บ ${x.sent} ท่อนเข้าคิว` : `ส่ง ${x.sent} ท่อนแล้ว · ครบแล้วระบบต่อคลิปให้เอง`) : 'ไม่มีท่อนที่ต้องส่ง'); drawAvr(); avrPoll(); }
+    catch (x) { toast(x.message); b.disabled = false; }
+  };
+  one('[data-avgo]', (b) => b.onclick = () => start(b, false));
+  one('[data-avall]', (b) => b.onclick = () => start(b, true));
+  one('[data-avv]', (s) => s.onchange = async () => { try { upd((await api(`api/avr/${s.dataset.avv}`, { method: 'PATCH', body: { voice: s.value } })).item); toast('บันทึกแล้ว · กด 🎞️ ต่อคลิปใหม่ เพื่อใช้เสียงนี้'); drawAvr(); } catch (x) { toast(x.message); } });
+  one('[data-avs]', (s) => s.onchange = async () => { try { upd((await api(`api/avr/${s.dataset.avs}`, { method: 'PATCH', body: { subs: s.checked } })).item); drawAvr(); } catch (x) { toast(x.message); } });
+  one('[data-avfin]', (b) => b.onclick = async () => { b.disabled = true; try { upd((await api(`api/avr/${b.dataset.avfin}/finish`, { method: 'POST' })).item); toast('กำลังต่อคลิป · ใช้เวลาสักครู่'); drawAvr(); avrPoll(); } catch (x) { toast(x.message); b.disabled = false; } });
+  one('[data-avdel]', (b) => b.onclick = async () => { if (!avSure(b, 'แตะอีกครั้งเพื่อลบ')) return; try { await api(`api/avr/${b.dataset.avdel}`, { method: 'DELETE' }); AVR.d.items = AVR.d.items.filter((x) => x.id !== b.dataset.avdel); drawAvr(); } catch (x) { toast(x.message); } });
+}
 function promptsView(qs) {
   // โหลดสิทธิ์แอดมินก่อน เพื่อให้แท็บ 🖥️ ComfyUI ขึ้นตั้งแต่เปิด Prompt Studio
   if (!SCV) return scVoiceInit().then(() => promptsView(qs));
@@ -2000,6 +2116,7 @@ function promptsView(qs) {
   if (PS.tab === 'story') return storyView().catch((e) => toast(e.message));
   if (PS.tab === 'comfy') return comfyView().catch((e) => toast(e.message));
   if (PS.tab === 'img') return imgView().catch((e) => toast(e.message));
+  if (PS.tab === 'avatar') return avrView().catch((e) => toast(e.message));
   if (PS.tab === 'prop') return propView(q).catch((e) => toast(e.message));
   if (PS.tab === 'script') return (q.get('id') ? scriptEdit(q.get('id'), q.get('ep'), q.get('sc'), q.get('sub')) : scriptList()).catch((e) => toast(e.message));
   if (PS.tab === 'char') { PS_TOCHAR = true; PS.tab = 'scene'; return go('avatars?from=prompts'); }

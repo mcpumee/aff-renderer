@@ -26,7 +26,7 @@ export function detectInputs(api) {
       let kind = null;
       if (k === 'image' && /LoadImage/i.test(t)) kind = 'image';
       else if (k === 'audio' && /LoadAudio/i.test(t)) kind = 'audio';
-      else if (k === 'video' && /LoadVideo/i.test(t)) kind = 'video';
+      else if ((k === 'video' || k === 'file') && /LoadVideo/i.test(t)) kind = 'video'; // VHS_LoadVideo = video · LoadVideo (native) = file
       else if (typeof v === 'string' && /^(text|prompt|positive|negative|positive_prompt|negative_prompt|text_[gl]|string|caption)$/i.test(k) && !/\.(safetensors|ckpt|pt|pth|gguf|bin|onnx)$/i.test(v)) kind = 'text';
       else if (typeof v === 'number' && /^(seed|noise_seed)$/i.test(k)) kind = 'seed';
       else if (typeof v === 'number' && /^(width|height|length|num_frames|frames|frame_count|fps|frame_rate|steps|cfg|duration|max_frames|batch_size)$/i.test(k)) kind = 'number';
@@ -115,6 +115,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
     if ([502, 503, 504, 520, 521, 522, 523, 524].includes(r.status) || (r.status === 404 && (!p.startsWith('/view') || html))) throw offline(`ComfyUI ยังไม่พร้อม (${r.status}) · pod เปิดอยู่และรัน ComfyUI แล้วหรือยัง`);
     return r;
   };
+  const HOOKS = []; // งานเสร็จ/ล้ม → แจ้งโมดูลอื่น (เช่น 🧑‍🎤 รีวิวอวตาร)
   const isAdmin = async (uid) => !!(await q('SELECT is_admin FROM users WHERE id=$1', [uid])).rows[0]?.is_admin;
   const admin = (fn) => wrap(async (req, res) => { if (!(await isAdmin(req.uid))) return res.status(403).json({ error: 'เมนู ComfyUI เปิดให้เฉพาะแอดมิน' }); return fn(req, res); });
   const up = multer({ dest: TMP, limits: { fileSize: 200 * 1024 * 1024, files: 12 } });
@@ -509,6 +510,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
             if (j.status === 'done' && j.ref?.chain === 'talk' && !j.chained) { try { j.chained = (await chainTalk(j)).id; } catch (e) { j.chainErr = clean(e.message, 200); log('comfy chain', j.id, j.chainErr); } }
           }
           writeJ(path.join(JOBS, `${j.id}.json`), j);
+          if ((j.status === 'done' || j.status === 'error') && j.ref?.kind) for (const fn of HOOKS) { try { await fn(j); } catch (e) { log('comfy hook', j.id, String(e.message).slice(0, 120)); } }
         } catch (e) { log('comfy tick', j.id, String(e.message).slice(0, 120)); }
       }
     } catch (e) { log('comfy tick fail', String(e.message).slice(0, 120)); }
@@ -518,4 +520,5 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
   // ลบงานเก่าเกิน 30 วัน
   const sweep = () => { const cut = Date.now() - KEEP_DAYS * 864e5; for (const f of fs.readdirSync(JOBS)) { const j = readJ(path.join(JOBS, f)); if (j && j.at < cut) { fs.rmSync(path.join(OUT, j.id), { recursive: true, force: true }); fs.rmSync(path.join(JOBS, f), { force: true }); } } };
   setTimeout(sweep, 90e3); setInterval(sweep, 6 * 3600e3).unref?.();
+  return { submitOrWait, jobGet, wfGet, wfList, jobView, outFile: (j, f) => path.join(OUT, j.id, f), onDone: (fn) => HOOKS.push(fn), isAdmin };
 }

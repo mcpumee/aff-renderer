@@ -19,6 +19,7 @@ import { registerComfy } from './comfy.mjs';
 import { registerDrama } from './drama.mjs';
 import { registerAssemble } from './assemble.mjs';
 import { registerFlow } from './flow.mjs';
+import { registerAvatarReview } from './avatar.mjs';
 import { probe as probeVideo } from './video.mjs';
 import { registerChat } from './chat.mjs';
 import { registerAuto } from './auto.mjs';
@@ -425,7 +426,8 @@ const drama = registerDrama(app, { q, auth, wrap, log, DATA_DIR, drive: extras.d
 registerPromptLib(app, { q, auth, wrap, onScript: (uid) => drama.touch(uid) });
 registerScriptVoice(app, { q, auth, wrap, log, DATA_DIR });
 const assemble = registerAssemble(app, { q, auth, wrap, log, DATA_DIR, drama }); drama.setAssemble?.(assemble);
-registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemble });
+const comfy = registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemble });
+registerAvatarReview(app, { q, auth, wrap, log, DATA_DIR, comfy, drama });
 registerFlow(app, { q, auth, wrap, log, notify: (uid, t) => chat.notifyLine(uid, t) });
 const create = registerCreate(app, { q, pool, auth, wrap, log, DATA_DIR, me, rand, pubUrl: social.pubUrl, films, hooks: extras.hooks });
 const auto = registerAuto(app, { q, auth, wrap, log, DATA_DIR, rand, create, videoPrice: VIDEO_PRICE, notify: (uid, t) => chat.notifyLine(uid, t) });

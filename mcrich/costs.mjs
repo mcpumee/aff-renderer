@@ -195,3 +195,14 @@ export function thinkLow(model) {
   if (/gemini-2\.5-pro/.test(model)) return {};
   return { thinkingConfig: /gemini-2\.5/.test(model) ? { thinkingBudget: 0 } : { thinkingLevel: 'low' } };
 }
+
+// งานข้อความทั่วไป (gpost): โมเดล flash รุ่นใหม่คิดยาวเองเป็นค่าเริ่มต้น → ช้ามาก (สร้างฉาก/Storyboard ค้าง)
+// ใส่ thinkLow ให้อัตโนมัติ เฉพาะรุ่นข้อความ (ไม่แตะรุ่นภาพ/เสียง) และเมื่อผู้เรียกยังไม่ได้ตั้งเอง
+export function thinkBody(url, body) {
+  const model = (String(url).match(/models\/([^:/]+):generateContent/) || [])[1] || '';
+  if (!model || /image|imagen|tts|veo|audio|live/i.test(model) || body?.generationConfig?.thinkingConfig) return body;
+  const t = thinkLow(model); if (!t.thinkingConfig) return body;
+  return { ...body, generationConfig: { ...(body.generationConfig || {}), ...t } };
+}
+/** โมเดลไม่รองรับ thinkingConfig → 400 → ส่งใหม่แบบเดิม */
+export const thinkRejected = (status, msg) => status === 400 && /thinking/i.test(String(msg || ''));

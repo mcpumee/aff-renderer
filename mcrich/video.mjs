@@ -1,5 +1,6 @@
 // Mc Rich — คลิปวิดีโอ: บท (Gemini) → เสียงพากย์ (Gemini TTS / ElevenLabs) → ตัดต่อ (aff-renderer, Remotion)
 import fs from 'node:fs';
+import { thinkBody, thinkRejected } from './costs.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 const run = promisify(execFile);
@@ -155,11 +156,12 @@ export function partnerVoice(id) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function gpost(url, body, timeoutMs) {
-  let last;
+  let last; let send = thinkBody(url, body);
   for (let i = 0; i < 2; i++) {
-    const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': KEY() }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
+    const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': KEY() }, body: JSON.stringify(send), signal: AbortSignal.timeout(timeoutMs) });
     const j = await r.json().catch(() => ({}));
     if (r.ok) return j;
+    if (send !== body && thinkRejected(r.status, j.error?.message)) { send = body; i--; continue; } // รุ่นนี้ไม่รับ thinkingConfig → ส่งแบบเดิม
     last = new Error(`gemini ${r.status} ${j.error?.message || ''}`.trim()); last.status = r.status;
     if (r.status !== 429 && r.status < 500) break;
     await sleep(4000);

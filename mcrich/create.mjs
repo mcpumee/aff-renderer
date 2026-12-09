@@ -6,7 +6,7 @@ import path from 'node:path';
 import multer from 'multer';
 import sharp from 'sharp';
 import * as V from './video.mjs';
-import { withCost } from './costs.mjs';
+import { withCost, thinkBody, thinkRejected } from './costs.mjs';
 import * as RX from './remix.mjs';
 import * as LR from './linkread.mjs';
 import * as FM from './film.mjs';
@@ -188,11 +188,12 @@ export function findText(o) {
   return Object.values(o).filter((v) => v && typeof v === 'object').map(findText).join('');
 }
 export async function gpost(url, body, timeoutMs) {
-  let last;
+  let last; let send = thinkBody(url, body);
   for (let i = 0; i < 2; i++) {
-    const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': KEY() }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
+    const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': KEY() }, body: JSON.stringify(send), signal: AbortSignal.timeout(timeoutMs) });
     const j = await r.json().catch(() => ({}));
     if (r.ok) return j;
+    if (send !== body && thinkRejected(r.status, j.error?.message)) { send = body; i--; continue; } // รุ่นนี้ไม่รับ thinkingConfig → ส่งแบบเดิม
     last = new Error(`gemini ${r.status} ${j.error?.message || ''}`.trim());
     last.status = r.status;
     if (r.status !== 429 && r.status < 500) break;

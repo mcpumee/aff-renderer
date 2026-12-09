@@ -1323,16 +1323,11 @@ ${text ? `ข้อความที่ผู้ใช้วางมา (ถ�
       SCENE_USE.set(req.uid, { day, n: used + 1 });
       const prompt = `You are a film production prompt engineer. ${write ? 'DESIGN a film scene from the user specification below (no image is given) and describe it as if analyzing the finished frame' : 'Analyze this image'} and return ONLY JSON.
 ${write ? `User scene specification (may be Thai; translate and expand it into vivid, coherent, filmable detail; keep everything the user chose):\n${spec.map(([l, v]) => `- ${l}: ${v}`).join('\n')}\n- Art style: ${SC_STYLE[wstyle]}\n- Aspect ratio: ${near[0]}\nscene_type must be "${SC_STYPE[wstyle]}". Add the important scene elements a director needs (foreground/midground/background layers, props, set dressing, practical light sources, weather effects, sound-worthy details).` : `Purpose: ${SC_PURPOSE[purpose]}${purpose === 'toon' ? ` Target style: ${SC_STYLE[target]}.` : ''}`}${note ? `\nUser note (Thai, follow it): ${note}` : ''}
-Rules: analysis fields in THAI (short, concrete). All prompts in ENGLISH, comma-separated descriptive phrases, ready for Stable Diffusion/FLUX/ComfyUI.
-Never name or guess the identity of real people or celebrities; describe appearance only. ${write ? 'Characters must be fictional.' : 'Do not invent text that is not visible.'} If unsure, put it in "uncertainties" (Thai).
+Output PROMPTS ONLY (for ComfyUI) — no analysis, no storyboard. "summary" is one short THAI line. All prompts in ENGLISH, comma-separated descriptive phrases, ready for Stable Diffusion/FLUX/Qwen/ComfyUI.
+Never name or guess the identity of real people or celebrities; describe appearance only. ${write ? 'Characters must be fictional.' : 'Do not invent text that is not visible.'}
 JSON shape:
-{"scene_analysis":{"summary":"","scene_type":"real|anime|3d|game","environment":"","characters":"","objects":"","actions":"","composition":"","camera":"","lighting":"","color_palette":"","atmosphere":""},
-"characters":[{"label":"ตัวละคร 1","description_th":"","prompt_en":"identity-preserving description: age range, gender, hair, face, body, outfit, accessories"}],
-"objects":["key object (EN)"],
-"prompts":{"master_positive":"full scene prompt","negative":"","environment":"","character":"","object":"","camera":"shot size, angle, lens","lighting":"","style":"","atmosphere":"","composition":"placement and relationships"},
-"production":{"character_reference":"","character_sheet":"multi-view character turnaround prompt","background_only":"same environment, no people","scene_reconstruction":"rebuild scene keeping layout","scene_variation":"a creative variation","style_conversion":"same scene in ${SC_STYLE[target]} style","storyboard":[{"shot":1,"duration_s":3,"camera":"","action":"","prompt":""}],"video_generation":"image-to-video prompt: subject motion, camera movement, pacing, 5-8 seconds"},
-"uncertainties":["Thai"]}
-storyboard: 3-6 shots that ${write ? 'tell this scene' : 'continue this moment'} as a short film.`;
+{"summary":"","scene_type":"real|anime|3d|game","characters":[{"label":"ตัวละคร 1","prompt_en":"age range, gender, hair, face, body, outfit, accessories"}],
+"prompts":{"master_positive":"full scene prompt","negative":"","environment":"","character":"","camera":"shot size, angle, lens","lighting":"","style":"","atmosphere":"","background_only":"same environment, no people"${purpose === 'video' ? ',"video_generation":"image-to-video prompt: subject motion, camera movement, pacing, 5-8 seconds"' : ''}}}`;
       let o;
       try {
         const j = await gpost(`${API()}/v1beta/models/${TEXT_MODEL}:generateContent`, {
@@ -1343,21 +1338,22 @@ storyboard: 3-6 shots that ${write ? 'tell this scene' : 'continue this moment'}
       } catch (e) { SCENE_USE.set(req.uid, { day, n: used }); log('scene analyze fail', String(e.message).slice(0, 160)); return res.status(502).json({ error: write ? 'AI สร้างฉากไม่สำเร็จ ลองใหม่อีกครั้ง' : 'AI อ่านภาพไม่สำเร็จ ลองใหม่ หรือใช้ภาพที่ชัดขึ้น' }); }
       const S = (v, n = 1500) => clean(typeof v === 'string' ? v : Array.isArray(v) ? v.join(', ') : v == null ? '' : JSON.stringify(v), n);
       const obj = (v, keys, n) => Object.fromEntries(keys.map((k) => [k, S(v?.[k], n)]));
-      const sa = obj(o.scene_analysis, ['summary', 'scene_type', 'environment', 'characters', 'objects', 'actions', 'composition', 'camera', 'lighting', 'color_palette', 'atmosphere'], 600);
-      if (write) sa.scene_type = SC_STYPE[wstyle]; else if (!SC_MODEL[sa.scene_type]) sa.scene_type = 'real';
+      // พรอมต์อย่างเดียว (เร็วกว่าเดิมมาก) · โครงผลลัพธ์เหมือนเดิม ช่องที่ไม่ใช้แล้วเว้นว่าง
+      const sa = obj({}, ['summary', 'scene_type', 'environment', 'characters', 'objects', 'actions', 'composition', 'camera', 'lighting', 'color_palette', 'atmosphere'], 600);
+      sa.summary = S(o.summary ?? o.scene_analysis?.summary, 600);
+      sa.scene_type = write ? SC_STYPE[wstyle] : SC_MODEL[o.scene_type] ? o.scene_type : SC_MODEL[o.scene_analysis?.scene_type] ? o.scene_analysis.scene_type : 'real';
       const out = {
         scene_analysis: sa,
         scene_metadata: { mode: write ? 'write' : 'image', purpose, target_style: purpose === 'toon' ? target : write ? wstyle : '', width: w, height: h, aspect_ratio: near[0], ...(write ? { spec: Object.fromEntries(spec) } : {}) },
-        characters: (Array.isArray(o.characters) ? o.characters : []).slice(0, 8).map((c, i) => ({ label: S(c?.label, 40) || `ตัวละคร ${i + 1}`, description_th: S(c?.description_th, 400), prompt_en: S(c?.prompt_en, 800) })),
-        objects: (Array.isArray(o.objects) ? o.objects : []).map((x) => S(x, 80)).filter(Boolean).slice(0, 20),
+        characters: (Array.isArray(o.characters) ? o.characters : []).slice(0, 8).map((c, i) => ({ label: S(c?.label, 40) || `ตัวละคร ${i + 1}`, description_th: '', prompt_en: S(c?.prompt_en, 800) })).filter((c) => c.prompt_en),
+        objects: [],
         prompts: obj(o.prompts, ['master_positive', 'negative', 'environment', 'character', 'object', 'camera', 'lighting', 'style', 'atmosphere', 'composition'], 1500),
-        production: { ...obj(o.production, ['character_reference', 'character_sheet', 'background_only', 'scene_reconstruction', 'scene_variation', 'style_conversion', 'video_generation'], 1500),
-          storyboard: (Array.isArray(o.production?.storyboard) ? o.production.storyboard : []).slice(0, 8).map((x, i) => ({ shot: i + 1, duration_s: Math.max(1, Math.min(15, Number(x?.duration_s) || 3)), camera: S(x?.camera, 200), action: S(x?.action, 300), prompt: S(x?.prompt, 800) })) },
+        production: { ...obj({}, ['character_reference', 'character_sheet', 'scene_reconstruction', 'scene_variation', 'style_conversion'], 1500), video_generation: S(o.prompts?.video_generation, 1500), background_only: S(o.prompts?.background_only ?? o.production?.background_only, 1500), storyboard: [] },
         technical: {
           recommended_model: purpose === 'video' ? 'Wan I2V (ภาพนี้เป็นเฟรมเริ่ม)' : SC_MODEL[purpose === 'toon' ? SC_STYPE[target] : write ? SC_STYPE[wstyle] : sa.scene_type],
           aspect_ratio: near[0], resolution: `${near[1]}×${near[2]}`, controlnet_suggestions: SC_CN[purpose], reference_image_suggestions: SC_REF[purpose],
         },
-        uncertainties: (Array.isArray(o.uncertainties) ? o.uncertainties : []).map((x) => S(x, 200)).filter(Boolean).slice(0, 8),
+        uncertainties: [],
       };
       res.json({ result: out, left: LIM - used - 1 });
     } finally { if (f) fs.rm(f.path, { force: true }, () => {}); }

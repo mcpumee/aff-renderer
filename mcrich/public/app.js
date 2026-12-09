@@ -434,7 +434,7 @@ function fallbackCopy(t, done) { const a = document.createElement('textarea'); a
 function psItems(r) {
   // คืน [[หัวข้อ, ข้อความ]] ของแท็บปัจจุบัน (ใช้ทั้งแสดงผลและ "คัดลอกทั้งหมด")
   if (PS.rtab === 'analysis') return [...PS_SA.map(([k, l]) => [l, k === 'scene_type' ? (SCTYPE[r.scene_analysis[k]] || r.scene_analysis[k]) : r.scene_analysis[k]]), ...r.characters.map((c) => [c.label, c.description_th]), ['ข้อที่ AI ไม่แน่ใจ', r.uncertainties.join('\n')]].filter(([, v]) => v);
-  if (PS.rtab === 'prompts') return [...PS_PR.map(([k, l]) => [l, r.prompts[k]]), ...r.characters.map((c) => [`Character · ${c.label}`, c.prompt_en])].filter(([, v]) => v);
+  if (PS.rtab === 'prompts') return [...PS_PR.map(([k, l]) => [l, r.prompts[k]]), ['Background-only (ฉากเปล่า ไม่มีคน)', r.production?.background_only], ['Video Generation (ภาพ → วิดีโอ)', r.production?.video_generation], ...r.characters.map((c) => [`Character · ${c.label}`, c.prompt_en])].filter(([, v]) => v);
   if (PS.rtab === 'production') {
     const t = r.technical;
     return [...PS_PD.map(([k, l]) => [l, r.production[k]]),
@@ -2133,10 +2133,10 @@ function promptsView(qs) {
     <section style="display:flex;flex-direction:column;gap:8px"><h2>วัตถุประสงค์</h2>${chips('purpose', PS_PUR)}</section>
     ${PS.purpose === 'toon' ? `<section style="display:flex;flex-direction:column;gap:8px"><h2>แนวภาพปลายทาง</h2>${chips('target', PS_TGT)}</section>` : ''}`}
     <label class="f" for="psn">หมายเหตุถึง AI (ไม่บังคับ)<input id="psn" type="text" maxlength="300" value="${esc(PS.note)}" placeholder="${PS.mode === 'write' ? 'เช่น ให้มีเงาคนยืนอยู่ไกลๆ' : 'เช่น เน้นฉากกลางคืน ตัวละครหญิงคนซ้าย'}"></label>
-    <button type="button" class="btn" id="psgo" ${PS.busy ? 'disabled' : ''}>${PS.busy ? (PS.mode === 'write' ? 'AI กำลังสร้างฉาก… (10–30 วิ)' : 'AI กำลังวิเคราะห์ภาพ… (10–30 วิ)') : (PS.mode === 'write' ? 'สร้างพรอมต์ฉาก' : 'วิเคราะห์ภาพ')}</button>
+    <button type="button" class="btn" id="psgo" ${PS.busy ? 'disabled' : ''}>${PS.busy ? (PS.mode === 'write' ? 'AI กำลังเขียนพรอมต์ฉาก… (5–15 วิ)' : 'AI กำลังแกะพรอมต์จากภาพ… (5–15 วิ)') : (PS.mode === 'write' ? 'สร้างพรอมต์ฉาก' : 'วิเคราะห์ภาพ')}</button>
     ${r ? `<section class="card" style="gap:10px">
       <div class="row between" style="flex-wrap:wrap;gap:6px"><b>${esc(r.scene_analysis.summary || 'ผลวิเคราะห์').slice(0, 90)}</b><span class="muted" style="font-size:12px">${esc(SCTYPE[r.scene_analysis.scene_type] || '')} · ${esc(r.technical.aspect_ratio)} · ${esc(r.scene_metadata.mode === 'write' ? 'เขียนเอง' : (PS_PUR.find(([v]) => v === r.scene_metadata.purpose) || [])[1] || '')}</span></div>
-      <div class="chips">${[['analysis', 'Analysis'], ['prompts', 'Prompts'], ['production', 'Production'], ['json', 'JSON']].map(([v, l]) => `<button type="button" class="chip" data-rt="${v}" aria-pressed="${PS.rtab === v}">${l}</button>`).join('')}</div>
+      <div class="chips">${[...(r.scene_analysis.environment ? [['analysis', 'Analysis']] : []), ['prompts', 'Prompts'], ...(r.production?.storyboard?.length ? [['production', 'Production']] : []), ['json', 'JSON']].map(([v, l]) => `<button type="button" class="chip" data-rt="${v}" aria-pressed="${PS.rtab === v}">${l}</button>`).join('')}</div>
       <div class="grid2"><button type="button" class="btn dark" id="pscall">📋 คัดลอกทั้งหมด</button><button type="button" class="btn dark" id="psjson">⬇️ ดาวน์โหลด JSON</button></div>
       <button type="button" class="btn" id="pssave">📁 บันทึกลงโฟลเดอร์</button>
       ${items.map(([l, v], i) => `<div class="card" style="padding:12px;gap:6px;background:var(--s2)"><div class="row between"><b style="font-size:14px">${esc(l)}</b>${PS.rtab === 'analysis' ? '' : `<button type="button" class="btn ghost sm" data-pc="${i}">คัดลอก</button>`}</div><div style="white-space:pre-wrap;font-size:13px;line-height:1.5;${PS.rtab === 'analysis' ? '' : 'font-family:ui-monospace,monospace;'}${PS.rtab === 'json' ? 'max-height:420px;overflow:auto;' : ''}">${esc(v)}</div></div>`).join('')}

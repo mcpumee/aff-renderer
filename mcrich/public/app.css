@@ -601,3 +601,15 @@ p.bd-hint { margin: 0; }
 .p3-tip { position: absolute; left: 8px; bottom: 8px; font-size: 11.5px; color: #555; background: rgba(255,255,255,.85); padding: 3px 8px; border-radius: 999px; }
 .pr-ph select { width: 104px; min-height: 30px; font-size: 12px; padding: 0 4px; }
 label.btn { cursor: pointer; }
+
+/* แผนโพสต์ / ภารกิจ (#plan?tab=ep|mission) */
+input[type=date], input[type=datetime-local] { width: 100%; min-width: 0; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; font-size: 16px; color: var(--fg); }
+.pp-bar { height: 8px; border-radius: 99px; background: var(--line); overflow: hidden; }
+.pp-bar > i { display: block; height: 100%; background: var(--lime); border-radius: 99px; }
+.pp-row { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line2); }
+.pp-ctl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 8px; }
+.pp-ctl select, .pp-ctl input { padding: 9px 10px; font-size: 15px; }
+.linkbtn { background: none; border: 0; padding: 4px 0; color: var(--lime-text); font-size: 13px; cursor: pointer; text-decoration: underline; }
+details.card > summary { cursor: pointer; list-style: none; min-height: 28px; }
+details.card > summary::-webkit-details-marker { display: none; }
+details.card:not([open]) > :not(summary) { display: none; }

@@ -4548,15 +4548,22 @@ async function ensurePush(ask) {
   await api('api/push/subscribe', { method: 'POST', body: sub.toJSON() });
   return 'on';
 }
-async function planView() {
-  app.innerHTML = `${topbar('ปฏิทินโพสต์', 'works')}<main>${LOAD()}</main>${nav('works')}`;
+let PP_HAS = null;
+const PLAN_TABS = (cur) => `<nav class="ps-nav" aria-label="เมนูแผนโพสต์">${[['ep', 'แผน EP', '#plan?tab=ep'], ['mission', 'ภารกิจ', '#plan?tab=mission'], ['sched', 'ผลงานที่ตั้งเวลา', '#plan?tab=sched']]
+  .map(([k, l, h]) => `<a href="${h}"${cur === k ? ' aria-current="page"' : ''}>${l}</a>`).join('')}</nav>`;
+async function planView(qs) {
+  let tab = new URLSearchParams(qs || '').get('tab');
+  if (!tab) { if (PP_HAS === null) PP_HAS = (await api('api/postplan/has').catch(() => ({ n: 0 }))).n > 0; tab = PP_HAS ? 'ep' : 'sched'; }
+  if (tab === 'ep') return ppView();
+  if (tab === 'mission') return missionView();
+  app.innerHTML = `${topbar('ปฏิทินโพสต์', 'works')}<main>${PLAN_TABS('sched')}${LOAD()}</main>${nav('works')}`;
   const { items } = await api('api/schedules');
   const st = await ensurePush(false).catch(() => 'off');
   const ios = /iphone|ipad/i.test(navigator.userAgent) && !window.matchMedia('(display-mode: standalone)').matches;
   const groups = {};
   items.forEach((x) => { const d = new Date(x.at).toLocaleDateString('th-TH', { weekday: 'long', day: 'numeric', month: 'long' }); (groups[d] = groups[d] || []).push(x); });
   const lab = { scheduled: ['รอโพสต์', 'b-lime'], due: ['ถึงเวลาแล้ว', 'b-warn'], posted: ['โพสต์แล้ว', 'b-ok'] };
-  $('main').innerHTML = `
+  $('main').innerHTML = `${PLAN_TABS('sched')}
     <section class="card"><b>แจ้งเตือนเข้ามือถือ</b>
       ${st === 'on' ? '<span class="muted">เปิดอยู่ ✓ ถึงเวลาโพสต์จะเด้งเตือน</span><button type="button" class="btn dark sm" id="ptest">ทดสอบแจ้งเตือน</button>'
         : ios ? '<span class="muted">iPhone/iPad: กดปุ่มแชร์ของ Safari → "เพิ่มไปยังหน้าจอโฮม" แล้วเปิด Mc Rich จากไอคอน จากนั้นกลับมากดเปิดแจ้งเตือนที่นี่</span><button type="button" class="btn sm" id="pon">เปิดแจ้งเตือน</button>'
@@ -4566,10 +4573,134 @@ async function planView() {
       <span style="flex:1;min-width:0"><b>${new Date(x.at).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })} · ${esc(x.platformLabel)}</b><br><span class="muted" style="overflow-wrap:anywhere">${esc(x.title || '')}</span></span>
       <span class="badge ${lab[x.status]?.[1] || ''}">${lab[x.status]?.[0] || x.status}</span></a>`).join('')}</div>`).join('')
       : '<div class="soon card"><h2>ยังไม่มีโพสต์ที่ตั้งเวลา</h2><p class="muted">เปิดผลงาน แล้วกด "ตั้งเวลาโพสต์"</p><a class="btn" href="#works">ไปที่ผลงาน</a></div>'}`;
-  const on = $('#pon'); if (on) on.onclick = async () => { const r = await ensurePush(true).catch((e) => toast(e.message)); if (r === 'on') { toast('เปิดแจ้งเตือนแล้ว'); planView(); } else if (r === 'denied') toast('ถูกปิดสิทธิ์แจ้งเตือน เปิดได้ที่การตั้งค่าเบราว์เซอร์'); };
+  const on = $('#pon'); if (on) on.onclick = async () => { const r = await ensurePush(true).catch((e) => toast(e.message)); if (r === 'on') { toast('เปิดแจ้งเตือนแล้ว'); route(); } else if (r === 'denied') toast('ถูกปิดสิทธิ์แจ้งเตือน เปิดได้ที่การตั้งค่าเบราว์เซอร์'); };
   const t = $('#ptest'); if (t) t.onclick = () => api('api/push/test', { method: 'POST', body: {} }).then((r) => toast(r.sent ? 'ส่งแล้ว ดูที่แจ้งเตือน' : 'ยังไม่มีอุปกรณ์ที่เปิดแจ้งเตือน'));
 }
 
+
+// ---------- แผนโพสต์ราย EP × แพลตฟอร์ม ----------
+const PP = { f: 'open', series: '' };
+const ppDay = (d) => new Date(d).toLocaleDateString('th-TH', { weekday: 'short', day: 'numeric', month: 'short' });
+const ppTime = (d) => new Date(d).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
+const ppLocal = (d) => { if (!d) return ''; const x = new Date(new Date(d).getTime() - new Date(d).getTimezoneOffset() * 60e3); return x.toISOString().slice(0, 16); };
+const ppToday = () => { const x = new Date(Date.now() - new Date().getTimezoneOffset() * 60e3); return x.toISOString().slice(0, 10); };
+function ppFlag(x) {
+  if (x.status === 'posted') return ['✅', 'b-ok', 'โพสต์แล้ว'];
+  if (x.status === 'skip') return ['—', '', 'ข้าม'];
+  if (!x.planAt) return ['⚪', '', 'ยังไม่กำหนดวัน'];
+  const t = new Date(x.planAt), now = new Date(), d0 = new Date(now); d0.setHours(0, 0, 0, 0); const d1 = new Date(d0.getTime() + 864e5);
+  if (t < now && t < d0) return ['🔴', 'b-warn', 'เลยกำหนด'];
+  if (t < d1) return [t < now ? '🔴' : '🟠', 'b-warn', t < now ? 'ถึงเวลาแล้ว' : 'วันนี้'];
+  if (t < new Date(d0.getTime() + 3 * 864e5)) return ['🟡', 'b-lime', 'ใกล้ถึง'];
+  return ['🟢', '', 'ตามแผน'];
+}
+async function ppView() {
+  PP_HAS = true;
+  app.innerHTML = `${topbar('แผนโพสต์', 'works')}<main>${PLAN_TABS('ep')}${LOAD()}</main>${nav('works')}`;
+  const d = await api('api/postplan'); PP.d = d;
+  const [series, scripts] = [[...new Set(d.items.map((x) => x.series))], await api('api/plib/items?kind=script').then((r) => r.items.map((x) => x.title)).catch(() => [])];
+  const flags = d.items.map(ppFlag);
+  const cnt = (k) => flags.filter((f) => f[2] === k).length;
+  const late = cnt('เลยกำหนด') + cnt('ถึงเวลาแล้ว'), today = cnt('วันนี้'), soon = cnt('ใกล้ถึง');
+  const tot = d.items.filter((x) => x.status !== 'skip').length, done = d.items.filter((x) => x.status === 'posted').length;
+  const show = d.items.filter((x, i) => (!PP.series || x.series === PP.series) && (PP.f === 'all' || (PP.f === 'open' && !['posted', 'skip'].includes(x.status)) || (PP.f === 'late' && ['เลยกำหนด', 'ถึงเวลาแล้ว', 'วันนี้'].includes(flags[i][2])) || (PP.f === 'done' && x.status === 'posted')));
+  const groups = {}; show.forEach((x) => { const k = `${x.series}\u0000${x.ep}`; (groups[k] = groups[k] || []).push(x); });
+  const epDone = (k) => { const xs = d.items.filter((x) => `${x.series}\u0000${x.ep}` === k && x.status !== 'skip'); return `${xs.filter((x) => x.status === 'posted').length}/${xs.length}`; };
+  const pOpts = Object.entries(d.platforms);
+  $('main').innerHTML = `${PLAN_TABS('ep')}
+    <section class="card"><div class="row between" style="flex-wrap:wrap;gap:8px"><b>ภาพรวม</b><span class="muted">โพสต์แล้ว ${done}/${tot} (${tot ? Math.round((done / tot) * 100) : 0}%)</span></div>
+      <div class="chips" style="margin-top:8px"><span class="badge b-warn">🔴 เลยกำหนด ${late}</span><span class="badge b-warn">🟠 วันนี้ ${today}</span><span class="badge b-lime">🟡 อีก 1–2 วัน ${soon}</span></div>
+      <div class="pp-bar" aria-hidden="true"><i style="width:${tot ? (done / tot) * 100 : 0}%"></i></div></section>
+    <div class="chips" role="group" aria-label="กรอง">${[['open', 'ค้าง'], ['late', 'ด่วน'], ['done', 'โพสต์แล้ว'], ['all', 'ทั้งหมด']].map(([k, l]) => `<button type="button" class="chip" data-f="${k}" aria-pressed="${PP.f === k}">${l}</button>`).join('')}</div>
+    ${series.length > 1 ? `<select id="ppser" aria-label="ซีรีส์"><option value="">ทุกซีรีส์/งาน</option>${series.map((x) => `<option${PP.series === x ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select>` : ''}
+    ${Object.keys(groups).length ? Object.entries(groups).map(([k, xs]) => { const [se, ep] = k.split('\u0000'); return `<section class="card pp-ep"><div class="row between"><b>${esc(se)} · ${esc(ep)}</b><span class="muted">${epDone(k)}</span></div>
+      ${xs.map((x) => { const f = ppFlag(x); return `<div class="pp-row" data-id="${x.id}">
+        <div class="row between" style="gap:8px"><span><b>${esc(x.platformLabel)}</b>${x.channel ? ` <span class="muted">· ${esc(x.channel)}</span>` : ''}</span><span class="badge ${f[1]}">${f[0]} ${f[2]}</span></div>
+        <div class="pp-ctl"><select data-st="${x.id}" aria-label="สถานะ ${esc(x.platformLabel)} ${esc(ep)}">${Object.entries(d.status).map(([v, l]) => `<option value="${v}"${x.status === v ? ' selected' : ''}>${l}</option>`).join('')}</select>
+          <input type="datetime-local" data-at="${x.id}" value="${ppLocal(x.planAt)}" aria-label="วันเวลาโพสต์ ${esc(x.platformLabel)} ${esc(ep)}"></div>
+        <div class="row" style="gap:10px;flex-wrap:wrap;font-size:13px">${x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">เปิดโพสต์ ›</a>` : ''}${x.note ? `<span class="muted">${esc(x.note)}</span>` : ''}
+          <button type="button" class="linkbtn" data-url="${x.id}">${x.url ? 'แก้ลิงก์' : '+ ลิงก์โพสต์'}</button><button type="button" class="linkbtn" data-note="${x.id}">โน้ต</button><button type="button" class="linkbtn" data-del="${x.id}" aria-label="ลบ ${esc(x.platformLabel)} ${esc(ep)}">ลบ</button></div></div>`; }).join('')}</section>`; }).join('')
+      : `<div class="soon card"><h2>${d.items.length ? 'ไม่มีรายการในตัวกรองนี้' : 'ยังไม่มีแผนโพสต์'}</h2><p class="muted">เพิ่มซีรีส์และ EP ด้านล่าง ระบบจะสร้างรายการให้ทุกแพลตฟอร์มที่เลือก</p></div>`}
+    <details class="card" id="ppadd"${d.items.length ? '' : ' open'}><summary><b>+ เพิ่ม EP / คลิป</b></summary>
+      <label class="f">ซีรีส์ / งาน<input type="text" id="pa_se" list="pa_sel" placeholder="เช่น Gen X or Z" value="${esc(PP.series || series[0] || '')}"><datalist id="pa_sel">${[...new Set([...series, ...scripts])].map((x) => `<option value="${esc(x)}">`).join('')}</datalist></label>
+      <label class="row" style="gap:8px;font-size:14px"><input type="checkbox" id="pa_one"> คลิปเดี่ยว (ไม่มีเลข EP เช่น คลิป Affiliate)</label>
+      <div class="grid2" id="pa_eps"><label class="f">EP จาก<input type="number" id="pa_from" min="0" value="1" inputmode="numeric"></label><label class="f">ถึง<input type="number" id="pa_to" min="0" value="1" inputmode="numeric"></label></div>
+      <label class="f" id="pa_lblw" hidden>ชื่อคลิป<input type="text" id="pa_lbl" placeholder="เช่น หม้อทอด 12/12"></label>
+      <span class="muted" style="font-size:13px">แพลตฟอร์ม</span>
+      <div class="chips" id="pa_pl">${pOpts.map(([k, l]) => `<button type="button" class="chip" data-p="${k}" aria-pressed="${['tiktok', 'fb', 'ig', 'yts'].includes(k)}">${l}</button>`).join('')}</div>
+      <div class="grid2"><label class="f">วันโพสต์ EP แรก<input type="date" id="pa_start" value="${ppToday()}"></label><label class="f">เวลา<input type="time" id="pa_time" value="19:00"></label></div>
+      <div class="grid2"><label class="f">EP ถัดไปห่างกัน (วัน)<input type="number" id="pa_every" min="0" value="1" inputmode="numeric"></label><label class="f">ช่อง/เพจ (ไม่บังคับ)<input type="text" id="pa_ch" placeholder="เช่น เพจละคร"></label></div>
+      <button type="button" class="btn" id="pa_go" style="width:100%">เพิ่มเข้าแผน</button></details>
+    <p class="muted" style="font-size:13px">ถึงเวลาโพสต์ระบบเตือนเข้ามือถือ + LINE · ทุกเช้า 08:00 สรุปงานค้างและภารกิจทาง LINE</p>`;
+  const re = () => ppView().catch((e) => toast(e.message));
+  const patch = (id, body, msg) => api(`api/postplan/${id}`, { method: 'PATCH', body }).then(() => { if (msg) toast(msg); re(); }).catch((e) => { toast(e.message); re(); });
+  app.querySelectorAll('[data-f]').forEach((b) => b.onclick = () => { PP.f = b.dataset.f; re(); });
+  const ser = $('#ppser'); if (ser) ser.onchange = () => { PP.series = ser.value; re(); };
+  app.querySelectorAll('[data-st]').forEach((el) => el.onchange = async () => {
+    const body = { status: el.value };
+    if (el.value === 'posted') { const u = prompt('วางลิงก์โพสต์ (ไม่บังคับ)', ''); if (u && u.trim()) body.url = u.trim(); }
+    patch(el.dataset.st, body, el.value === 'posted' ? 'บันทึกว่าโพสต์แล้ว ✓' : 'บันทึกแล้ว');
+  });
+  app.querySelectorAll('[data-at]').forEach((el) => el.onchange = () => patch(el.dataset.at, { planAt: el.value ? new Date(el.value).toISOString() : null }, 'ย้ายวันแล้ว'));
+  app.querySelectorAll('[data-url]').forEach((b) => b.onclick = () => { const x = d.items.find((i) => String(i.id) === b.dataset.url); const u = prompt('ลิงก์โพสต์', x?.url || ''); if (u !== null) patch(b.dataset.url, { url: u.trim() }, 'บันทึกลิงก์แล้ว'); });
+  app.querySelectorAll('[data-note]').forEach((b) => b.onclick = () => { const x = d.items.find((i) => String(i.id) === b.dataset.note); const u = prompt('โน้ต', x?.note || ''); if (u !== null) patch(b.dataset.note, { note: u }, 'บันทึกแล้ว'); });
+  app.querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => { if (!confirm('ลบรายการนี้?')) return; await api(`api/postplan/${b.dataset.del}`, { method: 'DELETE' }).catch((e) => toast(e.message)); re(); });
+  app.querySelectorAll('#pa_pl [data-p]').forEach((b) => b.onclick = () => b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') === 'true' ? 'false' : 'true'));
+  $('#pa_one').onchange = (e) => { $('#pa_eps').hidden = e.target.checked; $('#pa_lblw').hidden = !e.target.checked; };
+  $('#pa_go').onclick = async (e) => {
+    const body = { series: $('#pa_se').value, single: $('#pa_one').checked, epLabel: $('#pa_lbl').value, epFrom: $('#pa_from').value, epTo: $('#pa_to').value,
+      platforms: [...app.querySelectorAll('#pa_pl [aria-pressed="true"]')].map((b) => b.dataset.p), start: $('#pa_start').value, time: $('#pa_time').value, everyDays: $('#pa_every').value, channel: $('#pa_ch').value };
+    e.target.disabled = true;
+    try { const r = await api('api/postplan/bulk', { method: 'POST', body }); toast(r.n ? `เพิ่ม ${r.n} รายการแล้ว` : 'มีรายการนี้อยู่แล้ว'); PP.f = 'open'; re(); }
+    catch (x) { toast(x.message); e.target.disabled = false; }
+  };
+}
+
+// ---------- ภารกิจรายเดือน (เช่น Shopee Affiliate) ----------
+async function missionView() {
+  app.innerHTML = `${topbar('ภารกิจ', 'works')}<main>${PLAN_TABS('mission')}${LOAD()}</main>${nav('works')}`;
+  const d = await api('api/postplan');
+  const ms = d.missions; const got = ms.filter((m) => m.ok).reduce((a, m) => a + m.reward, 0); const all = ms.reduce((a, m) => a + m.reward, 0);
+  const mon = new Date(`${d.month}T00:00:00`).toLocaleDateString('th-TH', { month: 'long', year: 'numeric' });
+  const pOpts = Object.entries(d.platforms);
+  const form = (m = {}) => `<label class="f">ชื่อภารกิจ<input type="text" id="mf_t" value="${esc(m.title || '')}" placeholder="เช่น โพสต์คลิป Shopee Video ครบ 20 คลิป"></label>
+      <label class="f">นับยังไง<select id="mf_k"><option value="clips"${m.kind === 'clips' ? ' selected' : ''}>นับคลิปที่ "โพสต์แล้ว" ในแผน EP อัตโนมัติ</option><option value="manual"${m.kind === 'manual' ? ' selected' : ''}>กรอกยอดเอง (เช่น ออเดอร์)</option></select></label>
+      <label class="f" id="mf_pw">นับเฉพาะแพลตฟอร์ม<select id="mf_p"><option value="">ทุกแพลตฟอร์ม</option>${pOpts.map(([k, l]) => `<option value="${k}"${m.platform === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+      <div class="grid2"><label class="f">เป้า<input type="number" id="mf_g" min="1" value="${m.target || 10}" inputmode="numeric"></label><label class="f">หน่วย<input type="text" id="mf_u" value="${esc(m.unit || '')}" placeholder="คลิป / ออเดอร์"></label></div>
+      <div class="grid2"><label class="f">รางวัล (บาท)<input type="number" id="mf_r" min="0" value="${m.reward ?? 0}" inputmode="numeric"></label><label class="f">หมดเขต (ไม่ใส่ = สิ้นเดือน)<input type="date" id="mf_d" value="${m.deadline || ''}"></label></div>
+      <label class="f">หมายเหตุ<input type="text" id="mf_n" value="${esc(m.note || '')}"></label>`;
+  const read = () => ({ title: $('#mf_t').value, kind: $('#mf_k').value, platform: $('#mf_p').value, target: $('#mf_g').value, unit: $('#mf_u').value, reward: $('#mf_r').value, deadline: $('#mf_d').value, note: $('#mf_n').value });
+  $('main').innerHTML = `${PLAN_TABS('mission')}
+    <section class="card"><div class="row between"><b>ภารกิจเดือน${esc(mon)}</b><span class="muted">ได้แล้ว ${num(got)}/${num(all)} บาท</span></div>
+      <span class="muted" style="font-size:13px">ตัวเลขเป้า/รางวัลให้แก้ตามหน้า Affiliate › ภารกิจ ในแอป Shopee (เปลี่ยนทุกเดือน และแต่ละบัญชีไม่เท่ากัน)</span></section>
+    ${ms.length ? ms.map((m) => `<section class="card"><div class="row between" style="gap:8px"><b>${esc(m.title)}</b><span class="badge ${m.ok ? 'b-ok' : m.perDay > 2 && m.kind === 'clips' ? 'b-warn' : 'b-lime'}">${m.ok ? '✅ ได้แล้ว' : m.perDay > 2 && m.kind === 'clips' ? '🔴 ไม่ทันแล้ว' : '⏳ กำลังทำ'}</span></div>
+      <div class="pp-bar" aria-hidden="true"><i style="width:${Math.min(100, (m.done / m.target) * 100)}%"></i></div>
+      <span class="muted">${num(m.done)}/${num(m.target)} ${esc(m.unit)}${m.left ? ` · เหลือ ${num(m.left)} · ต้องทำ ~${m.perDay}/วัน (${m.daysLeft} วัน)` : ''} · รางวัล ${num(m.reward)} บาท${m.kind === 'clips' ? ` · นับจาก ${m.platformLabel ? esc(m.platformLabel) : 'ทุกแพลตฟอร์ม'} ในแผน EP` : ''}</span>
+      ${m.note ? `<span class="muted" style="font-size:13px">${esc(m.note)}</span>` : ''}
+      <div class="row" style="gap:6px;flex-wrap:wrap">${m.kind === 'manual' ? `<button type="button" class="btn dark sm" data-inc="${m.id}" data-v="${m.done + 1}">+1</button><button type="button" class="btn dark sm" data-set="${m.id}" data-v="${m.done}">กรอกยอด</button>` : ''}
+        <button type="button" class="btn dark sm" data-edit="${m.id}">แก้ไข</button><button type="button" class="btn dark sm" data-mdel="${m.id}" aria-label="ลบภารกิจ ${esc(m.title)}">ลบ</button></div></section>`).join('')
+      : `<div class="soon card"><h2>ยังไม่มีภารกิจเดือนนี้</h2><p class="muted">เริ่มจากตัวอย่างภารกิจ Shopee (คลิป 10/20/40 · ออเดอร์ 10/20/30) แล้วแก้ตัวเลขให้ตรงแอป หรือคัดลอกจากเดือนก่อน</p>
+        <div class="row" style="gap:8px;flex-wrap:wrap;justify-content:center"><button type="button" class="btn sm" id="ms_sample">ใส่ตัวอย่าง Shopee</button><button type="button" class="btn dark sm" id="ms_last">คัดลอกจากเดือนก่อน</button></div></div>`}
+    <details class="card" id="mfbox"><summary><b>+ เพิ่มภารกิจ</b></summary><div id="mfnew">${form({ kind: 'clips', platform: 'shopee', unit: 'คลิป' })}</div><button type="button" class="btn" id="mf_add" style="width:100%">เพิ่ม</button></details>`;
+  const re = () => missionView().catch((e) => toast(e.message));
+  const kindSync = () => { const k = $('#mf_k'); if (k) $('#mf_pw').hidden = k.value !== 'clips'; };
+  const bindForm = () => { const k = $('#mf_k'); if (k) k.onchange = kindSync; kindSync(); };
+  bindForm();
+  $('#mf_add').onclick = () => api('api/missions', { method: 'POST', body: read() }).then(() => { toast('เพิ่มภารกิจแล้ว'); re(); }).catch((e) => toast(e.message));
+  const start = (from) => api('api/missions/start', { method: 'POST', body: { from } }).then((r) => { toast(`เพิ่ม ${r.n} ภารกิจแล้ว แก้ตัวเลขให้ตรงแอปได้เลย`); re(); }).catch((e) => toast(e.message));
+  const s1 = $('#ms_sample'); if (s1) s1.onclick = () => start('sample');
+  const s2 = $('#ms_last'); if (s2) s2.onclick = () => start('last');
+  const set = (id, v) => api(`api/missions/${id}`, { method: 'PATCH', body: { done: v } }).then(re).catch((e) => toast(e.message));
+  app.querySelectorAll('[data-inc]').forEach((b) => b.onclick = () => set(b.dataset.inc, Number(b.dataset.v)));
+  app.querySelectorAll('[data-set]').forEach((b) => b.onclick = () => { const v = prompt('ยอดตอนนี้ (ดูจากแอป Shopee)', b.dataset.v); if (v !== null && v.trim() !== '') set(b.dataset.set, Number(v)); });
+  app.querySelectorAll('[data-mdel]').forEach((b) => b.onclick = async () => { if (!confirm('ลบภารกิจนี้?')) return; await api(`api/missions/${b.dataset.mdel}`, { method: 'DELETE' }).catch((e) => toast(e.message)); re(); });
+  app.querySelectorAll('[data-edit]').forEach((b) => b.onclick = () => {
+    const m = ms.find((x) => String(x.id) === b.dataset.edit); const box = $('#mfbox');
+    $('#mfnew').innerHTML = form(m); box.open = true; box.querySelector('summary b').textContent = 'แก้ไขภารกิจ'; bindForm();
+    $('#mf_add').textContent = 'บันทึก'; $('#mf_add').onclick = () => api(`api/missions/${m.id}`, { method: 'PATCH', body: read() }).then(() => { toast('บันทึกแล้ว'); re(); }).catch((e) => toast(e.message));
+    box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+}
 
 // ---------- โหมดอัตโนมัติ ----------
 const DAYS = ['อา', 'จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส'];
@@ -4930,7 +5061,7 @@ async function route() {
     case 'mydata': return myDataView();
     case 'viral': return viralView(qs).catch((e) => toast(e.message));
     case 'links': return linksView().catch((e) => toast(e.message));
-    case 'plan': return planView().catch((e) => toast(e.message));
+    case 'plan': return planView(qs).catch((e) => toast(e.message));
     case 'auto': return autoView(qs).catch((e) => toast(e.message));
     case 'brand': return brandView();
     case 'avatars': return avatarsView(qs).catch((e) => toast(e.message));

@@ -636,13 +636,13 @@ function stShotRefs(D, B, L) {
   const refs = [pose && { t: 'pose', slug, url: pose.url }, loc && { t: 'loc', slug: loc.m.slug, url: loc.im.url }];
   const ps = [...new Set([L.prop?.slug, B.prop].filter(Boolean))].flatMap((x) => { const p = stProp(x); const m = prMain(p); if (!m) return [];
     const use = L.prop?.slug === x ? L.prop.use : 'place'; const hand = use !== 'place' ? p.imgs.find((im) => im.role === 'hand' && im.id !== m.id) : null;
-    return [{ t: 'prop', slug: x, url: m.url, use, title: p.title }, ...(hand ? [{ t: 'prop', slug: x, id: hand.id, url: hand.url, hand: true, title: p.title }] : [])]; });
+    return [{ t: 'prop', slug: x, url: m.url, use, title: p.title, sz: prSize(p) }, ...(hand ? [{ t: 'prop', slug: x, id: hand.id, url: hand.url, hand: true, title: p.title }] : [])]; });
   return [...refs, ...ps].filter(Boolean).slice(0, 4);
 }
 function stShotPrompt(D, B, L, action) {
   const refs = stShotRefs(D, B, L); const hasLoc = refs.some((r) => r.t === 'loc');
   const base = hasLoc ? 'The person from image1, keeping the exact face, hair and outfit from image1, inside the location from image2. Keep the room, furniture and lighting exactly as in image2.' : 'The person from image1, keeping the exact face, hair and outfit from image1.';
-  const extra = refs.map((r, i) => (r.t !== 'prop' ? '' : r.hand ? `image${i + 1} shows the true size of the ${r.title} in a person's hand; keep exactly that scale.` : r.use === 'place' ? `The ${r.title} from image${i + 1} is ${prUseText('place', i + 1).replace(/^with the product from image\d+ /, '')}.` : `The person is ${/^with /.test(prUseText(r.use, i + 1)) ? "shown " : ""}${prUseText(r.use, i + 1)}.`)).filter(Boolean);
+  const extra = refs.map((r, i) => (r.t !== 'prop' ? '' : r.hand ? `image${i + 1} shows the true size of the ${r.title} in a person's hand; keep exactly that scale.` : `${r.use === 'place' ? `The ${r.title} from image${i + 1} is ${prUseText('place', i + 1).replace(/^with the product from image\d+ /, '')}.` : `The person is ${/^with /.test(prUseText(r.use, i + 1)) ? "shown " : ""}${prUseText(r.use, i + 1)}.`}${r.sz ? ` ${r.sz}` : ''}`)).filter(Boolean);
   return [base, (action || 'Medium shot from the waist up, talking naturally to someone off-camera.').trim(), 'Only one person in the frame. Photorealistic, vertical 9:16.', ...extra, (B.style || '').trim()].filter(Boolean).join('\n');
 }
 function stCheck(D, B) {
@@ -1632,7 +1632,10 @@ async function propView(q) {
   else PR.edit = null;
   PR.edit ? drawPropEdit() : drawPropList();
 }
-const prDraft = (p) => ({ itemId: p.itemId || null, title: p.title || '', slug: p.slug || '', links: { ...Object.fromEntries(PR_LINKS.map(([k]) => [k, ''])), ...(p.links || {}) }, pitch: p.pitch || '', uses: p.uses?.length ? [...p.uses] : ['hold'], folderId: p.folderId ? String(p.folderId) : String(PR.folders[0]?.id || ''), folderName: '', imgs: p.imgs || [], main: p.main || '', assets: p.assets || {}, files: [] });
+const prDraft = (p) => ({ itemId: p.itemId || null, title: p.title || '', slug: p.slug || '', links: { ...Object.fromEntries(PR_LINKS.map(([k]) => [k, ''])), ...(p.links || {}) }, pitch: p.pitch || '', uses: p.uses?.length ? [...p.uses] : ['hold'], folderId: p.folderId ? String(p.folderId) : String(PR.folders[0]?.id || ''), folderName: '', imgs: p.imgs || [], main: p.main || '', assets: p.assets || {}, size: { w: p.size?.w || '', h: p.size?.h || '', d: p.size?.d || '' }, src: p.src === 'online' ? 'online' : 'own', files: [] });
+// ขนาดจริงของสินค้า → ประโยคบอก AI (ไม่มีขนาด = ไม่ใส่)
+const prSize = (p) => { const z = p?.size || {}; const v = ['w', 'h', 'd'].map((k) => Number(z[k]) || 0); if (!v.some(Boolean)) return '';
+  const parts = [['wide', v[0]], ['tall', v[1]], ['deep', v[2]]].filter(([, n]) => n).map(([l, n]) => `${n} cm ${l}`); return `Real size of the ${p.title || 'product'}: about ${parts.join(', ')}; keep this scale relative to people and furniture.`; };
 const PR_ROLES = [['', 'ภาพนี้คือ…'], ['front', 'ด้านหน้า'], ['side', 'ด้านข้าง'], ['back', 'ด้านหลัง'], ['top', 'ด้านบน'], ['logo', 'โลโก้/ฉลาก'], ['hand', 'มือถือ (บอกขนาด)'], ['angle', 'มุมจาก 3D'], ['other', 'อื่นๆ']];
 // ===== 📦 โมเดล 3D: อัป .glb → หมุนดูในเบราว์เซอร์ → เก็บ 6 มุม (รูปทรงตรงกันทุกมุม) + คลิปหมุนรอบ (ใช้แทรกตอนต่อคลิป) =====
 let P3 = null; // { slug, r, scene, cam, ctl, model, raf }
@@ -1738,6 +1741,11 @@ function drawPropEdit() {
       <label class="f" for="prt">ชื่อสินค้า<input id="prt" type="text" maxlength="120" value="${esc(E.title)}" placeholder="เช่น ผ้าขาวม้าทอมือ ลายตาราง"></label>
       <label class="f" for="prs">ชื่ออังกฤษ (ใช้ตั้งชื่อไฟล์ · a-z 0-9 -)${saved ? ' <span class="muted">· แก้ไม่ได้หลังบันทึก</span>' : ''}<input id="prs" type="text" maxlength="20" value="${esc(E.slug)}" placeholder="เช่น pakaoma" autocapitalize="off" autocomplete="off" spellcheck="false" ${saved ? 'readonly' : ''}></label>
       <label class="f" for="prp">จุดขายสั้นๆ (ใช้ตอนเขียนเรื่อง/แคปชัน)<textarea id="prp" class="ig-ta" rows="3" maxlength="400" placeholder="เช่น ผ้าฝ้ายทอมือ ซับน้ำดี ใช้ได้ทั้งเช็ดตัว คลุมไหล่ ปูนั่ง">${esc(E.pitch)}</textarea></label>
+      <span class="ig-cap">ภาพสินค้ามาจาก</span>
+      <div class="chips"><button type="button" class="chip" data-prsrc="own" aria-pressed="${E.src !== 'online'}">ถ่ายเอง (มีของจริง)</button><button type="button" class="chip" data-prsrc="online" aria-pressed="${E.src === 'online'}">ภาพจากร้านออนไลน์</button></div>
+      ${E.src === 'online' ? '<span class="bd-hint">ภาพร้านมักมีตัวหนังสือ ป้ายราคา และมุมไม่ครบ · หลังบันทึก กด "ทำภาพหลายมุม" ระบบจะทำภาพสะอาด + มุมข้าง/หลัง/45° + ภาพมือถือให้ แล้ว ⭐ เก็บเข้าคลัง (ตั้งมุมให้อัตโนมัติ) · ใช้ภาพจากร้านที่ขายสินค้านั้นเอง ไม่ใช้ภาพของครีเอเตอร์คนอื่น</span>' : ''}
+      <span class="ig-cap">ขนาดจริง (ซม.) <span class="muted" style="font-weight:400">ไม่บังคับ · ดูจากหน้าร้าน ช่วยให้ขนาดในมือ/ในฉากถูก</span></span>
+      <div class="grid3">${[['w', 'กว้าง'], ['h', 'สูง'], ['d', 'ลึก']].map(([k, l]) => `<label class="f" for="prz_${k}">${l}<input id="prz_${k}" data-przs="${k}" type="number" inputmode="decimal" min="0" max="500" step="0.5" value="${esc(String(E.size[k] || ''))}" placeholder="ซม."></label>`).join('')}</div>
       <span class="ig-cap">วิธีใช้กับตัวละคร (เลือกได้หลายแบบ)</span>
       <div class="chips">${PR_USES.map(([k, l]) => `<button type="button" class="chip" data-pruse="${k}" aria-pressed="${E.uses.includes(k)}">${l}</button>`).join('')}</div>
       <label class="f" for="prf">โฟลเดอร์<select id="prf">${PR.folders.map((f) => `<option value="${f.id}"${String(f.id) === E.folderId ? ' selected' : ''}>${esc(f.name)}</option>`).join('')}<option value=""${E.folderId ? '' : ' selected'}>+ โฟลเดอร์ใหม่</option></select></label>
@@ -1749,8 +1757,9 @@ function drawPropEdit() {
     ${saved ? `<div class="grid2"><button type="button" class="btn dark" id="prmulti" ${prMain(E) ? '' : 'disabled'}>🎨 ทำภาพหลายมุม</button><button type="button" class="btn ghost" id="prdel">ลบสินค้า</button></div>` : ''}
   </main>${nav('profile')}`;
   const v = (s) => $(s).value;
-  const keep = () => { E.title = v('#prt'); if (!saved) E.slug = v('#prs'); E.pitch = v('#prp'); E.folderId = v('#prf'); E.folderName = $('#prfn')?.value || ''; app.querySelectorAll('[data-prlink]').forEach((x) => { E.links[x.dataset.prlink] = x.value.trim(); }); };
+  const keep = () => { E.title = v('#prt'); if (!saved) E.slug = v('#prs'); E.pitch = v('#prp'); app.querySelectorAll('[data-przs]').forEach((x) => { E.size[x.dataset.przs] = x.value; }); E.folderId = v('#prf'); E.folderName = $('#prfn')?.value || ''; app.querySelectorAll('[data-prlink]').forEach((x) => { E.links[x.dataset.prlink] = x.value.trim(); }); };
   $('#prf').onchange = () => { keep(); $('#prfn').closest('label').hidden = !!E.folderId; };
+  app.querySelectorAll('[data-prsrc]').forEach((b) => b.onclick = () => { keep(); E.src = b.dataset.prsrc; drawPropEdit(); });
   app.querySelectorAll('[data-pruse]').forEach((b) => b.onclick = () => { keep(); const k = b.dataset.pruse; E.uses = E.uses.includes(k) ? E.uses.filter((x) => x !== k) : [...E.uses, k]; drawPropEdit(); });
   $('#prup').onchange = (e) => { keep(); const room = 12 - E.imgs.length - E.files.length; const fs2 = [...e.target.files].filter((f) => f.size <= 20e6).slice(0, Math.max(0, room)); if (!fs2.length) return toast(room <= 0 ? 'ครบ 12 ภาพแล้ว' : 'ไฟล์ใหญ่เกิน 20MB'); E.files.push(...fs2.map((f) => ({ f, url: URL.createObjectURL(f) }))); drawPropEdit(); };
   app.querySelectorAll('[data-prrm]').forEach((b) => b.onclick = () => { keep(); const [x] = E.files.splice(Number(b.dataset.prrm), 1); URL.revokeObjectURL(x.url); drawPropEdit(); });
@@ -1767,23 +1776,23 @@ function drawPropEdit() {
     if (!E.imgs.length && !E.files.length) return toast('แนบภาพจริงของสินค้าอย่างน้อย 1 ภาพ');
     PR.busy = true; drawPropEdit();
     try {
-      const data = { slug, links: E.links, pitch: E.pitch.trim(), uses: E.uses };
+      const data = { slug, links: E.links, pitch: E.pitch.trim(), uses: E.uses, src: E.src, size: Object.fromEntries(['w', 'h', 'd'].map((k) => [k, Math.max(0, Number(E.size[k]) || 0)])) };
       if (saved) await api(`api/plib/items/${E.itemId}`, { method: 'PATCH', body: { title: E.title.trim(), data } });
       else { const x = await api('api/plib/items', { method: 'POST', body: { kind: 'prop', title: E.title.trim(), data, ...(E.folderId ? { folderId: Number(E.folderId) } : { folderName: E.folderName.trim() }) } }); E.itemId = x.item?.id || x.id; E.slug = slug; }
       for (const [i, x] of E.files.entries()) { const fd = new FormData(); fd.append('img', x.f, x.f.name); if (i === 0 && !E.imgs.length) fd.append('main', '1'); const r = await api(`api/drama/props/${slug}/imgs`, { method: 'POST', body: fd }); E.imgs = r.item.imgs; E.main = r.item.main; URL.revokeObjectURL(x.url); }
       E.files = []; PR.busy = false; toast('บันทึกสินค้าแล้ว · ภาพส่งเข้า Drive อัตโนมัติ'); go('prompts?tab=prop');
     } catch (er) { PR.busy = false; toast(er.message); drawPropEdit(); }
   };
-  $('#prmulti')?.addEventListener('click', () => igFromProp({ ...E, title: E.title }));
+  $('#prmulti')?.addEventListener('click', () => { keep(); igFromProp({ ...E, title: E.title }); });
   $('#prdel')?.addEventListener('click', async (e) => { const b = e.currentTarget; if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'แตะอีกครั้งเพื่อลบ (ภาพในคลังยังอยู่)'; return; } try { await api(`api/plib/items/${E.itemId}`, { method: 'DELETE' }); toast('ลบสินค้าแล้ว'); go('prompts?tab=prop'); } catch (er) { toast(er.message); } });
 }
 // 📦 → 🎨: ภาพต้นแบบของสินค้าเป็น image1 + การ์ดพรอมต์สินค้า (มุมภาพเลือกในข้อ 5)
 function igFromProp(p) {
   const m = prMain(p); if (!m) return toast('สินค้านี้ยังไม่มีภาพ');
-  const text = `The product from image1: ${p.title}. Keep its exact shape, proportions, colors, pattern, logo, text and material from image1. Photorealistic product photo.`;
+  const text = `The product from image1: ${p.title}. Keep its exact shape, proportions, colors, pattern, logo, text and material from image1. Photorealistic product photo.${prSize(p) ? `\n${prSize(p)}` : ''}`;
   IG.cards = [{ id: igId(), on: true, label: `📦 ${p.title}`, hint: 'prop', text, orig: text, prop: p.slug }];
   IG.refs = [{ t: 'prop', slug: p.slug, id: m.id, url: m.url }];
-  IG.angles = IG.angles.filter((a) => !a.startsWith('p_')); if (!IG.angles.some((a) => a.startsWith('p_'))) IG.angles.push('p_cut', 'p_front', 'p_45');
+  IG.angles = IG.angles.filter((a) => !a.startsWith('p_')); IG.angles.push(...(p.src === 'online' ? ['p_clean', 'p_side', 'p_back', 'p_45', 'p_hand'] : ['p_cut', 'p_front', 'p_45']));
   IG.ratio = '1:1'; IG.count = 1; IG.src = p.title; IG.focus = true;
   go('prompts?tab=img');
 }
@@ -1827,6 +1836,7 @@ function igFromLine(D, B, L, li, code) {
     if (!ps || used.has(ps) || IG.refs.length >= 4) continue; const p = (DM.props || []).find((x) => x.slug === ps); const pm = prMain(p); if (!pm) continue;
     used.add(ps); IG.refs.push({ t: 'prop', slug: ps, id: pm.id, url: pm.url }); const n = IG.refs.length;
     extra.push(use === 'place' ? `The ${p.title} from image${n} is ${prUseText('place', n).replace(/^with the product from image\d+ /, '')}.` : `The person is ${/^with /.test(prUseText(use, n)) ? "shown " : ""}${prUseText(use, n)}.`);
+    if (prSize(p)) extra.push(prSize(p));
     const hand = use !== 'place' ? p.imgs.find((im) => im.role === 'hand' && im.id !== pm.id) : null;
     if (hand && IG.refs.length < 4) { IG.refs.push({ t: 'prop', slug: ps, id: hand.id, url: hand.url }); extra.push(`image${IG.refs.length} shows the true size of the ${p.title} in a person's hand; keep exactly that scale.`); }
   }
@@ -1844,8 +1854,10 @@ const IG_RATIO = [['9:16', '9:16 แนวตั้ง'], ['16:9', '16:9 แน�
 const IG_ANG = [['sh_face', 'แผ่นรวมใบหน้าครบทุกมุม'], ['ub_f', 'ครึ่งตัวหน้าตรง'], ['fb_f', 'เต็มตัวยืนตรง']];
 // มุมภาพสินค้า (การ์ด 📦): ต่อท้ายพรอมต์สินค้า 1 มุม = 1 พรอมต์
 const IG_PANG = [
+  ['p_clean', 'ภาพสะอาด (ลบตัวหนังสือร้าน)', "Clean photo of exactly the product from image1 alone: remove every added text, price tag, discount badge, sticker, watermark and shop graphic that is not printed on the product itself; keep the product's own printed label and logo unchanged; pure white background, centered, soft studio light."],
   ['p_cut', 'ตัดพื้นขาว', 'Studio packshot of the product alone, isolated on a pure white background, centered, soft even lighting, no people, no other objects.'],
   ['p_front', 'ด้านหน้า', 'Front view of the product alone, centered, plain light gray background, soft studio lighting.'],
+  ['p_back', 'ด้านหลัง', 'Back view of the same product alone (rotate it 180 degrees), consistent shape and materials, plain light gray background, soft studio lighting.'],
   ['p_side', 'ด้านข้าง', 'Side view of the product alone, centered, plain light gray background, soft studio lighting.'],
   ['p_45', 'มุม 45°', 'Three-quarter 45-degree view of the product alone, centered, plain light gray background, soft studio lighting.'],
   ['p_hand', 'ในมือคน', "Close-up of a person's hand holding the product, the product in sharp focus, soft plain background."],
@@ -1967,7 +1979,7 @@ function igBind() {
   const q = (s) => app.querySelectorAll(s);
   $('#igf')?.addEventListener('change', async (e) => { IG.fid = e.target.value; await igLoadFolder(); drawImg(); });
   q('[data-pitem]').forEach((b) => b.onclick = () => { const p = (DM.props || []).find((x) => String(x.itemId) === b.dataset.pitem); const m = prMain(p); if (!m) return toast('สินค้านี้ยังไม่มีภาพ · เพิ่มภาพในแท็บ 📦 สินค้า');
-    const text = `The product from image${IG.refs.length + 1}: ${p.title}. Keep its exact shape, proportions, colors, pattern, logo, text and material from image${IG.refs.length + 1}. Photorealistic product photo.`;
+    const text = `The product from image${IG.refs.length + 1}: ${p.title}. Keep its exact shape, proportions, colors, pattern, logo, text and material from image${IG.refs.length + 1}. Photorealistic product photo.${prSize(p) ? `\n${prSize(p)}` : ''}`;
     if (!IG.refs.some((r) => r.t === 'prop' && r.slug === p.slug)) { if (IG.refs.length >= 4) return toast('ภาพอ้างอิงเต็ม 4 ภาพแล้ว'); IG.refs.push({ t: 'prop', slug: p.slug, id: m.id, url: m.url }); }
     IG.cards.push({ id: igId(), on: true, label: `📦 ${p.title}`, hint: 'prop', text, orig: text, prop: p.slug }); if (!IG.angles.some((a) => a.startsWith('p_'))) IG.angles.push('p_cut', 'p_front', 'p_45'); IG.src = p.title; drawImg(); toast('เพิ่มสินค้า + ภาพต้นแบบเป็นภาพอ้างอิงแล้ว'); });
   q('[data-item]').forEach((b) => b.onclick = async () => { b.disabled = true; try { await igOpenItem(b.dataset.item); drawImg(); } catch (e) { b.disabled = false; toast(e.message); } });
@@ -2077,7 +2089,7 @@ function igKeep(j, f) {
         if (Lx) { Lx.pose = x.pose; await scSave(true); toast(`เก็บเข้าคลัง ${slug} แล้ว · ตั้งเป็นท่าของบรรทัดนี้แล้ว กด 🎬 ได้เลย`); }
         else toast(`เก็บเข้าคลังตัวละคร ${slug} แล้ว · ส่งเข้า Drive อัตโนมัติ`);
       } else if (kind === 'prop') {
-        const slug = $b('#kps').value; const x = await api(`api/drama/props/${slug}/imgs`, { method: 'POST', body: { job: j.id, f } });
+        const slug = $b('#kps').value; const role = { p_clean: 'front', p_cut: 'front', p_front: 'front', p_side: 'side', p_back: 'back', p_45: 'angle', p_hand: 'hand', p_use: 'other' }[j.ref?.hint] || ''; const x = await api(`api/drama/props/${slug}/imgs`, { method: 'POST', body: { job: j.id, f, ...(role ? { role } : {}) } });
         DM.props = props.map((p) => (p.slug === slug ? { ...p, imgs: x.item.imgs, main: x.item.main } : p)); toast(`เก็บเข้าคลังสินค้า ${slug} แล้ว · ส่งเข้า Drive อัตโนมัติ`);
       } else {
         const slug = $b('#kls').value || $b('#kln').value.trim().toLowerCase();

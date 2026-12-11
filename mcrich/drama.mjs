@@ -302,7 +302,9 @@ export function registerDrama(app, { q, auth, wrap, log, DATA_DIR, drive }) {
   const LINKS = ['shopee', 'tiktok', 'lazada', 'facebook', 'google'];
   async function propItems(uid) {
     const rows = (await q("SELECT i.id, i.title, i.data, i.folder_id, f.name folder FROM prompt_items i LEFT JOIN prompt_folders f ON f.id=i.folder_id WHERE i.user_id=$1 AND i.kind='prop' ORDER BY i.id", [uid])).rows;
-    return rows.map((r) => { const d = typeof r.data === 'string' ? JSON.parse(r.data || '{}') : r.data || {}; return { itemId: r.id, title: r.title, folder: r.folder || '', folderId: r.folder_id, slug: toSlug(d.slug || ''), links: Object.fromEntries(LINKS.map((k) => [k, clean(d.links?.[k], 500)])), pitch: clean(d.pitch, 400), uses: (Array.isArray(d.uses) ? d.uses : []).map((u) => clean(u, 20)).filter(Boolean) }; }).filter((x) => x.slug);
+    return rows.map((r) => { const d = typeof r.data === 'string' ? JSON.parse(r.data || '{}') : r.data || {}; return { itemId: r.id, title: r.title, folder: r.folder || '', folderId: r.folder_id, slug: toSlug(d.slug || ''), links: Object.fromEntries(LINKS.map((k) => [k, clean(d.links?.[k], 500)])), pitch: clean(d.pitch, 400), uses: (Array.isArray(d.uses) ? d.uses : []).map((u) => clean(u, 20)).filter(Boolean),
+      // ขนาดจริง (ซม.) ใช้บอก AI ให้สินค้าขนาดถูก · ที่มาภาพ: ถ่ายเอง / จากร้านออนไลน์
+      size: Object.fromEntries(['w', 'h', 'd'].map((k) => [k, Math.max(0, Math.min(500, Number(d.size?.[k]) || 0))])), src: d.src === 'online' ? 'online' : 'own' }; }).filter((x) => x.slug);
   }
   // รายการสินค้าพร้อมภาพ (หน้า 📦 · หน้าบท · 🎨)
   app.get('/api/drama/products', auth, admin(async (req, res) => {

@@ -451,3 +451,4 @@ CREATE TABLE IF NOT EXISTS post_prod (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (user_id, series, ep)
 );
+ALTER TABLE post_missions ADD COLUMN IF NOT EXISTS start_on DATE;  -- วันเริ่มลุย (นับ "ต้องทำ/วัน" และวางคิวเริ่มจากวันนี้)

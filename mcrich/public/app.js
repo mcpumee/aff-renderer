@@ -4720,10 +4720,11 @@ async function missionView() {
   const read = () => ({ title: $('#mf_t').value, kind: $('#mf_k').value, platform: $('#mf_p').value, target: $('#mf_g').value, unit: $('#mf_u').value, reward: $('#mf_r').value, deadline: $('#mf_d').value, note: $('#mf_n').value });
   $('main').innerHTML = `${PLAN_TABS('mission')}
     <section class="card"><div class="row between"><b>ภารกิจเดือน${esc(mon)}</b><span class="muted">ได้แล้ว ${num(got)}/${num(all)} บาท</span></div>
+      ${ms.length ? `<label class="f">🚀 วันเริ่มลุย (นับ "ต้องทำ/วัน" และวางคิวเริ่มจากวันนี้)<input type="date" id="ms_so" value="${esc(ms[0].startOn || '')}"></label>` : ''}
       <span class="muted" style="font-size:13px">ตัวเลขเป้า/รางวัลให้แก้ตามหน้า Affiliate › ภารกิจ ในแอป Shopee (เปลี่ยนทุกเดือน และแต่ละบัญชีไม่เท่ากัน)</span></section>
     ${ms.length ? ms.map((m) => `<section class="card"><div class="row between" style="gap:8px"><b>${esc(m.title)}</b><span class="badge ${m.ok ? 'b-ok' : m.perDay > 2 && m.kind === 'clips' ? 'b-warn' : 'b-lime'}">${m.ok ? '✅ ได้แล้ว' : m.perDay > 2 && m.kind === 'clips' ? '🔴 ไม่ทันแล้ว' : '⏳ กำลังทำ'}</span></div>
       <div class="pp-bar" aria-hidden="true"><i style="width:${Math.min(100, (m.done / m.target) * 100)}%"></i></div>
-      <span class="muted">${num(m.done)}/${num(m.target)} ${esc(m.unit)}${m.left ? ` · เหลือ ${num(m.left)} · ต้องทำ ~${m.perDay}/วัน (${m.daysLeft} วัน)` : ''} · รางวัล ${num(m.reward)} บาท${m.kind === 'clips' ? ` · นับจาก ${m.platformLabel ? esc(m.platformLabel) : 'ทุกแพลตฟอร์ม'} ในแผน EP` : ''}</span>
+      <span class="muted">${num(m.done)}/${num(m.target)} ${esc(m.unit)}${m.left ? ` · เหลือ ${num(m.left)} · ต้องทำ ~${m.perDay}/วัน (${m.daysLeft} วัน${m.startOn && new Date(`${m.startOn}T00:00:00`) > new Date() ? ` เริ่ม ${ppDay(`${m.startOn}T12:00:00`)}` : ''})` : ''} · รางวัล ${num(m.reward)} บาท${m.kind === 'clips' ? ` · นับจาก ${m.platformLabel ? esc(m.platformLabel) : 'ทุกแพลตฟอร์ม'} ในแผน EP` : ''}</span>
       ${m.note ? `<span class="muted" style="font-size:13px">${esc(m.note)}</span>` : ''}
       <div class="row" style="gap:6px;flex-wrap:wrap">${m.kind === 'clips' && m.platform && !m.ok ? `<button type="button" class="btn sm" data-q="${m.id}" data-pd="${Math.max(1, Math.min(2, Math.ceil(m.perDay)))}">📅 วางคิวคลิปให้ทัน</button>` : ''}${m.kind === 'manual' ? `<button type="button" class="btn dark sm" data-inc="${m.id}" data-v="${m.done + 1}">+1</button><button type="button" class="btn dark sm" data-set="${m.id}" data-v="${m.done}">กรอกยอด</button>` : ''}
         <button type="button" class="btn dark sm" data-edit="${m.id}">แก้ไข</button><button type="button" class="btn dark sm" data-mdel="${m.id}" aria-label="ลบภารกิจ ${esc(m.title)}">ลบ</button></div></section>`).join('')
@@ -4735,6 +4736,7 @@ async function missionView() {
   const bindForm = () => { const k = $('#mf_k'); if (k) k.onchange = kindSync; kindSync(); };
   bindForm();
   $('#mf_add').onclick = () => api('api/missions', { method: 'POST', body: read() }).then(() => { toast('เพิ่มภารกิจแล้ว'); re(); }).catch((e) => toast(e.message));
+  const so = $('#ms_so'); if (so) so.onchange = () => api('api/missions/start-on', { method: 'PUT', body: { date: so.value } }).then(() => { toast(so.value ? `เริ่มลุย ${ppDay(`${so.value}T12:00:00`)}` : 'ล้างวันเริ่มแล้ว'); re(); }).catch((e) => toast(e.message));
   const start = (from) => api('api/missions/start', { method: 'POST', body: { from } }).then((r) => { toast(`เพิ่ม ${r.n} ภารกิจแล้ว แก้ตัวเลขให้ตรงแอปได้เลย`); re(); }).catch((e) => toast(e.message));
   const s1 = $('#ms_sample'); if (s1) s1.onclick = () => start('sample');
   const s2 = $('#ms_last'); if (s2) s2.onclick = () => start('last');

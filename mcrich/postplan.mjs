@@ -26,18 +26,20 @@ export function registerPostPlan(app, { q, auth, wrap, log, push = async () => 0
     planAt: r.plan_at, status: r.status, postedAt: r.posted_at, url: r.url, note: r.note });
 
   async function missions(uid, month) {
-    const { rows } = await q("SELECT *, to_char(deadline,'YYYY-MM-DD') AS dl FROM post_missions WHERE user_id=$1 AND month=$2 ORDER BY id", [uid, month]);
+    const { rows } = await q("SELECT *, to_char(deadline,'YYYY-MM-DD') AS dl, to_char(start_on,'YYYY-MM-DD') AS so FROM post_missions WHERE user_id=$1 AND month=$2 ORDER BY id", [uid, month]);
     if (!rows.length) return [];
     const from = new Date(`${month}T00:00:00+07:00`); const nx = new Date(`${month}T00:00:00Z`); nx.setUTCMonth(nx.getUTCMonth() + 1); const to = new Date(`${nx.toISOString().slice(0, 10)}T00:00:00+07:00`);
     const cnt = (await q(`SELECT platform, count(*)::int n FROM post_plan WHERE user_id=$1 AND status='posted' AND posted_at >= $2 AND posted_at < $3 GROUP BY platform`, [uid, from, to])).rows;
     const by = Object.fromEntries(cnt.map((c) => [c.platform, c.n])); const all = cnt.reduce((a, c) => a + c.n, 0);
-    const end = new Date(to.getTime() - 1); const daysLeft = Math.max(1, Math.ceil((end - Date.now()) / 864e5));
-    const deadline = (m) => (m.dl ? Math.max(1, Math.ceil((new Date(`${m.dl}T23:59:59+07:00`) - Date.now()) / 864e5)) : daysLeft);
+    const end = new Date(to.getTime() - 1);
+    // นับวันทำงานจาก "วันเริ่มลุย" (ถ้ายังไม่ถึง) หรือจากตอนนี้ ถึงวันหมดเขต/สิ้นเดือน
+    const deadline = (m) => { const from = m.so ? Math.max(Date.now(), new Date(`${m.so}T00:00:00+07:00`).getTime()) : Date.now();
+      const stop = m.dl ? new Date(`${m.dl}T23:59:59+07:00`).getTime() : end.getTime(); return Math.max(1, Math.ceil((stop - from) / 864e5)); };
     return rows.map((m) => {
       const done = m.kind === 'clips' ? (m.platform ? by[m.platform] || 0 : all) : m.done;
       const left = Math.max(0, m.target - done); const dl = deadline(m);
       return { id: m.id, title: m.title, kind: m.kind, platform: m.platform, platformLabel: PP_PLATFORMS[m.platform] || '', target: m.target, reward: m.reward, unit: m.unit,
-        done, left, perDay: left ? Math.round((left / dl) * 10) / 10 : 0, daysLeft: dl, deadline: m.dl, note: m.note, ok: done >= m.target };
+        done, left, perDay: left ? Math.round((left / dl) * 10) / 10 : 0, daysLeft: dl, startOn: m.so, deadline: m.dl, note: m.note, ok: done >= m.target };
     });
   }
 
@@ -146,7 +148,8 @@ export function registerPostPlan(app, { q, auth, wrap, log, push = async () => 0
   app.post('/api/missions', auth, wrap(async (req, res) => {
     const m = mBody(req.body || {}); if (!m.title) return res.status(400).json({ error: 'ใส่ชื่อภารกิจ' });
     if ((await q('SELECT count(*)::int n FROM post_missions WHERE user_id=$1 AND month=$2', [req.uid, monthStart()])).rows[0].n >= 60) return res.status(429).json({ error: 'ภารกิจเดือนนี้เยอะเกินไป' });
-    await q(`INSERT INTO post_missions(user_id,month,title,kind,platform,target,reward,unit,deadline,note) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+    await q(`INSERT INTO post_missions(user_id,month,title,kind,platform,target,reward,unit,deadline,note,start_on) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,
+      (SELECT max(start_on) FROM post_missions WHERE user_id=$1 AND month=$2))`,
       [req.uid, monthStart(), m.title, m.kind, m.platform, m.target, m.reward, m.unit, m.deadline, m.note]);
     res.json({ ok: true });
   }));
@@ -163,11 +166,17 @@ export function registerPostPlan(app, { q, auth, wrap, log, push = async () => 0
   app.delete('/api/missions/:id', auth, wrap(async (req, res) => {
     await q('DELETE FROM post_missions WHERE id=$1 AND user_id=$2', [Number(req.params.id) || 0, req.uid]); res.json({ ok: true });
   }));
+  // วันเริ่มลุยของเดือนนี้ (ใช้กับทุกภารกิจของเดือน)
+  app.put('/api/missions/start-on', auth, wrap(async (req, res) => {
+    const d = /^\d{4}-\d{2}-\d{2}$/.test(req.body?.date || '') ? req.body.date : null;
+    await q('UPDATE post_missions SET start_on=$3 WHERE user_id=$1 AND month=$2', [req.uid, monthStart(), d]);
+    res.json({ ok: true });
+  }));
   // เริ่มเดือนใหม่: ใส่ตัวอย่าง Shopee หรือคัดลอกจากเดือนก่อน (ยอด "กรอกเอง" เริ่มที่ 0)
   app.post('/api/missions/start', auth, wrap(async (req, res) => {
     const month = monthStart();
     if ((await q('SELECT 1 FROM post_missions WHERE user_id=$1 AND month=$2 LIMIT 1', [req.uid, month])).rowCount) return res.status(409).json({ error: 'เดือนนี้มีภารกิจแล้ว' });
-    let list;
+    let list; const startOn = /^\d{4}-\d{2}-\d{2}$/.test(req.body?.startOn || '') ? req.body.startOn : null;
     if (req.body?.from === 'last') {
       const prev = new Date(`${month}T00:00:00Z`); prev.setUTCMonth(prev.getUTCMonth() - 1);
       list = (await q('SELECT title,kind,platform,target,reward,unit,note FROM post_missions WHERE user_id=$1 AND month=$2 ORDER BY id', [req.uid, prev.toISOString().slice(0, 10)])).rows
@@ -175,7 +184,7 @@ export function registerPostPlan(app, { q, auth, wrap, log, push = async () => 0
       if (!list.length) return res.status(404).json({ error: 'เดือนก่อนไม่มีภารกิจ' });
     } else list = SAMPLE;
     for (const [title, kind, platform, target, reward, unit, note] of list)
-      await q('INSERT INTO post_missions(user_id,month,title,kind,platform,target,reward,unit,note) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)', [req.uid, month, title, kind, platform, target, reward, unit, note]);
+      await q('INSERT INTO post_missions(user_id,month,title,kind,platform,target,reward,unit,note,start_on) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)', [req.uid, month, title, kind, platform, target, reward, unit, note, startOn]);
     res.json({ ok: true, n: list.length });
   }));
 
@@ -196,13 +205,16 @@ export function registerPostPlan(app, { q, auth, wrap, log, push = async () => 0
     const planned = (await q(`SELECT count(*)::int n FROM post_plan WHERE user_id=$1 AND platform=$2 AND status NOT IN ('posted','skip') AND plan_at >= now() AND plan_at <= $3`, [req.uid, m.platform, lastDay])).rows[0].n;
     let need = Math.max(0, m.target - m.done - planned);
     if (!need) return res.json({ ok: true, n: 0, msg: 'วางคิวครบแล้ว' });
-    let n = 0; const day0 = bkk().toISOString().slice(0, 10);
+    let n = 0; const today = bkk().toISOString().slice(0, 10); const day0 = m.startOn && m.startOn > today ? m.startOn : today;
     for (let d = 0; need > 0 && d < 62; d++) {
       const day = new Date(new Date(`${day0}T00:00:00Z`).getTime() + d * 864e5).toISOString().slice(0, 10);
       for (let k = 0; k < perDay && need > 0; k++) {
         const when = at(day, times[k]); if (!when || when < new Date() || when > lastDay) continue;
         const ep = `${day.slice(8, 10)}/${day.slice(5, 7)} #${k + 1}`;
-        for (const p of [m.platform, ...extra]) await q(`INSERT INTO post_plan(user_id,series,ep,platform,plan_at) VALUES($1,$2,$3,$4,$5) ON CONFLICT (user_id,series,ep,platform) DO NOTHING`, [req.uid, series, ep, p, when]);
+        // ช่องนี้มีคิวแล้ว → ข้ามไปช่องถัดไป ไม่นับซ้ำ
+        const ins = await q(`INSERT INTO post_plan(user_id,series,ep,platform,plan_at) VALUES($1,$2,$3,$4,$5) ON CONFLICT (user_id,series,ep,platform) DO NOTHING`, [req.uid, series, ep, m.platform, when]);
+        if (!ins.rowCount) continue;
+        for (const p of extra) await q(`INSERT INTO post_plan(user_id,series,ep,platform,plan_at) VALUES($1,$2,$3,$4,$5) ON CONFLICT (user_id,series,ep,platform) DO NOTHING`, [req.uid, series, ep, p, when]);
         // คลิปเดี่ยว: ผลิตเสร็จก่อนโพสต์ 3 ชม. (ไม่ใช่ 1 วันแบบ EP)
         await q(`INSERT INTO post_prod(user_id,series,ep,due_at) VALUES($1,$2,$3,$4) ON CONFLICT (user_id,series,ep) DO NOTHING`, [req.uid, series, ep, new Date(when.getTime() - 3 * 3600e3)]);
         need--; n++;

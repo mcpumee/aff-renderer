@@ -4684,6 +4684,7 @@ async function ppView() {
       <div class="chips" id="pa_pl">${pOpts.map(([k, l]) => `<button type="button" class="chip" data-p="${k}" aria-pressed="${['tiktok', 'fb', 'ig', 'yts'].includes(k)}">${l}</button>`).join('')}</div>
       <div class="grid2"><label class="f">วันโพสต์ EP แรก<input type="date" id="pa_start" value="${ppToday()}"></label><label class="f">เวลา<input type="time" id="pa_time" value="19:00"></label></div>
       <div class="grid2"><label class="f">EP ถัดไปห่างกัน (วัน)<input type="number" id="pa_every" min="0" value="1" inputmode="numeric"></label><label class="f">ช่อง/เพจ (ไม่บังคับ)<input type="text" id="pa_ch" placeholder="เช่น เพจละคร"></label></div>
+      <label class="f" id="pa_gw" hidden>ชื่อกลุ่ม Facebook (คั่นด้วย , · ได้ 1 รายการต่อกลุ่ม)<input type="text" id="pa_g" placeholder="เช่น ของดีหาดใหญ่, รวมของถูก Shopee"></label>
       <button type="button" class="btn" id="pa_go" style="width:100%">เพิ่มเข้าแผน</button></details>
     <p class="muted" style="font-size:13px">ถึงเวลาโพสต์ระบบเตือนเข้ามือถือ + LINE · ทุกเช้า 08:00 สรุปงานค้างและภารกิจทาง LINE</p>`;
   const re = () => ppView().catch((e) => toast(e.message));
@@ -4693,11 +4694,12 @@ async function ppView() {
   app.querySelectorAll('[data-url]').forEach((b) => b.onclick = () => { const x = d.items.find((i) => String(i.id) === b.dataset.url); const u = prompt('ลิงก์โพสต์', x?.url || ''); if (u !== null) patch(b.dataset.url, { url: u.trim() }, 'บันทึกลิงก์แล้ว'); });
   app.querySelectorAll('[data-note]').forEach((b) => b.onclick = () => { const x = d.items.find((i) => String(i.id) === b.dataset.note); const u = prompt('โน้ต', x?.note || ''); if (u !== null) patch(b.dataset.note, { note: u }, 'บันทึกแล้ว'); });
   app.querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => { if (!confirm('ลบรายการนี้?')) return; await api(`api/postplan/${b.dataset.del}`, { method: 'DELETE' }).catch((e) => toast(e.message)); re(); });
-  app.querySelectorAll('#pa_pl [data-p]').forEach((b) => b.onclick = () => b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') === 'true' ? 'false' : 'true'));
+  const gSync = () => { $('#pa_gw').hidden = app.querySelector('#pa_pl [data-p="fbgroup"]')?.getAttribute('aria-pressed') !== 'true'; };
+  app.querySelectorAll('#pa_pl [data-p]').forEach((b) => b.onclick = () => { b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') === 'true' ? 'false' : 'true'); gSync(); });
   $('#pa_one').onchange = (e) => { $('#pa_eps').hidden = e.target.checked; $('#pa_lblw').hidden = !e.target.checked; };
   $('#pa_go').onclick = async (e) => {
     const body = { series: $('#pa_se').value, single: $('#pa_one').checked, epLabel: $('#pa_lbl').value, epFrom: $('#pa_from').value, epTo: $('#pa_to').value,
-      platforms: [...app.querySelectorAll('#pa_pl [aria-pressed="true"]')].map((b) => b.dataset.p), start: $('#pa_start').value, time: $('#pa_time').value, everyDays: $('#pa_every').value, channel: $('#pa_ch').value };
+      platforms: [...app.querySelectorAll('#pa_pl [aria-pressed="true"]')].map((b) => b.dataset.p), start: $('#pa_start').value, time: $('#pa_time').value, everyDays: $('#pa_every').value, channel: $('#pa_ch').value, groups: $('#pa_g').value };
     e.target.disabled = true;
     try { const r = await api('api/postplan/bulk', { method: 'POST', body }); toast(r.n ? `เพิ่ม ${r.n} รายการแล้ว` : 'มีรายการนี้อยู่แล้ว'); PP.f = 'open'; re(); }
     catch (x) { toast(x.message); e.target.disabled = false; }

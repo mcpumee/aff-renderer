@@ -1,6 +1,6 @@
 // Mc Rich — แผนโพสต์ราย EP × แพลตฟอร์ม + ภารกิจรายเดือน (เช่น Shopee Affiliate)
 // ดูบนมือถือที่ #plan?tab=ep / #plan?tab=mission · ถึงเวลาโพสต์ → แจ้งเตือนมือถือ + LINE · สรุปทุกเช้า 08:00 (เวลาไทย) ทาง LINE
-export const PP_PLATFORMS = { tiktok: 'TikTok', fb: 'Facebook Reels', ig: 'Instagram Reels', yts: 'YouTube Shorts', yt: 'YouTube (ยาว)', shopee: 'Shopee Video', thaimart: 'Thaimart', lemon8: 'Lemon8' };
+export const PP_PLATFORMS = { tiktok: 'TikTok', fb: 'Facebook Reels', ig: 'Instagram Reels', yts: 'YouTube Shorts', yt: 'YouTube (ยาว)', shopee: 'Shopee Video', thaimart: 'Thaimart', fbgroup: 'Facebook กลุ่ม (เฟสส่วนตัว)', lemon8: 'Lemon8' };
 export const PP_STAGE = { idea: 'ยังไม่เริ่ม', script: 'เขียนบท', make: 'สร้างภาพ/เสียง/ถ่าย', edit: 'ตัดต่อ', ready: 'พร้อมโพสต์' };
 const STAGE_ORDER = Object.keys(PP_STAGE);
 export const PP_STATUS = { todo: 'ยังไม่ทำ', edited: 'ตัดเสร็จ', uploaded: 'อัปแล้ว/ตั้งเวลา', posted: 'โพสต์แล้ว', skip: 'ข้าม' };
@@ -96,6 +96,8 @@ export function registerPostPlan(app, { q, auth, wrap, log, push = async () => 0
     if (!plats.length) return res.status(400).json({ error: 'เลือกแพลตฟอร์มอย่างน้อย 1 ที่' });
     const from = int(b.epFrom, 0, 999, 1); const to = int(b.epTo, from, 999, from);
     if ((to - from + 1) * plats.length > 400) return res.status(400).json({ error: 'เพิ่มได้ครั้งละไม่เกิน 400 รายการ' });
+    const groups = [...new Set(String(b.groups || '').split(/[,\n]/).map((x) => txt(x, 80)).filter(Boolean))].slice(0, 30);
+    if ((to - from + 1) * (plats.length + groups.length) > 400) return res.status(400).json({ error: 'เพิ่มได้ครั้งละไม่เกิน 400 รายการ' });
     const every = int(b.everyDays, 0, 60, 1); const start = /^\d{4}-\d{2}-\d{2}$/.test(b.start || '') ? b.start : null;
     const n0 = (await q('SELECT count(*)::int n FROM post_plan WHERE user_id=$1', [req.uid])).rows[0].n;
     if (n0 > 5000) return res.status(429).json({ error: 'รายการเยอะเกินไป ลบของเก่าก่อน' });
@@ -104,9 +106,13 @@ export function registerPostPlan(app, { q, auth, wrap, log, push = async () => 0
       const ep = b.single ? txt(b.epLabel, 40) || 'คลิป' : `EP${String(e).padStart(2, '0')}`;
       let when = null; if (start) { when = at(start, b.time); if (when) when = new Date(when.getTime() + (e - from) * every * 864e5); }
       for (const p of plats) {
-        const r = await q(`INSERT INTO post_plan(user_id,series,ep,platform,channel,plan_at) VALUES($1,$2,$3,$4,$5,$6)
-          ON CONFLICT (user_id, series, ep, platform) DO NOTHING RETURNING id`, [req.uid, series, ep, p, txt(b.channel, 80), when]);
-        n += r.rowCount;
+        // Facebook กลุ่ม: 1 รายการต่อ 1 กลุ่ม (ช่อง = ชื่อกลุ่ม)
+        const chans = p === 'fbgroup' && groups.length ? groups : [p === 'fbgroup' ? '' : txt(b.channel, 80)];
+        for (const ch of chans) {
+          const r = await q(`INSERT INTO post_plan(user_id,series,ep,platform,channel,plan_at) VALUES($1,$2,$3,$4,$5,$6)
+            ON CONFLICT (user_id,series,ep,platform,channel) DO NOTHING RETURNING id`, [req.uid, series, ep, p, ch, when]);
+          n += r.rowCount;
+        }
       }
       if (b.single) break;
     }
@@ -133,7 +139,7 @@ export function registerPostPlan(app, { q, auth, wrap, log, push = async () => 0
     if (!set.length) return res.json({ ok: true });
     set.push('updated_at=now()');
     try { await q(`UPDATE post_plan SET ${set.join(', ')} WHERE id=$1`, v); }
-    catch (e) { if (e.code === '23505') return res.status(409).json({ error: 'มี EP นี้ในแพลตฟอร์มนี้แล้ว' }); throw e; }
+    catch (e) { if (e.code === '23505') return res.status(409).json({ error: 'มี EP นี้ในแพลตฟอร์ม/กลุ่มนี้แล้ว' }); throw e; }
     if (['edited', 'uploaded', 'posted'].includes(b.status)) await prodReady(req.uid, cur.series, cur.ep);
     res.json({ ok: true });
   }));
@@ -212,9 +218,9 @@ export function registerPostPlan(app, { q, auth, wrap, log, push = async () => 0
         const when = at(day, times[k]); if (!when || when < new Date() || when > lastDay) continue;
         const ep = `${day.slice(8, 10)}/${day.slice(5, 7)} #${k + 1}`;
         // ช่องนี้มีคิวแล้ว → ข้ามไปช่องถัดไป ไม่นับซ้ำ
-        const ins = await q(`INSERT INTO post_plan(user_id,series,ep,platform,plan_at) VALUES($1,$2,$3,$4,$5) ON CONFLICT (user_id,series,ep,platform) DO NOTHING`, [req.uid, series, ep, m.platform, when]);
+        const ins = await q(`INSERT INTO post_plan(user_id,series,ep,platform,plan_at) VALUES($1,$2,$3,$4,$5) ON CONFLICT (user_id,series,ep,platform,channel) DO NOTHING`, [req.uid, series, ep, m.platform, when]);
         if (!ins.rowCount) continue;
-        for (const p of extra) await q(`INSERT INTO post_plan(user_id,series,ep,platform,plan_at) VALUES($1,$2,$3,$4,$5) ON CONFLICT (user_id,series,ep,platform) DO NOTHING`, [req.uid, series, ep, p, when]);
+        for (const p of extra) await q(`INSERT INTO post_plan(user_id,series,ep,platform,plan_at) VALUES($1,$2,$3,$4,$5) ON CONFLICT (user_id,series,ep,platform,channel) DO NOTHING`, [req.uid, series, ep, p, when]);
         // คลิปเดี่ยว: ผลิตเสร็จก่อนโพสต์ 3 ชม. (ไม่ใช่ 1 วันแบบ EP)
         await q(`INSERT INTO post_prod(user_id,series,ep,due_at) VALUES($1,$2,$3,$4) ON CONFLICT (user_id,series,ep) DO NOTHING`, [req.uid, series, ep, new Date(when.getTime() - 3 * 3600e3)]);
         need--; n++;

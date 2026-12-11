@@ -452,3 +452,6 @@ CREATE TABLE IF NOT EXISTS post_prod (
   UNIQUE (user_id, series, ep)
 );
 ALTER TABLE post_missions ADD COLUMN IF NOT EXISTS start_on DATE;  -- วันเริ่มลุย (นับ "ต้องทำ/วัน" และวางคิวเริ่มจากวันนี้)
+-- Facebook กลุ่ม: EP เดียวลงได้หลายกลุ่ม → ไม่ซ้ำตาม (ซีรีส์, EP, แพลตฟอร์ม, ช่อง/กลุ่ม)
+ALTER TABLE post_plan DROP CONSTRAINT IF EXISTS post_plan_user_id_series_ep_platform_key;
+CREATE UNIQUE INDEX IF NOT EXISTS post_plan_uniq ON post_plan(user_id, series, ep, platform, channel);

@@ -439,3 +439,15 @@ CREATE TABLE IF NOT EXISTS post_missions (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS post_missions_user ON post_missions(user_id, month);
+-- งานผลิตราย EP (เขียนบท → สร้าง → ตัดต่อ → พร้อมโพสต์) · ใช้คู่กับ post_plan
+CREATE TABLE IF NOT EXISTS post_prod (
+  id         BIGSERIAL PRIMARY KEY,
+  user_id    BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  series     TEXT NOT NULL,
+  ep         TEXT NOT NULL,
+  stage      TEXT NOT NULL DEFAULT 'idea',          -- idea | script | make | edit | ready
+  due_at     TIMESTAMPTZ,
+  note       TEXT NOT NULL DEFAULT '',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (user_id, series, ep)
+);

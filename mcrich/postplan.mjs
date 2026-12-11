@@ -1,6 +1,8 @@
 // Mc Rich — แผนโพสต์ราย EP × แพลตฟอร์ม + ภารกิจรายเดือน (เช่น Shopee Affiliate)
 // ดูบนมือถือที่ #plan?tab=ep / #plan?tab=mission · ถึงเวลาโพสต์ → แจ้งเตือนมือถือ + LINE · สรุปทุกเช้า 08:00 (เวลาไทย) ทาง LINE
-export const PP_PLATFORMS = { tiktok: 'TikTok', fb: 'Facebook Reels', ig: 'Instagram Reels', yts: 'YouTube Shorts', yt: 'YouTube (ยาว)', shopee: 'Shopee Video', lemon8: 'Lemon8' };
+export const PP_PLATFORMS = { tiktok: 'TikTok', fb: 'Facebook Reels', ig: 'Instagram Reels', yts: 'YouTube Shorts', yt: 'YouTube (ยาว)', shopee: 'Shopee Video', thaimart: 'Thaimart', lemon8: 'Lemon8' };
+export const PP_STAGE = { idea: 'ยังไม่เริ่ม', script: 'เขียนบท', make: 'สร้างภาพ/เสียง/ถ่าย', edit: 'ตัดต่อ', ready: 'พร้อมโพสต์' };
+const STAGE_ORDER = Object.keys(PP_STAGE);
 export const PP_STATUS = { todo: 'ยังไม่ทำ', edited: 'ตัดเสร็จ', uploaded: 'อัปแล้ว/ตั้งเวลา', posted: 'โพสต์แล้ว', skip: 'ข้าม' };
 const TZ = 7 * 3600e3;
 const bkk = (d = new Date()) => new Date(d.getTime() + TZ); // อ่านค่า UTC* = เวลาไทย
@@ -43,11 +45,46 @@ export function registerPostPlan(app, { q, auth, wrap, log, push = async () => 0
     const { rows } = await q(`SELECT * FROM post_plan WHERE user_id=$1 AND (status NOT IN ('posted','skip') OR coalesce(posted_at, updated_at) > now() - interval '45 days')
       ORDER BY series, ep, plan_at NULLS LAST, id LIMIT 1500`, [req.uid]);
     const month = monthStart();
-    res.json({ items: rows.map(view), platforms: PP_PLATFORMS, status: PP_STATUS, month, missions: await missions(req.uid, month), now: new Date() });
+    res.json({ items: rows.map(view), prod: await prodList(req.uid, rows), platforms: PP_PLATFORMS, status: PP_STATUS, stages: PP_STAGE, month, missions: await missions(req.uid, month), now: new Date() });
   }));
   app.get('/api/postplan/has', auth, wrap(async (req, res) => {
     res.json({ n: (await q('SELECT count(*)::int n FROM post_plan WHERE user_id=$1', [req.uid])).rows[0].n });
   }));
+
+  // ---------- งานผลิตราย EP (เขียนบท → สร้าง → ตัดต่อ → พร้อมโพสต์) ----------
+  // กำหนดเสร็จ = ที่ตั้งเอง หรือ 1 วันก่อนวันโพสต์แรกของ EP นั้น
+  async function prodList(uid, rows) {
+    const P = (await q('SELECT * FROM post_prod WHERE user_id=$1', [uid])).rows;
+    const map = {};
+    for (const r of rows) {
+      if (r.status === 'skip') continue;
+      const k = `${r.series}\u0000${r.ep}`; const m = (map[k] ||= { series: r.series, ep: r.ep, first: null, open: 0 });
+      if (r.plan_at && r.status !== 'posted' && (!m.first || r.plan_at < m.first)) m.first = r.plan_at;
+      if (!['posted', 'uploaded'].includes(r.status)) m.open++;
+    }
+    return Object.values(map).map((m) => {
+      const p = P.find((x) => x.series === m.series && x.ep === m.ep) || {};
+      const auto = m.first ? new Date(new Date(m.first).getTime() - 864e5) : null;
+      return { series: m.series, ep: m.ep, stage: p.stage || 'idea', stageLabel: PP_STAGE[p.stage || 'idea'], due: p.due_at || auto, dueSet: !!p.due_at, note: p.note || '', open: m.open, firstPost: m.first };
+    });
+  }
+  app.patch('/api/postprod', auth, wrap(async (req, res) => {
+    const b = req.body || {}; const series = txt(b.series, 80), ep = txt(b.ep, 40);
+    if (!series || !ep) return res.status(400).json({ error: 'ไม่พบ EP' });
+    if (b.stage !== undefined && !PP_STAGE[b.stage]) return res.status(400).json({ error: 'ขั้นตอนไม่ถูกต้อง' });
+    const due = b.dueAt === undefined ? undefined : b.dueAt ? new Date(b.dueAt) : null;
+    if (due && Number.isNaN(due.getTime())) return res.status(400).json({ error: 'วันไม่ถูกต้อง' });
+    await q(`INSERT INTO post_prod(user_id,series,ep,stage,due_at,note) VALUES($1,$2,$3,coalesce($4,'idea'),$5,coalesce($6,''))
+      ON CONFLICT (user_id,series,ep) DO UPDATE SET stage=coalesce($4,post_prod.stage), due_at=CASE WHEN $7 THEN $5 ELSE post_prod.due_at END, note=coalesce($6,post_prod.note), updated_at=now()`,
+      [req.uid, series, ep, b.stage ?? null, due ?? null, b.note === undefined ? null : txt(b.note, 300), due !== undefined]);
+    // พร้อมโพสต์ → แพลตฟอร์มที่ยัง "ยังไม่ทำ" ขยับเป็น "ตัดเสร็จ"
+    if (b.stage === 'ready') await q("UPDATE post_plan SET status='edited', updated_at=now() WHERE user_id=$1 AND series=$2 AND ep=$3 AND status='todo'", [req.uid, series, ep]);
+    res.json({ ok: true });
+  }));
+  // สถานะโพสต์ขยับ → งานผลิตของ EP นั้นเป็น "พร้อมโพสต์" (ถ้ายังไม่ถึง)
+  async function prodReady(uid, series, ep) {
+    await q(`INSERT INTO post_prod(user_id,series,ep,stage) VALUES($1,$2,$3,'ready') ON CONFLICT (user_id,series,ep) DO UPDATE SET stage='ready', updated_at=now()`, [uid, series, ep]);
+  }
 
   // เพิ่มหลาย EP × หลายแพลตฟอร์มทีเดียว · วันโพสต์ไล่ตาม "ทุกกี่วัน"
   app.post('/api/postplan/bulk', auth, wrap(async (req, res) => {
@@ -95,6 +132,7 @@ export function registerPostPlan(app, { q, auth, wrap, log, push = async () => 0
     set.push('updated_at=now()');
     try { await q(`UPDATE post_plan SET ${set.join(', ')} WHERE id=$1`, v); }
     catch (e) { if (e.code === '23505') return res.status(409).json({ error: 'มี EP นี้ในแพลตฟอร์มนี้แล้ว' }); throw e; }
+    if (['edited', 'uploaded', 'posted'].includes(b.status)) await prodReady(req.uid, cur.series, cur.ep);
     res.json({ ok: true });
   }));
   app.delete('/api/postplan/:id', auth, wrap(async (req, res) => {
@@ -141,6 +179,38 @@ export function registerPostPlan(app, { q, auth, wrap, log, push = async () => 0
     res.json({ ok: true, n: list.length });
   }));
 
+  // วางคิวคลิปให้ทันภารกิจ: เติมช่องโพสต์ (คลิปเดี่ยว) ตั้งแต่วันนี้ถึงหมดเขต วันละ perDay คลิป จนครบส่วนที่ยังขาด
+  app.post('/api/missions/:id/plan', auth, wrap(async (req, res) => {
+    const month = monthStart();
+    const m = (await missions(req.uid, month)).find((x) => String(x.id) === String(req.params.id));
+    if (!m) return res.status(404).json({ error: 'ไม่พบภารกิจ' });
+    if (m.kind !== 'clips' || !m.platform) return res.status(400).json({ error: 'ใช้ได้กับภารกิจนับคลิปที่เลือกแพลตฟอร์ม' });
+    const b = req.body || {}; const perDay = int(b.perDay, 1, 10, 2);
+    const times = (Array.isArray(b.times) ? b.times : ['12:00', '19:00']).filter((t) => /^\d{1,2}:\d{2}$/.test(t)).slice(0, perDay);
+    while (times.length < perDay) times.push(times[times.length - 1] || '19:00');
+    const series = txt(b.series, 80) || `คลิป ${PP_PLATFORMS[m.platform]}`;
+    const extra = (Array.isArray(b.alsoPlatforms) ? b.alsoPlatforms : []).filter((p) => PP_PLATFORMS[p] && p !== m.platform);
+    // ช่องที่วางไว้แล้วแต่ยังไม่โพสต์ในเดือนนี้ นับว่าจะได้
+    const nx = new Date(`${month}T00:00:00Z`); nx.setUTCMonth(nx.getUTCMonth() + 1); const end = new Date(`${nx.toISOString().slice(0, 10)}T00:00:00+07:00`);
+    const lastDay = m.deadline ? new Date(`${m.deadline}T23:59:59+07:00`) : new Date(end.getTime() - 1);
+    const planned = (await q(`SELECT count(*)::int n FROM post_plan WHERE user_id=$1 AND platform=$2 AND status NOT IN ('posted','skip') AND plan_at >= now() AND plan_at <= $3`, [req.uid, m.platform, lastDay])).rows[0].n;
+    let need = Math.max(0, m.target - m.done - planned);
+    if (!need) return res.json({ ok: true, n: 0, msg: 'วางคิวครบแล้ว' });
+    let n = 0; const day0 = bkk().toISOString().slice(0, 10);
+    for (let d = 0; need > 0 && d < 62; d++) {
+      const day = new Date(new Date(`${day0}T00:00:00Z`).getTime() + d * 864e5).toISOString().slice(0, 10);
+      for (let k = 0; k < perDay && need > 0; k++) {
+        const when = at(day, times[k]); if (!when || when < new Date() || when > lastDay) continue;
+        const ep = `${day.slice(8, 10)}/${day.slice(5, 7)} #${k + 1}`;
+        for (const p of [m.platform, ...extra]) await q(`INSERT INTO post_plan(user_id,series,ep,platform,plan_at) VALUES($1,$2,$3,$4,$5) ON CONFLICT (user_id,series,ep,platform) DO NOTHING`, [req.uid, series, ep, p, when]);
+        // คลิปเดี่ยว: ผลิตเสร็จก่อนโพสต์ 3 ชม. (ไม่ใช่ 1 วันแบบ EP)
+        await q(`INSERT INTO post_prod(user_id,series,ep,due_at) VALUES($1,$2,$3,$4) ON CONFLICT (user_id,series,ep) DO NOTHING`, [req.uid, series, ep, new Date(when.getTime() - 3 * 3600e3)]);
+        need--; n++;
+      }
+    }
+    res.json({ ok: true, n, short: need, msg: need ? `วางได้ ${n} คลิป ยังขาด ${need} (วันไม่พอ ลองเพิ่มคลิป/วัน)` : `วางคิว ${n} คลิปแล้ว` });
+  }));
+
   // ---------- แจ้งเตือน ----------
   async function dueTick() {
     const { rows } = await q(`UPDATE post_plan SET notified_at=now() WHERE status NOT IN ('posted','skip') AND plan_at IS NOT NULL AND notified_at IS NULL
@@ -165,13 +235,19 @@ export function registerPostPlan(app, { q, auth, wrap, log, push = async () => 0
     const users = (await q(`SELECT user_id, count(*) FILTER (WHERE plan_at < $1)::int late, count(*) FILTER (WHERE plan_at >= $1 AND plan_at <= $2)::int today
       FROM post_plan WHERE status NOT IN ('posted','skip') AND plan_at IS NOT NULL GROUP BY user_id`, [start, end])).rows;
     const mUsers = (await q('SELECT DISTINCT user_id FROM post_missions WHERE month=$1', [monthStart()])).rows.map((r) => String(r.user_id));
-    const ids = [...new Set([...users.filter((u) => u.late || u.today).map((u) => String(u.user_id)), ...mUsers])];
+    const ids = [...new Set([...users.map((u) => String(u.user_id)), ...mUsers])];
     for (const uid of ids) {
       const u = users.find((x) => String(x.user_id) === uid) || { late: 0, today: 0 };
       const ms = (await missions(uid, monthStart())).filter((m) => !m.ok).slice(0, 6);
-      const msg = ['☀️ แผนโพสต์วันนี้', `🔴 เลยกำหนด ${u.late} · 🟠 ต้องโพสต์วันนี้ ${u.today}`,
+      const rows = (await q("SELECT * FROM post_plan WHERE user_id=$1 AND status NOT IN ('posted','skip')", [uid])).rows;
+      const make = (await prodList(uid, rows)).filter((p) => p.stage !== 'ready' && p.due && new Date(p.due) <= end).sort((a, b) => new Date(a.due) - new Date(b.due));
+      const post = rows.filter((r) => r.plan_at && r.plan_at <= end).sort((a, b) => a.plan_at - b.plan_at);
+      const hm = (d) => new Date(new Date(d).getTime() + TZ).toISOString().slice(11, 16);
+      const msg = ['☀️ งานวันนี้', `🔴 เลยกำหนด ${u.late} · 🟠 ต้องโพสต์วันนี้ ${u.today}`,
+        ...(make.length ? ['', `🎬 ต้องผลิตให้เสร็จ (${make.length})`, ...make.slice(0, 6).map((p) => `• ${p.series} ${p.ep} — ตอนนี้: ${p.stageLabel}${new Date(p.due) < start ? ' ⚠️ เลยกำหนด' : ''}`)] : []),
+        ...(post.length ? ['', `📣 ต้องโพสต์ (${post.length})`, ...post.slice(0, 8).map((r) => `• ${hm(r.plan_at)} ${r.series} ${r.ep} → ${PP_PLATFORMS[r.platform] || r.platform}`)] : []),
         ...(ms.length ? ['', '🎯 ภารกิจเดือนนี้', ...ms.map((m) => `• ${m.title}: ${m.done}/${m.target} ${m.unit} (ต้องทำ ~${m.perDay}/วัน)`)] : []),
-        '', `ดูทั้งหมด 👉 ${appUrl('plan?tab=ep')}`].join('\n');
+        '', `ดูทั้งหมด 👉 ${appUrl('plan?tab=today')}`].join('\n');
       await notify(uid, msg).catch(() => false);
     }
     if (ids.length) log('postplan daily', ids.length);

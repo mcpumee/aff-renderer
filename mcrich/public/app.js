@@ -4549,11 +4549,12 @@ async function ensurePush(ask) {
   return 'on';
 }
 let PP_HAS = null;
-const PLAN_TABS = (cur) => `<nav class="ps-nav" aria-label="เมนูแผนโพสต์">${[['ep', 'แผน EP', '#plan?tab=ep'], ['mission', 'ภารกิจ', '#plan?tab=mission'], ['sched', 'ผลงานที่ตั้งเวลา', '#plan?tab=sched']]
+const PLAN_TABS = (cur) => `<nav class="ps-nav" aria-label="เมนูแผนโพสต์">${[['today', 'วันนี้', '#plan?tab=today'], ['ep', 'แผน EP', '#plan?tab=ep'], ['mission', 'ภารกิจ', '#plan?tab=mission'], ['sched', 'ผลงานที่ตั้งเวลา', '#plan?tab=sched']]
   .map(([k, l, h]) => `<a href="${h}"${cur === k ? ' aria-current="page"' : ''}>${l}</a>`).join('')}</nav>`;
 async function planView(qs) {
   let tab = new URLSearchParams(qs || '').get('tab');
-  if (!tab) { if (PP_HAS === null) PP_HAS = (await api('api/postplan/has').catch(() => ({ n: 0 }))).n > 0; tab = PP_HAS ? 'ep' : 'sched'; }
+  if (!tab) { if (PP_HAS === null) PP_HAS = (await api('api/postplan/has').catch(() => ({ n: 0 }))).n > 0; tab = PP_HAS ? 'today' : 'sched'; }
+  if (tab === 'today') return todayView();
   if (tab === 'ep') return ppView();
   if (tab === 'mission') return missionView();
   app.innerHTML = `${topbar('ปฏิทินโพสต์', 'works')}<main>${PLAN_TABS('sched')}${LOAD()}</main>${nav('works')}`;
@@ -4594,6 +4595,57 @@ function ppFlag(x) {
   if (t < new Date(d0.getTime() + 3 * 864e5)) return ['🟡', 'b-lime', 'ใกล้ถึง'];
   return ['🟢', '', 'ตามแผน'];
 }
+const ppKey = (se, ep) => `${se}\u0000${ep}`;
+const ppStageSel = (P, stages, label) => `<select data-stage="${esc(P.series)}" data-ep="${esc(P.ep)}" aria-label="ขั้นผลิต ${esc(label)}">${Object.entries(stages).map(([v, l]) => `<option value="${v}"${P.stage === v ? ' selected' : ''}>🎬 ${l}</option>`).join('')}</select>`;
+const ppDueIn = (P, label) => `<input type="date" data-due="${esc(P.series)}" data-ep="${esc(P.ep)}" value="${P.due ? ppLocal(P.due).slice(0, 10) : ''}" aria-label="ผลิตเสร็จภายใน ${esc(label)}">`;
+function ppBind(d, re) {
+  const patch = (id, body, msg) => api(`api/postplan/${id}`, { method: 'PATCH', body }).then(() => { if (msg) toast(msg); re(); }).catch((e) => { toast(e.message); re(); });
+  app.querySelectorAll('[data-st]').forEach((el) => el.onchange = () => {
+    const body = { status: el.value };
+    if (el.value === 'posted') { const u = prompt('วางลิงก์โพสต์ (ไม่บังคับ)', ''); if (u && u.trim()) body.url = u.trim(); }
+    patch(el.dataset.st, body, el.value === 'posted' ? 'บันทึกว่าโพสต์แล้ว ✓' : 'บันทึกแล้ว');
+  });
+  app.querySelectorAll('[data-posted]').forEach((b) => b.onclick = () => { const u = prompt('วางลิงก์โพสต์ (ไม่บังคับ)', ''); if (u === null) return; patch(b.dataset.posted, { status: 'posted', ...(u.trim() ? { url: u.trim() } : {}) }, 'บันทึกว่าโพสต์แล้ว ✓'); });
+  app.querySelectorAll('[data-at]').forEach((el) => el.onchange = () => patch(el.dataset.at, { planAt: el.value ? new Date(el.value).toISOString() : null }, 'ย้ายวันแล้ว'));
+  const prod = (el, body, msg) => api('api/postprod', { method: 'PATCH', body: { series: el.dataset.stage ?? el.dataset.due, ep: el.dataset.ep, ...body } }).then(() => { toast(msg); re(); }).catch((e) => { toast(e.message); re(); });
+  app.querySelectorAll('[data-stage]').forEach((el) => el.onchange = () => prod(el, { stage: el.value }, el.value === 'ready' ? 'พร้อมโพสต์ ✓' : 'บันทึกแล้ว'));
+  app.querySelectorAll('[data-due]').forEach((el) => el.onchange = () => prod(el, { dueAt: el.value ? new Date(`${el.value}T23:59:00`).toISOString() : null }, 'ตั้งวันเสร็จแล้ว'));
+  return patch;
+}
+
+// ---------- วันนี้: ต้องผลิต / ต้องโพสต์ / ภารกิจ ----------
+async function todayView() {
+  PP_HAS = true;
+  app.innerHTML = `${topbar('งานวันนี้', 'works')}<main>${PLAN_TABS('today')}${LOAD()}</main>${nav('works')}`;
+  const d = await api('api/postplan');
+  const t0 = new Date(); t0.setHours(0, 0, 0, 0); const t1 = new Date(t0.getTime() + 864e5), t2 = new Date(t0.getTime() + 2 * 864e5);
+  const make = d.prod.filter((p) => p.stage !== 'ready' && p.open && p.due && new Date(p.due) < t2).sort((a, b) => new Date(a.due) - new Date(b.due));
+  const noDate = d.prod.filter((p) => p.stage !== 'ready' && p.open && !p.due).length;
+  const post = d.items.filter((x) => !['posted', 'skip'].includes(x.status) && x.planAt && new Date(x.planAt) < t1).sort((a, b) => new Date(a.planAt) - new Date(b.planAt));
+  const tmr = d.items.filter((x) => !['posted', 'skip'].includes(x.status) && x.planAt && new Date(x.planAt) >= t1 && new Date(x.planAt) < t2).length;
+  const ms = d.missions.filter((m) => !m.ok);
+  const doneToday = d.items.filter((x) => x.status === 'posted' && x.postedAt && new Date(x.postedAt) >= t0).length;
+  const all = make.length + post.length;
+  $('main').innerHTML = `${PLAN_TABS('today')}
+    <section class="card"><div class="row between"><b>${new Date().toLocaleDateString('th-TH', { weekday: 'long', day: 'numeric', month: 'long' })}</b><span class="muted">โพสต์แล้ววันนี้ ${doneToday}</span></div>
+      <span class="muted">${all ? `เหลือ ${make.length ? `ผลิต ${make.length} EP · ` : ''}โพสต์ ${post.length} รายการ` : 'วันนี้เคลียร์ครบแล้ว 🎉'}${tmr ? ` · พรุ่งนี้โพสต์ ${tmr}` : ''}</span></section>
+    <h2>🎬 ต้องผลิตให้เสร็จ</h2>
+    ${make.length ? make.map((p) => { const late = new Date(p.due) < t0; const lab = `${p.series} ${p.ep}`; return `<section class="card"><div class="row between" style="gap:8px"><b>${esc(lab)}</b><span class="badge ${late ? 'b-warn' : 'b-lime'}">${late ? '🔴 เลยกำหนด' : new Date(p.due) < t1 ? '🟠 วันนี้' : '🟡 พรุ่งนี้'}</span></div>
+      <span class="muted" style="font-size:13px">ต้องเสร็จ ${ppDay(p.due)}${p.firstPost ? ` · โพสต์แรก ${ppDay(p.firstPost)} ${ppTime(p.firstPost)}` : ''}</span>
+      <div class="pp-ctl">${ppStageSel(p, d.stages, lab)}${ppDueIn(p, lab)}</div></section>`; }).join('') : '<p class="muted">ไม่มีงานผลิตที่ต้องเสร็จวันนี้/พรุ่งนี้</p>'}
+    ${noDate ? `<p class="muted" style="font-size:13px">มี ${noDate} EP ที่ยังไม่มีวันโพสต์ ไปตั้งวันที่แท็บ "แผน EP" เพื่อให้ระบบคำนวณวันผลิต</p>` : ''}
+    <h2>📣 ต้องโพสต์วันนี้</h2>
+    ${post.length ? `<div class="list">${post.map((x) => { const f = ppFlag(x); return `<div style="flex-direction:column;align-items:stretch;gap:8px">
+      <div class="row between" style="gap:8px"><span><b>${ppTime(x.planAt)} · ${esc(x.platformLabel)}</b><br><span class="muted">${esc(x.series)} ${esc(x.ep)}${new Date(x.planAt) < t0 ? ` · นัดไว้ ${ppDay(x.planAt)}` : ''}</span></span><span class="badge ${f[1]}">${f[0]} ${f[2]}</span></div>
+      <div class="pp-ctl"><select data-st="${x.id}" aria-label="สถานะ ${esc(x.platformLabel)} ${esc(x.ep)}">${Object.entries(d.status).map(([v, l]) => `<option value="${v}"${x.status === v ? ' selected' : ''}>${l}</option>`).join('')}</select>
+        <button type="button" class="btn sm" data-posted="${x.id}">✅ โพสต์แล้ว</button></div></div>`; }).join('')}</div>` : '<p class="muted">ไม่มีโพสต์ค้างวันนี้</p>'}
+    <h2>🎯 ภารกิจเดือนนี้</h2>
+    ${ms.length ? `<div class="list">${ms.map((m) => `<a href="#plan?tab=mission" style="flex-direction:column;align-items:stretch;gap:6px"><span class="row between"><b>${esc(m.title)}</b><span class="muted">${num(m.done)}/${num(m.target)}</span></span>
+      <span class="pp-bar"><i style="width:${Math.min(100, (m.done / m.target) * 100)}%"></i></span><span class="muted" style="font-size:13px">ต้องทำ ~${m.perDay} ${esc(m.unit)}/วัน · รางวัล ${num(m.reward)} บาท</span></a>`).join('')}</div>`
+      : d.missions.length ? '<p class="muted">ทำภารกิจครบทุกข้อแล้ว 🎉</p>' : '<p class="muted">ยังไม่มีภารกิจเดือนนี้ <a href="#plan?tab=mission">ตั้งภารกิจ ›</a></p>'}`;
+  ppBind(d, () => todayView().catch((e) => toast(e.message)));
+}
+
 async function ppView() {
   PP_HAS = true;
   app.innerHTML = `${topbar('แผนโพสต์', 'works')}<main>${PLAN_TABS('ep')}${LOAD()}</main>${nav('works')}`;
@@ -4613,7 +4665,9 @@ async function ppView() {
       <div class="pp-bar" aria-hidden="true"><i style="width:${tot ? (done / tot) * 100 : 0}%"></i></div></section>
     <div class="chips" role="group" aria-label="กรอง">${[['open', 'ค้าง'], ['late', 'ด่วน'], ['done', 'โพสต์แล้ว'], ['all', 'ทั้งหมด']].map(([k, l]) => `<button type="button" class="chip" data-f="${k}" aria-pressed="${PP.f === k}">${l}</button>`).join('')}</div>
     ${series.length > 1 ? `<select id="ppser" aria-label="ซีรีส์"><option value="">ทุกซีรีส์/งาน</option>${series.map((x) => `<option${PP.series === x ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select>` : ''}
-    ${Object.keys(groups).length ? Object.entries(groups).map(([k, xs]) => { const [se, ep] = k.split('\u0000'); return `<section class="card pp-ep"><div class="row between"><b>${esc(se)} · ${esc(ep)}</b><span class="muted">${epDone(k)}</span></div>
+    ${Object.keys(groups).length ? Object.entries(groups).map(([k, xs]) => { const [se, ep] = k.split('\u0000'); const P = d.prod.find((p) => ppKey(p.series, p.ep) === k) || { series: se, ep, stage: 'idea' }; return `<section class="card pp-ep"><div class="row between"><b>${esc(se)} · ${esc(ep)}</b><span class="muted">โพสต์ ${epDone(k)}</span></div>
+      <div class="pp-ctl">${ppStageSel(P, d.stages, `${se} ${ep}`)}${ppDueIn(P, `${se} ${ep}`)}</div>
+      ${P.stage !== 'ready' && P.due && new Date(P.due) < new Date() && P.open ? '<span class="badge b-warn" style="align-self:flex-start">🔴 ผลิตเลยกำหนด</span>' : ''}
       ${xs.map((x) => { const f = ppFlag(x); return `<div class="pp-row" data-id="${x.id}">
         <div class="row between" style="gap:8px"><span><b>${esc(x.platformLabel)}</b>${x.channel ? ` <span class="muted">· ${esc(x.channel)}</span>` : ''}</span><span class="badge ${f[1]}">${f[0]} ${f[2]}</span></div>
         <div class="pp-ctl"><select data-st="${x.id}" aria-label="สถานะ ${esc(x.platformLabel)} ${esc(ep)}">${Object.entries(d.status).map(([v, l]) => `<option value="${v}"${x.status === v ? ' selected' : ''}>${l}</option>`).join('')}</select>
@@ -4633,15 +4687,9 @@ async function ppView() {
       <button type="button" class="btn" id="pa_go" style="width:100%">เพิ่มเข้าแผน</button></details>
     <p class="muted" style="font-size:13px">ถึงเวลาโพสต์ระบบเตือนเข้ามือถือ + LINE · ทุกเช้า 08:00 สรุปงานค้างและภารกิจทาง LINE</p>`;
   const re = () => ppView().catch((e) => toast(e.message));
-  const patch = (id, body, msg) => api(`api/postplan/${id}`, { method: 'PATCH', body }).then(() => { if (msg) toast(msg); re(); }).catch((e) => { toast(e.message); re(); });
+  const patch = ppBind(d, re);
   app.querySelectorAll('[data-f]').forEach((b) => b.onclick = () => { PP.f = b.dataset.f; re(); });
   const ser = $('#ppser'); if (ser) ser.onchange = () => { PP.series = ser.value; re(); };
-  app.querySelectorAll('[data-st]').forEach((el) => el.onchange = async () => {
-    const body = { status: el.value };
-    if (el.value === 'posted') { const u = prompt('วางลิงก์โพสต์ (ไม่บังคับ)', ''); if (u && u.trim()) body.url = u.trim(); }
-    patch(el.dataset.st, body, el.value === 'posted' ? 'บันทึกว่าโพสต์แล้ว ✓' : 'บันทึกแล้ว');
-  });
-  app.querySelectorAll('[data-at]').forEach((el) => el.onchange = () => patch(el.dataset.at, { planAt: el.value ? new Date(el.value).toISOString() : null }, 'ย้ายวันแล้ว'));
   app.querySelectorAll('[data-url]').forEach((b) => b.onclick = () => { const x = d.items.find((i) => String(i.id) === b.dataset.url); const u = prompt('ลิงก์โพสต์', x?.url || ''); if (u !== null) patch(b.dataset.url, { url: u.trim() }, 'บันทึกลิงก์แล้ว'); });
   app.querySelectorAll('[data-note]').forEach((b) => b.onclick = () => { const x = d.items.find((i) => String(i.id) === b.dataset.note); const u = prompt('โน้ต', x?.note || ''); if (u !== null) patch(b.dataset.note, { note: u }, 'บันทึกแล้ว'); });
   app.querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => { if (!confirm('ลบรายการนี้?')) return; await api(`api/postplan/${b.dataset.del}`, { method: 'DELETE' }).catch((e) => toast(e.message)); re(); });
@@ -4677,7 +4725,7 @@ async function missionView() {
       <div class="pp-bar" aria-hidden="true"><i style="width:${Math.min(100, (m.done / m.target) * 100)}%"></i></div>
       <span class="muted">${num(m.done)}/${num(m.target)} ${esc(m.unit)}${m.left ? ` · เหลือ ${num(m.left)} · ต้องทำ ~${m.perDay}/วัน (${m.daysLeft} วัน)` : ''} · รางวัล ${num(m.reward)} บาท${m.kind === 'clips' ? ` · นับจาก ${m.platformLabel ? esc(m.platformLabel) : 'ทุกแพลตฟอร์ม'} ในแผน EP` : ''}</span>
       ${m.note ? `<span class="muted" style="font-size:13px">${esc(m.note)}</span>` : ''}
-      <div class="row" style="gap:6px;flex-wrap:wrap">${m.kind === 'manual' ? `<button type="button" class="btn dark sm" data-inc="${m.id}" data-v="${m.done + 1}">+1</button><button type="button" class="btn dark sm" data-set="${m.id}" data-v="${m.done}">กรอกยอด</button>` : ''}
+      <div class="row" style="gap:6px;flex-wrap:wrap">${m.kind === 'clips' && m.platform && !m.ok ? `<button type="button" class="btn sm" data-q="${m.id}" data-pd="${Math.max(1, Math.min(2, Math.ceil(m.perDay)))}">📅 วางคิวคลิปให้ทัน</button>` : ''}${m.kind === 'manual' ? `<button type="button" class="btn dark sm" data-inc="${m.id}" data-v="${m.done + 1}">+1</button><button type="button" class="btn dark sm" data-set="${m.id}" data-v="${m.done}">กรอกยอด</button>` : ''}
         <button type="button" class="btn dark sm" data-edit="${m.id}">แก้ไข</button><button type="button" class="btn dark sm" data-mdel="${m.id}" aria-label="ลบภารกิจ ${esc(m.title)}">ลบ</button></div></section>`).join('')
       : `<div class="soon card"><h2>ยังไม่มีภารกิจเดือนนี้</h2><p class="muted">เริ่มจากตัวอย่างภารกิจ Shopee (คลิป 10/20/40 · ออเดอร์ 10/20/30) แล้วแก้ตัวเลขให้ตรงแอป หรือคัดลอกจากเดือนก่อน</p>
         <div class="row" style="gap:8px;flex-wrap:wrap;justify-content:center"><button type="button" class="btn sm" id="ms_sample">ใส่ตัวอย่าง Shopee</button><button type="button" class="btn dark sm" id="ms_last">คัดลอกจากเดือนก่อน</button></div></div>`}
@@ -4691,6 +4739,12 @@ async function missionView() {
   const s1 = $('#ms_sample'); if (s1) s1.onclick = () => start('sample');
   const s2 = $('#ms_last'); if (s2) s2.onclick = () => start('last');
   const set = (id, v) => api(`api/missions/${id}`, { method: 'PATCH', body: { done: v } }).then(re).catch((e) => toast(e.message));
+  app.querySelectorAll('[data-q]').forEach((b) => b.onclick = async () => {
+    const pd = prompt('ลงวันละกี่คลิป? (Shopee เคยนับให้ไม่เกิน 2/วัน)', b.dataset.pd); if (pd === null) return;
+    const tm = prompt('เวลาโพสต์ (คั่นด้วย , เช่น 12:00, 19:00)', Number(pd) > 1 ? '12:00, 19:00' : '19:00'); if (tm === null) return;
+    try { const r = await api(`api/missions/${b.dataset.q}/plan`, { method: 'POST', body: { perDay: Number(pd), times: tm.split(/[,\s]+/).filter(Boolean) } }); toast(r.msg); if (r.n) setTimeout(() => go('plan?tab=today'), 900); else re(); }
+    catch (e) { toast(e.message); }
+  });
   app.querySelectorAll('[data-inc]').forEach((b) => b.onclick = () => set(b.dataset.inc, Number(b.dataset.v)));
   app.querySelectorAll('[data-set]').forEach((b) => b.onclick = () => { const v = prompt('ยอดตอนนี้ (ดูจากแอป Shopee)', b.dataset.v); if (v !== null && v.trim() !== '') set(b.dataset.set, Number(v)); });
   app.querySelectorAll('[data-mdel]').forEach((b) => b.onclick = async () => { if (!confirm('ลบภารกิจนี้?')) return; await api(`api/missions/${b.dataset.mdel}`, { method: 'DELETE' }).catch((e) => toast(e.message)); re(); });

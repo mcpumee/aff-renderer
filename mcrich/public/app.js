@@ -4666,9 +4666,18 @@ function ppBind(d, re) {
 // ---------- การ์ดเตือนบนหน้าแรก: ต้องโพสต์อะไร / ต้องเตรียมอะไร / ภารกิจขาดอีกเท่าไหร่ ----------
 async function ppHomeCard(el) {
   if (!el) return;
-  const d = await api('api/postplan');
+  const [d, gr] = await Promise.all([api('api/postplan'), api('api/growth').catch(() => null)]);
   if (!el.isConnected) return;
-  if (!d.items.length && !d.missions.length) {
+  // เป้าหมายจากแท็บ "เป้าหมาย" (growth): โพสต์วันนี้ตามแผน + เส้นชัยที่ใกล้สุด
+  const gTgt = gr?.phase ? Object.entries(gr.targets || {}).filter(([, n]) => n > 0) : [];
+  const gLeft = gTgt.map(([k, n]) => [k, Math.max(0, n - (gr.done?.[k] || 0))]).filter(([, n]) => n > 0);
+  const gName = Object.fromEntries(gr?.platforms || []);
+  const gMs = (gr?.milestones || []).filter((m) => !m.done).slice(0, 3).map((m) => {
+    const p = m.parts.filter(([, v]) => v.have < v.need).sort((a, b) => a[1].have / a[1].need - b[1].have / b[1].need)[0];
+    return { name: m.name, gap: p ? `${p[0]} ขาด ${num(p[1].need - p[1].have)}` : '' };
+  });
+  const hasG = gTgt.length || gMs.length;
+  if (!d.items.length && !d.missions.length && !hasG) {
     el.innerHTML = `<a class="promo" href="#plan?tab=ep">${RICH('think', 40)}<span><b>📋 แผนโพสต์ + ภารกิจ</b><small class="muted">วางแผน EP/คลิป ทุกแพลตฟอร์ม แล้วระบบเตือนว่าต้องโพสต์อะไร ภารกิจขาดอีกเท่าไหร่</small></span>${ICON.chev}</a>`;
     return;
   }
@@ -4687,8 +4696,11 @@ async function ppHomeCard(el) {
     ${prep.length ? `<div style="display:flex;flex-direction:column;gap:4px"><b style="font-size:14px">🎬 ต้องเตรียม</b>${prep.slice(0, 3).map((p) => row(`${esc(p.series)} ${esc(p.ep)} · ตอนนี้: ${esc(p.stageLabel)}`, new Date(p.due) < t0 ? 'เลยกำหนด' : new Date(p.due) < t1 ? 'เสร็จวันนี้' : 'เสร็จพรุ่งนี้', new Date(p.due) < t0)).join('')}${prep.length > 3 ? `<span class="muted" style="font-size:13px">+ อีก ${prep.length - 3} EP</span>` : ''}</div>` : ''}
     ${ms.length ? `<div style="display:flex;flex-direction:column;gap:6px"><b style="font-size:14px">🎯 ภารกิจขาดอีก</b>${ms.slice(0, 3).map((m) => `<div style="display:flex;flex-direction:column;gap:3px">${row(esc(m.title), `ขาด ${num(m.left)} ${esc(m.unit)}`, m.kind === 'clips' && m.perDay > 2)}
       <div class="pp-bar" aria-hidden="true"><i style="width:${Math.min(100, (m.done / m.target) * 100)}%"></i></div><span class="muted" style="font-size:12px">${num(m.done)}/${num(m.target)} · ต้องทำ ~${m.perDay}/วัน · รางวัล ${num(m.reward)} บาท</span></div>`).join('')}${ms.length > 3 ? `<span class="muted" style="font-size:13px">+ อีก ${ms.length - 3} ภารกิจ</span>` : ''}</div>` : ''}
+    ${gTgt.length ? `<div style="display:flex;flex-direction:column;gap:4px"><b style="font-size:14px">🏁 เป้าโพสต์วันนี้ (สัปดาห์ ${gr.week}/12 · ${esc(gr.phase.name)})</b>${gLeft.length ? `<span style="font-size:14px">ยังขาด: ${gLeft.map(([k, n]) => `${esc(gName[k] || k)} ${n}`).join(' · ')}</span>` : '<span class="muted" style="font-size:14px">โพสต์ครบเป้าวันนี้แล้ว ✅</span>'}</div>`
+      : gr && gr.daysToStart > 0 ? `<span class="muted" style="font-size:14px">🏁 เริ่มแผน 12 สัปดาห์ในอีก ${gr.daysToStart} วัน (${ppDay(`${gr.start}T12:00:00`)})</span>` : ''}
+    ${gMs.length ? `<div style="display:flex;flex-direction:column;gap:4px"><b style="font-size:14px">🏆 เส้นชัยถัดไป</b>${gMs.map((m) => row(esc(m.name), esc(m.gap))).join('')}</div>` : ''}
     ${!post.length && !prep.length && !ms.length ? '<span class="muted">วันนี้เคลียร์ครบแล้ว 🎉</span>' : ''}
-    <div class="row" style="gap:8px"><a class="btn sm" href="#plan?tab=today" style="flex:1">✅ งานวันนี้</a><a class="btn dark sm" href="#plan?tab=mission" style="flex:1">🎯 ภารกิจ</a></div></section>`;
+    <div class="row" style="gap:8px"><a class="btn sm" href="#plan?tab=today" style="flex:1">✅ งานวันนี้</a><a class="btn dark sm" href="#plan?tab=goal" style="flex:1">🏁 เป้าหมาย</a><a class="btn dark sm" href="#plan?tab=mission" style="flex:1">🎯 ภารกิจ</a></div></section>`;
 }
 
 // ---------- วันนี้: ต้องผลิต / ต้องโพสต์ / ภารกิจ ----------

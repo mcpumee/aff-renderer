@@ -634,13 +634,15 @@ const stPose = (D, cid) => { const slug = dmCast(D, cid); const ch = DM.chars?.[
 function stShotRefs(D, B, L) {
   const { slug, pose } = stPose(D, L.c); const loc = stLocImg(B);
   const refs = [pose && { t: 'pose', slug, url: pose.url }, loc && { t: 'loc', slug: loc.m.slug, url: loc.im.url }];
-  const ps = [...new Set([L.prop?.slug, B.prop].filter(Boolean))].map((x) => { const p = stProp(x); const m = prMain(p); return m && { t: 'prop', slug: x, url: m.url, use: L.prop?.slug === x ? L.prop.use : 'place', title: p.title }; });
+  const ps = [...new Set([L.prop?.slug, B.prop].filter(Boolean))].flatMap((x) => { const p = stProp(x); const m = prMain(p); if (!m) return [];
+    const use = L.prop?.slug === x ? L.prop.use : 'place'; const hand = use !== 'place' ? p.imgs.find((im) => im.role === 'hand' && im.id !== m.id) : null;
+    return [{ t: 'prop', slug: x, url: m.url, use, title: p.title }, ...(hand ? [{ t: 'prop', slug: x, id: hand.id, url: hand.url, hand: true, title: p.title }] : [])]; });
   return [...refs, ...ps].filter(Boolean).slice(0, 4);
 }
 function stShotPrompt(D, B, L, action) {
   const refs = stShotRefs(D, B, L); const hasLoc = refs.some((r) => r.t === 'loc');
   const base = hasLoc ? 'The person from image1, keeping the exact face, hair and outfit from image1, inside the location from image2. Keep the room, furniture and lighting exactly as in image2.' : 'The person from image1, keeping the exact face, hair and outfit from image1.';
-  const extra = refs.map((r, i) => (r.t !== 'prop' ? '' : r.use === 'place' ? `The ${r.title} from image${i + 1} is ${prUseText('place', i + 1).replace(/^with the product from image\d+ /, '')}.` : `The person is ${/^with /.test(prUseText(r.use, i + 1)) ? "shown " : ""}${prUseText(r.use, i + 1)}.`)).filter(Boolean);
+  const extra = refs.map((r, i) => (r.t !== 'prop' ? '' : r.hand ? `image${i + 1} shows the true size of the ${r.title} in a person's hand; keep exactly that scale.` : r.use === 'place' ? `The ${r.title} from image${i + 1} is ${prUseText('place', i + 1).replace(/^with the product from image\d+ /, '')}.` : `The person is ${/^with /.test(prUseText(r.use, i + 1)) ? "shown " : ""}${prUseText(r.use, i + 1)}.`)).filter(Boolean);
   return [base, (action || 'Medium shot from the waist up, talking naturally to someone off-camera.').trim(), 'Only one person in the frame. Photorealistic, vertical 9:16.', ...extra, (B.style || '').trim()].filter(Boolean).join('\n');
 }
 function stCheck(D, B) {
@@ -1396,7 +1398,7 @@ function drawScriptEp() {
       return `<article class="ln${L.done ? ' done' : ''}">
       <header><span class="ln-no">${String(li + 1).padStart(2, '0')}</span>
         <select data-lc="${li}" aria-label="ผู้พูด"><option value="">ผู้พูด</option><option value="_nar"${L.c === '_nar' ? ' selected' : ''}>บรรยาย</option>${D.cast.map((c) => `<option value="${c.id}"${L.c === c.id ? ' selected' : ''}>${esc(c.name || '—')}</option>`).join('')}</select>
-        <span class="ln-bs">${L.ok ? badge('ok', 'อนุมัติ') : badge('', 'ร่าง')}${L.stale ? badge('warn', 'แก้หลังสร้างเสียง') : hasA ? badge('ok', 'เสียง') : ''}${cj ? badge(cj.status === 'done' ? 'ok' : cj.status === 'error' ? 'bad' : 'warn', cj.status === 'done' ? 'คลิป' : cj.status === 'error' ? 'คลิปพัง' : 'คลิปกำลังทำ') : ''}${L.prop?.slug ? badge('', 'สินค้า') : ''}</span></header>
+        <span class="ln-bs">${L.ok ? badge('ok', 'อนุมัติ') : badge('', 'ร่าง')}${L.stale ? badge('warn', 'แก้หลังสร้างเสียง') : hasA ? badge('ok', 'เสียง') : ''}${cj ? badge(cj.status === 'done' ? 'ok' : cj.status === 'error' ? 'bad' : 'warn', cj.status === 'done' ? 'คลิป' : cj.status === 'error' ? 'คลิปพัง' : 'คลิปกำลังทำ') : ''}${L.prop?.slug ? badge('', 'สินค้า') : ''}${L.ins?.slug ? badge('', 'แทรกช็อตสินค้า') : ''}</span></header>
       <div class="ln-text"><textarea rows="2" maxlength="2000" data-lx="${li}" placeholder="พิมพ์บทพูด">${esc(L.text || '')}</textarea><button type="button" class="ln-ai" data-lai="${li}" title="ให้ AI เขียนบทตอบ">AI</button></div>
       ${L.tone || SC.showTone ? `<input type="text" maxlength="60" data-ltn="${li}" value="${esc(L.tone || '')}" placeholder="อารมณ์ เช่น กระซิบ โกรธ ตกใจ (หรือแท็ก [whispers])" style="font-size:13px">` : ''}
       ${L.err && !hasA ? `<span class="ln-err">${esc(L.err)}</span>` : ''}
@@ -1405,7 +1407,7 @@ function drawScriptEp() {
       <div class="ln-foot">${pri}
         <details class="ln-more"><summary aria-label="ตัวเลือกเพิ่ม">⋯</summary><div class="ln-menu">
           <span class="ln-code">${code(li)}</span>
-          ${poseSel(L, li)}${prLineSel(L, li)}
+          ${poseSel(L, li)}${prLineSel(L, li)}${prInsSel(L, li)}
           <div class="bd-acts">${canShot ? `<button type="button" class="btn ghost sm" data-lshot="${li}">ภาพช็อต</button>` : ''}${canClip && (L.clip || pri.indexOf('data-lclip') < 0) ? `<button type="button" class="btn ghost sm" data-lclip="${li}">${L.clip ? 'ทำคลิปใหม่' : 'ทำคลิปพูด'}</button>` : ''}
             ${SCV?.enabled && L.ok && hasA ? `<button type="button" class="btn ghost sm" data-lgen="${li}">สร้างเสียงใหม่</button>` : ''}${L.ok ? `<button type="button" class="btn ghost sm" data-lok="${li}">ยกเลิกอนุมัติ</button>` : ''}
             <button type="button" class="btn ghost sm" data-lcp="${li}">คัดลอก</button><button type="button" class="btn ghost sm" data-ldone="${li}">${L.done ? 'ทำเครื่องหมาย: ยังไม่สร้าง' : 'ทำเครื่องหมาย: สร้างแล้ว'}</button>
@@ -1436,6 +1438,7 @@ function drawScriptEp() {
   app.querySelectorAll('[data-lc]').forEach((e) => e.onchange = () => { const L = B.lines[Number(e.dataset.lc)]; L.c = e.value; delete L.pose; ch(); redraw(); });
   scStyleBind(S, B, ch);
   app.querySelectorAll('[data-lshot]').forEach((b) => b.onclick = async () => { const li = Number(b.dataset.lshot); await scSave(true); igFromLine(D, B, B.lines[li], li, code(li)); });
+  app.querySelectorAll('[data-lins]').forEach((e) => e.onchange = () => { const L = B.lines[Number(e.dataset.lins)]; const [slug, sec] = e.value.split('|'); if (slug) L.ins = { slug, sec: Number(sec) || 2.5 }; else delete L.ins; ch(); });
   app.querySelectorAll('[data-lprop]').forEach((e) => e.onchange = () => { const L = B.lines[Number(e.dataset.lprop)]; const [slug, use] = e.value.split('|'); if (slug) L.prop = { slug, use }; else delete L.prop; ch(); });
   app.querySelectorAll('[data-lpose]').forEach((e) => e.onchange = () => { const L = B.lines[Number(e.dataset.lpose)]; if (e.value) L.pose = e.value; else delete L.pose; ch(); });
   app.querySelectorAll('[data-lx]').forEach((e) => e.oninput = () => { const L = B.lines[Number(e.dataset.lx)]; L.text = e.value; if (L.audio) L.stale = true; ch(); });
@@ -1600,6 +1603,12 @@ const PR_USES = [
   ['use', 'ใช้งาน', (n) => `using the product from image${n} naturally`],
   ['place', 'วางในฉาก', (n) => `with the product from image${n} placed naturally in the scene, clearly visible`],
 ];
+// แทรกช็อตสินค้า (คลิปหมุนรอบ/คลิปจริง หรือภาพต้นแบบซูมช้า) ต่อจากบรรทัดนี้ตอนต่อคลิป
+const prInsSel = (L, li) => {
+  if (!SCV?.admin) return ''; const ps = (DM.props || []).filter((p) => p.imgs.length || p.assets?.spin); if (!ps.length) return '';
+  const cur = L.ins ? `${L.ins.slug}|${L.ins.sec}` : '';
+  return `<select data-lins="${li}" style="font-size:13px" aria-label="แทรกช็อตสินค้าหลังบรรทัดนี้"><option value="">แทรกช็อตสินค้าหลังบรรทัดนี้: ไม่แทรก</option>${ps.flatMap((p) => [1.5, 2.5, 4].map((sec) => [`${p.slug}|${sec}`, `แทรก ${p.title} ${sec} วิ${p.assets?.spin ? ' (คลิป)' : ' (ภาพซูม)'}`])).map(([v, l]) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+};
 // เลือกสินค้าที่ตัวละครใช้ในบรรทัดนี้ (ใช้กับปุ่ม 🎨 ภาพช็อต)
 const prLineSel = (L, li) => {
   if (!SCV?.admin || !L.c || L.c === '_nar') return ''; const ps = (DM.props || []).filter((p) => p.imgs.length); if (!ps.length) return '';
@@ -1623,7 +1632,83 @@ async function propView(q) {
   else PR.edit = null;
   PR.edit ? drawPropEdit() : drawPropList();
 }
-const prDraft = (p) => ({ itemId: p.itemId || null, title: p.title || '', slug: p.slug || '', links: { ...Object.fromEntries(PR_LINKS.map(([k]) => [k, ''])), ...(p.links || {}) }, pitch: p.pitch || '', uses: p.uses?.length ? [...p.uses] : ['hold'], folderId: p.folderId ? String(p.folderId) : String(PR.folders[0]?.id || ''), folderName: '', imgs: p.imgs || [], main: p.main || '', files: [] });
+const prDraft = (p) => ({ itemId: p.itemId || null, title: p.title || '', slug: p.slug || '', links: { ...Object.fromEntries(PR_LINKS.map(([k]) => [k, ''])), ...(p.links || {}) }, pitch: p.pitch || '', uses: p.uses?.length ? [...p.uses] : ['hold'], folderId: p.folderId ? String(p.folderId) : String(PR.folders[0]?.id || ''), folderName: '', imgs: p.imgs || [], main: p.main || '', assets: p.assets || {}, files: [] });
+const PR_ROLES = [['', 'ภาพนี้คือ…'], ['front', 'ด้านหน้า'], ['side', 'ด้านข้าง'], ['back', 'ด้านหลัง'], ['top', 'ด้านบน'], ['logo', 'โลโก้/ฉลาก'], ['hand', 'มือถือ (บอกขนาด)'], ['angle', 'มุมจาก 3D'], ['other', 'อื่นๆ']];
+// ===== 📦 โมเดล 3D: อัป .glb → หมุนดูในเบราว์เซอร์ → เก็บ 6 มุม (รูปทรงตรงกันทุกมุม) + คลิปหมุนรอบ (ใช้แทรกตอนต่อคลิป) =====
+let P3 = null; // { slug, r, scene, cam, ctl, model, raf }
+function pr3dHtml(E) {
+  const a = E.assets || {};
+  return `<section class="ig-step"><h2><span class="ig-no">4</span>โมเดล 3D และคลิปสินค้า <span class="muted">ไม่บังคับ</span></h2>
+    <span class="bd-hint">มีไฟล์ .glb แล้วจะได้ภาพทุกมุมที่รูปทรงตรงกันจริง และคลิปหมุนรอบสำหรับแทรกในละคร · ทำ .glb จากภาพสินค้าได้ที่เว็บ Hunyuan3D, Tripo หรือ Meshy · เหมาะกับของแข็ง (ขวด กล่อง ซอง) ผ้าใช้ภาพถ่ายจริงดีกว่า</span>
+    ${a.glb ? `<div class="p3-view" id="p3box"><canvas id="p3c" aria-label="โมเดล 3D หมุนได้"></canvas><span class="p3-tip">ลากเพื่อหมุน · หมุนให้เห็นด้านหน้าก่อนกดเก็บมุม</span></div>
+      <div class="bd-acts"><button type="button" class="btn sm" id="p3shots">เก็บ 6 มุมเข้าคลัง</button><button type="button" class="btn ghost sm" id="p3spin">อัดคลิปหมุนรอบ 6 วิ</button><button type="button" class="btn ghost sm" id="p3reset">ตั้งมุมกล้องใหม่</button></div>` : ''}
+    <div class="bd-acts"><label class="btn ghost sm" for="p3glb">${a.glb ? 'เปลี่ยนไฟล์ 3D' : 'อัปไฟล์ 3D (.glb)'}</label><input id="p3glb" type="file" accept=".glb,model/gltf-binary" hidden>${a.glb ? '<button type="button" class="btn ghost sm" id="p3delglb">ลบ 3D</button>' : ''}</div>
+    <span class="ig-cap">คลิปสินค้า (แทรกตอนต่อคลิปละคร)</span>
+    ${a.spin ? `<video src="${a.spin.url}" controls playsinline muted loop style="width:100%;max-width:320px;border-radius:12px;background:#fff"></video>` : '<span class="muted" style="font-size:13px">ยังไม่มี · อัดจากโมเดล 3D หรืออัปคลิปถ่ายจริง</span>'}
+    <div class="bd-acts"><label class="btn ghost sm" for="p3vid">${a.spin ? 'เปลี่ยนเป็นคลิปถ่ายจริง' : 'อัปคลิปถ่ายจริง (.mp4)'}</label><input id="p3vid" type="file" accept="video/mp4,video/webm" hidden>${a.spin ? '<button type="button" class="btn ghost sm" id="p3delspin">ลบคลิป</button>' : ''}</div>
+  </section>`;
+}
+async function p3up(E, kind, blob, name) {
+  const fd = new FormData(); fd.append('kind', kind); fd.append('file', blob, name);
+  const x = await api(`api/drama/props/${E.slug}/asset`, { method: 'POST', body: fd }); E.assets = x.item.assets; E.imgs = x.item.imgs; return x;
+}
+function p3stop(only) { const st = only || P3; if (!st || st.dead) return; st.dead = true; cancelAnimationFrame(st.raf); st.ro?.disconnect(); st.r?.dispose(); if (P3 === st) P3 = null; }
+async function pr3dBind(E, keep) {
+  const re = () => { keep(); p3stop(); drawPropEdit(); };
+  const pick = (id, kind) => { const inp = $(id); if (inp) inp.onchange = async () => { const f = inp.files[0]; if (!f) return; if (f.size > 120e6) return toast('ไฟล์ใหญ่เกิน 120MB'); toast('กำลังอัป…'); try { await p3up(E, kind, f, f.name); toast(kind === 'glb' ? 'อัปโมเดล 3D แล้ว · ขึ้น Drive อัตโนมัติ' : 'อัปคลิปแล้ว · ขึ้น Drive อัตโนมัติ'); } catch (e) { toast(e.message); } re(); }; };
+  pick('#p3glb', 'glb'); pick('#p3vid', 'spin');
+  for (const [id, kind] of [['#p3delglb', 'glb'], ['#p3delspin', 'spin']]) { const b = $(id); if (b) b.onclick = async () => { if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'แตะอีกครั้งเพื่อลบ'; return; } try { const x = await api(`api/drama/props/${E.slug}/asset/${kind}`, { method: 'DELETE' }); E.assets = x.item.assets; } catch (e) { toast(e.message); } re(); }; }
+  if (!E.assets?.glb || !$('#p3c')) return;
+  p3stop();
+  let T; try { T = await import('./vendor/three3d.js'); } catch { return toast('โหลดตัวแสดง 3D ไม่สำเร็จ'); }
+  const { THREE, GLTFLoader, OrbitControls, RoomEnvironment } = T;
+  const cv = $('#p3c'); if (!cv) return;
+  const r = new THREE.WebGLRenderer({ canvas: cv, antialias: true, preserveDrawingBuffer: true, alpha: false });
+  r.setPixelRatio(1); r.outputColorSpace = THREE.SRGBColorSpace; r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.05;
+  const scene = new THREE.Scene(); scene.background = new THREE.Color('#ffffff');
+  scene.environment = new THREE.PMREMGenerator(r).fromScene(new RoomEnvironment(), 0.04).texture;
+  const key = new THREE.DirectionalLight('#ffffff', 1.6); key.position.set(3, 5, 4); scene.add(key, new THREE.HemisphereLight('#ffffff', '#d8d8d8', 0.6));
+  const cam = new THREE.PerspectiveCamera(30, 1, 0.01, 100); const ctl = new OrbitControls(cam, cv); ctl.enableDamping = true; ctl.enablePan = false;
+  const st = { slug: E.slug, r, scene, cam, ctl, raf: 0 }; P3 = st;
+  const size = () => { const w = cv.parentElement.clientWidth; r.setSize(w, w, false); cv.style.width = `${w}px`; cv.style.height = `${w}px`; cam.aspect = 1; cam.updateProjectionMatrix(); };
+  st.ro = new ResizeObserver(size); st.ro.observe(cv.parentElement); size();
+  let fit = null;
+  try {
+    const g = await new GLTFLoader().loadAsync(E.assets.glb.url); const model = g.scene; scene.add(model);
+    const box = new THREE.Box3().setFromObject(model); const c = box.getCenter(new THREE.Vector3()); const sz = box.getSize(new THREE.Vector3());
+    model.position.sub(c); const rad = sz.length() / 2 || 1; const dist = rad / Math.sin(THREE.MathUtils.degToRad(cam.fov / 2)) * 1.05;
+    fit = () => { cam.position.set(0, rad * 0.15, dist); ctl.target.set(0, 0, 0); cam.near = dist / 100; cam.far = dist * 10; cam.updateProjectionMatrix(); ctl.update(); };
+    fit(); st.dist = dist; st.rad = rad;
+  } catch (e) { toast('เปิดไฟล์ 3D ไม่ได้ (ไฟล์เสีย?)'); return; }
+  const loop = () => { if (st.dead || !document.body.contains(cv)) return p3stop(st); if (!st.hold) { ctl.update(); r.render(scene, cam); } st.raf = requestAnimationFrame(loop); }; loop();
+  $('#p3reset').onclick = () => fit();
+  // มุมกล้องรอบวัตถุ เทียบกับมุมที่พี่หมุนไว้ (= ด้านหน้า)
+  const orbit = (az, el) => { const o = cam.position.clone().sub(ctl.target); const sph = new THREE.Spherical().setFromVector3(o); sph.theta += THREE.MathUtils.degToRad(az); sph.phi = THREE.MathUtils.degToRad(90 - el); sph.radius = st.dist; cam.position.setFromSpherical(sph).add(ctl.target); cam.lookAt(ctl.target); };
+  const shot = (w = 1024) => new Promise((ok) => { const ow = cv.width; r.setSize(w, w, false); r.render(scene, cam); cv.toBlob((b) => { r.setSize(ow, ow, false); ok(b); }, 'image/png'); });
+  $('#p3shots').onclick = async (ev) => {
+    const b = ev.currentTarget; if ((E.imgs.length + 6) > 60) return toast('คลังสินค้านี้ภาพเยอะเกิน ลบภาพที่ไม่ใช้ก่อน');
+    b.disabled = true; ctl.enabled = false; st.hold = true; const home = cam.position.clone(); const views = [[0, 8, 'front'], [45, 12, 'angle'], [90, 8, 'side'], [180, 8, 'back'], [-45, 30, 'angle'], [0, 60, 'top']];
+    try {
+      for (const [i, [az, el, role]] of views.entries()) { b.textContent = `กำลังเก็บ ${i + 1}/6…`; cam.position.copy(home); orbit(az, el); const blob = await shot();
+        const fd = new FormData(); fd.append('img', blob, `3d_${i + 1}.png`); fd.append('role', role === 'front' || role === 'side' || role === 'back' || role === 'top' ? role : 'angle');
+        const x = await api(`api/drama/props/${E.slug}/imgs`, { method: 'POST', body: fd }); E.imgs = x.item.imgs; }
+      toast('เก็บ 6 มุมแล้ว · ขึ้น Drive อัตโนมัติ');
+    } catch (e) { toast(e.message); }
+    cam.position.copy(home); ctl.enabled = true; re();
+  };
+  $('#p3spin').onclick = async (ev) => {
+    const b = ev.currentTarget; const types = ['video/mp4;codecs=avc3', 'video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'];
+    const mt = types.find((t) => window.MediaRecorder?.isTypeSupported?.(t)); if (!mt || !cv.captureStream) return toast('เบราว์เซอร์นี้อัดคลิปไม่ได้ ลองใน Chrome หรือ Safari รุ่นใหม่');
+    b.disabled = true; ctl.enabled = false; st.hold = true; const home = cam.position.clone(); const ow = cv.width; r.setSize(1080, 1080, false); r.render(scene, cam);
+    const chunks = []; const rec = new MediaRecorder(cv.captureStream(30), { mimeType: mt, videoBitsPerSecond: 8e6 }); rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+    const done = new Promise((ok) => { rec.onstop = ok; }); rec.start(250);
+    const t0 = performance.now(); const D = 6000;
+    await new Promise((ok) => { const step = () => { const k = Math.min(1, (performance.now() - t0) / D); cam.position.copy(home); orbit(k * 360, 10); r.render(scene, cam); b.textContent = `กำลังอัด ${Math.ceil((1 - k) * 6)} วิ…`; k < 1 ? requestAnimationFrame(step) : ok(); }; step(); });
+    rec.stop(); await done; r.setSize(ow, ow, false); cam.position.copy(home); ctl.enabled = true;
+    try { const ext = mt.startsWith('video/mp4') ? 'mp4' : 'webm'; await p3up(E, 'spin', new Blob(chunks, { type: mt.split(';')[0] }), `spin.${ext}`); toast('เก็บคลิปหมุนรอบแล้ว · ใช้แทรกตอนต่อคลิปได้'); } catch (e) { toast(e.message); }
+    re();
+  };
+}
 function drawPropList() {
   const folders = [...new Set(PR.items.map((p) => p.folder).filter(Boolean))];
   const list = PR.items.filter((p) => !PR.fid || p.folder === PR.fid);
@@ -1643,8 +1728,9 @@ function drawPropList() {
 function drawPropEdit() {
   const E = PR.edit; const saved = !!E.itemId;
   app.innerHTML = `${topbar(saved ? 'แก้ไขสินค้า' : 'เพิ่มสินค้า', 'prompts?tab=prop')}<main class="ig">${PS_TABS('prop')}
-    <section class="ig-step"><h2><span class="ig-no">1</span>ภาพจริงของสินค้า <span class="muted">1–5 ภาพ · ⭐ = ภาพต้นแบบ</span></h2>
-      <div class="pr-photos">${E.imgs.map((im) => `<div class="pr-ph"><img src="${im.url}" alt=""><div class="row" style="gap:4px"><button type="button" class="btn ${E.main === im.id ? '' : 'ghost'} sm" data-prmain="${im.id}" aria-label="ตั้งเป็นภาพต้นแบบ">${E.main === im.id ? '⭐' : '☆'}</button><button type="button" class="btn ghost sm" data-prdel="${im.id}" aria-label="ลบภาพ">🗑</button></div></div>`).join('')}
+    <section class="ig-step"><h2><span class="ig-no">1</span>ภาพจริงของสินค้า <span class="muted">⭐ = ภาพต้นแบบ</span></h2>
+      <span class="bd-hint">ชุดที่เนียนที่สุด: หน้า · ข้าง · หลัง · โลโก้ชัดๆ · <b>มือคนถือสินค้า 1 ภาพ</b> (บอกขนาดจริง ใช้เป็นภาพอ้างอิงเพิ่มตอนตัวละครถือ)${saved ? ` · มีแล้ว: ${PR_ROLES.filter(([k]) => k && E.imgs.some((im) => im.role === k)).map(([, l]) => l).join(', ') || 'ยังไม่ได้ระบุ'}` : ''}</span>
+      <div class="pr-photos">${E.imgs.map((im) => `<div class="pr-ph"><img src="${im.url}" alt=""><div class="row" style="gap:4px"><button type="button" class="btn ${E.main === im.id ? '' : 'ghost'} sm" data-prmain="${im.id}" aria-label="ตั้งเป็นภาพต้นแบบ">${E.main === im.id ? '⭐' : '☆'}</button><button type="button" class="btn ghost sm" data-prdel="${im.id}" aria-label="ลบภาพ">🗑</button></div>${saved ? `<select data-prrole="${im.id}" aria-label="ภาพนี้คือ">${PR_ROLES.map(([k, l]) => `<option value="${k}"${(im.role || '') === k ? ' selected' : ''}>${l}</option>`).join('')}</select>` : ''}</div>`).join('')}
         ${E.files.map((f, i) => `<div class="pr-ph pending"><img src="${f.url}" alt=""><button type="button" class="btn ghost sm" data-prrm="${i}">เอาออก</button></div>`).join('')}
         <label class="pr-add" for="prup">＋<span>เพิ่มภาพ</span></label><input id="prup" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden></div>
       ${E.files.length ? `<span class="muted">${E.files.length} ภาพใหม่ จะอัปตอนกดบันทึก</span>` : ''}</section>
@@ -1658,6 +1744,7 @@ function drawPropEdit() {
       <label class="f" for="prfn" ${E.folderId ? 'hidden' : ''}>ชื่อโฟลเดอร์ใหม่<input id="prfn" type="text" maxlength="60" value="${esc(E.folderName)}" placeholder="เช่น สินค้าแทรกในละคร"></label></section>
     <section class="ig-step"><h2><span class="ig-no">3</span>ลิงก์ขาย <span class="muted">ไม่บังคับ · ใช้ตอนโพสต์</span></h2>
       ${PR_LINKS.map(([k, l]) => `<label class="f" for="prl_${k}">${l}<input id="prl_${k}" data-prlink="${k}" type="url" inputmode="url" maxlength="500" value="${esc(E.links[k] || '')}" placeholder="https://"></label>`).join('')}</section>
+    ${saved ? pr3dHtml(E) : ''}
     <div class="ig-bar"><span><b>${saved ? 'บันทึกการแก้ไข' : 'บันทึกสินค้าใหม่'}</b><br><span class="muted">${E.imgs.length + E.files.length} ภาพ · ${PR_LINKS.filter(([k]) => E.links[k]).length} ลิงก์</span></span><button type="button" class="btn" id="prsave" ${PR.busy ? 'disabled' : ''}>${PR.busy ? 'กำลังบันทึก…' : 'บันทึก'}</button></div>
     ${saved ? `<div class="grid2"><button type="button" class="btn dark" id="prmulti" ${prMain(E) ? '' : 'disabled'}>🎨 ทำภาพหลายมุม</button><button type="button" class="btn ghost" id="prdel">ลบสินค้า</button></div>` : ''}
   </main>${nav('profile')}`;
@@ -1665,8 +1752,10 @@ function drawPropEdit() {
   const keep = () => { E.title = v('#prt'); if (!saved) E.slug = v('#prs'); E.pitch = v('#prp'); E.folderId = v('#prf'); E.folderName = $('#prfn')?.value || ''; app.querySelectorAll('[data-prlink]').forEach((x) => { E.links[x.dataset.prlink] = x.value.trim(); }); };
   $('#prf').onchange = () => { keep(); $('#prfn').closest('label').hidden = !!E.folderId; };
   app.querySelectorAll('[data-pruse]').forEach((b) => b.onclick = () => { keep(); const k = b.dataset.pruse; E.uses = E.uses.includes(k) ? E.uses.filter((x) => x !== k) : [...E.uses, k]; drawPropEdit(); });
-  $('#prup').onchange = (e) => { keep(); const room = 5 - E.imgs.length - E.files.length; const fs2 = [...e.target.files].filter((f) => f.size <= 20e6).slice(0, Math.max(0, room)); if (!fs2.length) return toast(room <= 0 ? 'ครบ 5 ภาพแล้ว' : 'ไฟล์ใหญ่เกิน 20MB'); E.files.push(...fs2.map((f) => ({ f, url: URL.createObjectURL(f) }))); drawPropEdit(); };
+  $('#prup').onchange = (e) => { keep(); const room = 12 - E.imgs.length - E.files.length; const fs2 = [...e.target.files].filter((f) => f.size <= 20e6).slice(0, Math.max(0, room)); if (!fs2.length) return toast(room <= 0 ? 'ครบ 12 ภาพแล้ว' : 'ไฟล์ใหญ่เกิน 20MB'); E.files.push(...fs2.map((f) => ({ f, url: URL.createObjectURL(f) }))); drawPropEdit(); };
   app.querySelectorAll('[data-prrm]').forEach((b) => b.onclick = () => { keep(); const [x] = E.files.splice(Number(b.dataset.prrm), 1); URL.revokeObjectURL(x.url); drawPropEdit(); });
+  app.querySelectorAll('[data-prrole]').forEach((sel) => sel.onchange = async () => { keep(); try { const x = await api(`api/drama/props/${E.slug}/imgs/${sel.dataset.prrole}`, { method: 'PUT', body: { role: sel.value } }); E.imgs = x.item.imgs; drawPropEdit(); toast('บันทึกแล้ว'); } catch (er) { toast(er.message); } });
+  if (saved) pr3dBind(E, keep);
   app.querySelectorAll('[data-prmain]').forEach((b) => b.onclick = async () => { keep(); try { const x = await api(`api/drama/props/${E.slug}/main`, { method: 'PUT', body: { img: b.dataset.prmain } }); E.main = x.item.main; drawPropEdit(); toast('⭐ ตั้งเป็นภาพต้นแบบแล้ว'); } catch (er) { toast(er.message); } });
   app.querySelectorAll('[data-prdel]').forEach((b) => b.onclick = async () => { if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'ลบ?'; return; } keep(); try { const x = await api(`api/drama/props/${E.slug}/imgs/${b.dataset.prdel}`, { method: 'DELETE' }); E.imgs = x.item.imgs; E.main = x.item.main; drawPropEdit(); } catch (er) { toast(er.message); } });
   $('#prsave').onclick = async () => {
@@ -1738,6 +1827,8 @@ function igFromLine(D, B, L, li, code) {
     if (!ps || used.has(ps) || IG.refs.length >= 4) continue; const p = (DM.props || []).find((x) => x.slug === ps); const pm = prMain(p); if (!pm) continue;
     used.add(ps); IG.refs.push({ t: 'prop', slug: ps, id: pm.id, url: pm.url }); const n = IG.refs.length;
     extra.push(use === 'place' ? `The ${p.title} from image${n} is ${prUseText('place', n).replace(/^with the product from image\d+ /, '')}.` : `The person is ${/^with /.test(prUseText(use, n)) ? "shown " : ""}${prUseText(use, n)}.`);
+    const hand = use !== 'place' ? p.imgs.find((im) => im.role === 'hand' && im.id !== pm.id) : null;
+    if (hand && IG.refs.length < 4) { IG.refs.push({ t: 'prop', slug: ps, id: hand.id, url: hand.url }); extra.push(`image${IG.refs.length} shows the true size of the ${p.title} in a person's hand; keep exactly that scale.`); }
   }
   const text = [base, ...extra, (B.style || '').trim()].filter(Boolean).join('\n');
   IG.cards = [{ id: igId(), on: true, label: `${code} · ${who} · ภาพช็อต${used.size ? ' · 📦' : ''}`, hint: 'shot', text, orig: text, ctx: { itemId: String(SC.id), lineId: L.id, slug, mood: B.loc?.slug || '' } }];

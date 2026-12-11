@@ -46,6 +46,13 @@ export function registerAssemble(app, { q, auth, wrap, log, DATA_DIR, drama, not
     const D = it.data || {}; const { B } = at; const segs = []; const warn = []; let draft = false;
     const loc = B.loc?.slug ? drama?.locFor?.(uid, String(B.loc.slug), String(B.loc.id || '')) : null;
     const chars = new Map((drama?.charList?.(uid) || []).map((m) => [m.slug, m]));
+    // ช็อตแทรกสินค้าหลังบรรทัด: คลิปสินค้า (หมุนรอบ/ถ่ายจริง) › ภาพต้นแบบซูมช้า · ไม่มีเสียงพูด
+    const addIns = (L, n) => {
+      if (!L.ins?.slug) return; const slug = String(L.ins.slug); const sec = Math.max(1, Math.min(6, Number(L.ins.sec) || 2.5));
+      const spin = drama?.propAsset?.(uid, slug, 'spin'); const img = spin ? null : drama?.propFor?.(uid, slug, '')?.file;
+      if (!spin && !img) { warn.push(`บรรทัด ${n}: สินค้า ${slug} ยังไม่มีภาพหรือคลิป (ข้ามช็อตแทรก)`); return; }
+      segs.push({ kind: 'ins', n, file: spin?.file || null, img, sec, text: '', key: { k: 'ins', f: stamp(spin?.file || img), sec } });
+    };
     for (const [li, L] of (B.lines || []).entries()) {
       const text = String(L.text || '').trim(); if (!text) continue;
       const n = li + 1; const nar = !L.c || L.c === '_nar';
@@ -55,7 +62,7 @@ export function registerAssemble(app, { q, auth, wrap, log, DATA_DIR, drama, not
       const who = nar ? '' : (D.cast || []).find((c) => c.id === L.c)?.name || '';
       const cj = !nar && L.clip?.job ? job(L.clip.job) : null; const co = cj?.status === 'done' ? (cj.outputs || []).find((o) => o.kind === 'video') : null;
       const cf = co && path.join(OUT, cj.id, co.f);
-      if (cf && fs.existsSync(cf)) { segs.push({ kind: 'clip', n, file: cf, audio: aSrc, speed: lineSpeed(D, L), text, who, key: { k: 'clip', f: stamp(cf), a: L.audio.f, sp: lineSpeed(D, L), t: tail() } }); continue; }
+      if (cf && fs.existsSync(cf)) { segs.push({ kind: 'clip', n, file: cf, audio: aSrc, speed: lineSpeed(D, L), text, who, key: { k: 'clip', f: stamp(cf), a: L.audio.f, sp: lineSpeed(D, L), t: tail() } }); addIns(L, n); continue; }
       if (!nar) { warn.push(`บรรทัด ${n} ยังไม่มีคลิป (ใช้ภาพนิ่งชั่วคราว)`); draft = true; }
       // ภาพนิ่ง: บรรยาย = ภาพฉาก · ตัวละคร = ภาพช็อต › ท่า ⭐ › ภาพฉาก
       let img = null;
@@ -68,6 +75,7 @@ export function registerAssemble(app, { q, auth, wrap, log, DATA_DIR, drama, not
       if (img && !fs.existsSync(img)) img = null;
       if (nar && !img) warn.push(`บรรทัด ${n} บรรยาย: ฉากย่อยยังไม่มีภาพฉาก (ใช้จอดำ)`);
       segs.push({ kind: 'still', n, img, audio: aSrc, speed: lineSpeed(D, L), text, who, key: { k: 'still', i: img ? stamp(img) : 'black', a: L.audio.f, sp: lineSpeed(D, L), t: tail() } });
+      addIns(L, n);
     }
     const ver = crypto.createHash('sha1').update(JSON.stringify([W, H, FPS, segs.map((s) => s.key)])).digest('hex').slice(0, 16);
     return { segs, warn, draft, ver };
@@ -78,6 +86,13 @@ export function registerAssemble(app, { q, auth, wrap, log, DATA_DIR, drama, not
     const out = path.join(SEG, `${h}.mp4`); if (fs.existsSync(out)) return out;
     const tmp = path.join(TMP, `${h}_${crypto.randomBytes(3).toString('hex')}`); fs.mkdirSync(tmp, { recursive: true });
     try {
+      if (s.kind === 'ins') {
+        const part = path.join(tmp, 'p.mp4'); const sil = ['-f', 'lavfi', '-t', String(s.sec), '-i', 'anullsrc=r=48000:cl=stereo'];
+        const WP = `scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=white,setsar=1,fps=${FPS},format=yuv420p`;
+        if (s.file) await ff(['-stream_loop', '-1', '-i', s.file, ...sil, '-filter_complex', `[0:v]${WP}[v]`, '-map', '[v]', '-map', '1:a', '-t', String(s.sec), ...ENC, part]);
+        else { const frames = Math.ceil(s.sec * FPS); await ff(['-loop', '1', '-framerate', String(FPS), '-i', s.img, ...sil, '-filter_complex', `[0:v]scale=${W * 2}:${H * 2}:force_original_aspect_ratio=decrease,pad=${W * 2}:${H * 2}:(ow-iw)/2:(oh-ih)/2:color=white,zoompan=z='min(1+0.0008*on,1.08)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=${W}x${H}:fps=${FPS},trim=end_frame=${frames},setsar=1,format=yuv420p[v]`, '-map', '[v]', '-map', '1:a', '-t', String(s.sec), ...ENC, part]); }
+        fs.renameSync(part, out); return out;
+      }
       // เสียงตามความเร็วบรรทัด + ช่วงค้างท้าย
       const sped = await speedFile(s.audio, s.speed).catch(() => s.audio);
       const aud = path.join(tmp, 'a.wav'); const tl = tail();
@@ -112,10 +127,10 @@ export function registerAssemble(app, { q, auth, wrap, log, DATA_DIR, drama, not
     if (!force && old.status === 'done' && old.ver === plan.ver && fs.existsSync(mp4)) { const { pending, ...o } = old; writeJ(mf, o); return o; }
     writeJ(mf, { ...old, pending: 'running' });
     const files = []; const cues = []; let t = 0;
-    for (const s of plan.segs) { const f = await renderSeg(s); const d = (await probe(f)).dur; files.push(f); cues.push({ a: t, b: t + Math.max(0.3, d - tail() * 0.8), t: s.text }); t += d; }
+    for (const s of plan.segs) { const f = await renderSeg(s); const d = (await probe(f)).dur; files.push(f); if (s.text) cues.push({ a: t, b: t + Math.max(0.3, d - tail() * 0.8), t: s.text }); t += d; }
     fs.mkdirSync(dirOf(itemId), { recursive: true }); await concat(files, mp4);
     fs.writeFileSync(path.join(dirOf(itemId), `sub-${subId}.srt`), srtOf(cues));
-    const m = { status: 'done', at: Date.now(), ver: plan.ver, dur: Math.round(t * 10) / 10, lines: plan.segs.length, draft: plan.draft, warn: plan.warn, label: `${it.data?.eps?.[at.ei]?.title || `EP ${at.ei + 1}`} ฉาก ${at.si + 1}.${at.bi + 1}${at.B.title ? ` ${at.B.title}` : ''}` };
+    const m = { status: 'done', at: Date.now(), ver: plan.ver, dur: Math.round(t * 10) / 10, lines: plan.segs.filter((x) => x.kind !== 'ins').length, inserts: plan.segs.filter((x) => x.kind === 'ins').length, draft: plan.draft, warn: plan.warn, label: `${it.data?.eps?.[at.ei]?.title || `EP ${at.ei + 1}`} ฉาก ${at.si + 1}.${at.bi + 1}${at.B.title ? ` ${at.B.title}` : ''}` };
     writeJ(mf, m); drama?.touch?.(uid); return m;
   }
   async function buildEp(uid, itemId, epId) {

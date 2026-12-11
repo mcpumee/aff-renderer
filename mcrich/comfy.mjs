@@ -373,7 +373,9 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
       if (!aOk) miss.push(`บรรทัด ${n}: ยังไม่มีเสียง/เสียงเก่า`);
       const props = [...new Set([L.prop?.slug, B.prop].filter(Boolean))].map((ps) => [ps, drama?.propFor?.(req.uid, String(ps), '')]);
       for (const [ps, x] of props) if (!x) miss.push(`บรรทัด ${n}: สินค้า ${ps} ยังไม่มีภาพ`);
-      const refs = [pose && { ...pose, label: slug }, loc && { ...loc, label: B.loc.slug }, ...props.map(([ps, x]) => x && { ...x, label: ps })].filter(Boolean).slice(0, 4);
+      // ภาพมือถือสินค้า (บอกขนาดจริง) ต่อท้ายสินค้าที่ตัวละครใช้ · ลำดับต้องตรงกับแอป (stShotRefs)
+      const held = L.prop?.slug && L.prop.use !== 'place' ? drama?.propRole?.(req.uid, String(L.prop.slug), 'hand') : null;
+      const refs = [pose && { ...pose, label: slug }, loc && { ...loc, label: B.loc.slug }, ...props.flatMap(([ps, x]) => [x && { ...x, label: ps }, ps === L.prop?.slug && held && held.id !== x?.id ? { ...held, label: `${ps}-hand` } : null])].filter(Boolean).slice(0, 4);
       plan.push({ L, prompt, slug, refs });
     }
     if (miss.length) return res.status(400).json({ error: `ยังไม่พร้อม: ${miss.slice(0, 6).join(' · ')}${miss.length > 6 ? ` (+${miss.length - 6})` : ''}` });

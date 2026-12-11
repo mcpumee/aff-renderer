@@ -173,6 +173,7 @@ async function homeView() {
     ? `<a class="promo" href="#brand">${RICH('create', 40)}<span><b>ตั้งชุดแบรนด์ครั้งเดียว</b><small class="muted">ทุกผลงานจะใส่ชื่อร้าน โลโก้ และสีของคุณ</small></span>${ICON.chev}</a>`
     : `<a class="promo" href="#profile">${RICH('cheer', 40)}<span><b>ชวนเพื่อน รับ 20 ดาว</b><small class="muted">โค้ดของคุณ ${esc(ME.referralCode)}</small></span>${ICON.chev}</a>`;
   app.innerHTML = `${topbar()}<main>
+    <section id="ppHome" style="display:flex;flex-direction:column;gap:10px"></section>
     <section class="hero2">
       <div class="hello"><div><span class="muted" style="font-size:14px">${greet} ${esc(ME.name)}</span><h1>วันนี้สร้างอะไรดี?</h1></div>${RICH('wave', 104)}</div>
       <a class="btn cta" href="#create?new=1">${ICON.plus}สร้างผลงานใหม่</a>
@@ -191,6 +192,7 @@ async function homeView() {
       <b style="font-size:13px;line-height:1.3">${esc(x.title)}</b><span class="muted">${esc(x.price)}</span></button>`).join('');
     app.querySelectorAll('[data-trend]').forEach((b) => b.onclick = () => trendSheet(t.items.find((x) => String(x.id) === b.dataset.trend)));
   }).catch((e) => { if (e.message !== 'login' && $('#trends')) $('#trends').innerHTML = `<p class="muted">${esc(e.message)}</p>`; });
+  ppHomeCard($('#ppHome')).catch(() => { const el = $('#ppHome'); if (el) el.innerHTML = ''; });
   viralBox($('#vBox'), { home: true }).catch((e) => { if (e.message !== 'login' && $('#vBox')) $('#vBox').innerHTML = ''; });
 }
 const PF = { tiktok: 'TikTok', youtube: 'YouTube', facebook: 'Facebook', instagram: 'IG', web: 'คลิป' };
@@ -4611,6 +4613,34 @@ function ppBind(d, re) {
   app.querySelectorAll('[data-stage]').forEach((el) => el.onchange = () => prod(el, { stage: el.value }, el.value === 'ready' ? 'พร้อมโพสต์ ✓' : 'บันทึกแล้ว'));
   app.querySelectorAll('[data-due]').forEach((el) => el.onchange = () => prod(el, { dueAt: el.value ? new Date(`${el.value}T23:59:00`).toISOString() : null }, 'ตั้งวันเสร็จแล้ว'));
   return patch;
+}
+
+// ---------- การ์ดเตือนบนหน้าแรก: ต้องโพสต์อะไร / ต้องเตรียมอะไร / ภารกิจขาดอีกเท่าไหร่ ----------
+async function ppHomeCard(el) {
+  if (!el) return;
+  const d = await api('api/postplan');
+  if (!el.isConnected) return;
+  if (!d.items.length && !d.missions.length) {
+    el.innerHTML = `<a class="promo" href="#plan?tab=ep">${RICH('think', 40)}<span><b>📋 แผนโพสต์ + ภารกิจ</b><small class="muted">วางแผน EP/คลิป ทุกแพลตฟอร์ม แล้วระบบเตือนว่าต้องโพสต์อะไร ภารกิจขาดอีกเท่าไหร่</small></span>${ICON.chev}</a>`;
+    return;
+  }
+  const t0 = new Date(); t0.setHours(0, 0, 0, 0); const t1 = new Date(t0.getTime() + 864e5), t2 = new Date(t0.getTime() + 2 * 864e5);
+  const open = (x) => !['posted', 'skip'].includes(x.status);
+  const post = d.items.filter((x) => open(x) && x.planAt && new Date(x.planAt) < t1).sort((a, b) => new Date(a.planAt) - new Date(b.planAt));
+  const late = post.filter((x) => new Date(x.planAt) < new Date()).length;
+  const prep = (d.prod || []).filter((p) => p.stage !== 'ready' && p.open && p.due && new Date(p.due) < t2).sort((a, b) => new Date(a.due) - new Date(b.due));
+  const ms = d.missions.filter((m) => !m.ok);
+  const doneM = d.missions.length - ms.length;
+  const row = (l, r, warn) => `<div class="row between" style="gap:8px;font-size:14px"><span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${l}</span><span class="${warn ? '' : 'muted'}" style="flex:none${warn ? ';color:#e5484d;font-weight:600' : ''}">${r}</span></div>`;
+  el.innerHTML = `<section class="card" style="gap:10px">
+    <div class="row between"><b style="font-size:17px">📋 งานวันนี้</b><a href="#plan?tab=today" style="font-size:14px">ดูทั้งหมด ›</a></div>
+    <div class="chips"><span class="badge ${late ? 'b-warn' : post.length ? 'b-lime' : 'b-ok'}">📣 ต้องโพสต์ ${post.length}${late ? ` (เลยเวลา ${late})` : ''}</span><span class="badge ${prep.length ? 'b-lime' : 'b-ok'}">🎬 ต้องเตรียม ${prep.length}</span><span class="badge ${ms.length ? 'b-lime' : 'b-ok'}">🎯 ภารกิจ ${doneM}/${d.missions.length}</span></div>
+    ${post.length ? `<div style="display:flex;flex-direction:column;gap:4px"><b style="font-size:14px">📣 ต้องโพสต์</b>${post.slice(0, 4).map((x) => row(`${esc(x.series)} ${esc(x.ep)} → ${esc(x.platformLabel)}${x.channel ? ` · ${esc(x.channel)}` : ''}`, ppTime(x.planAt), new Date(x.planAt) < new Date())).join('')}${post.length > 4 ? `<span class="muted" style="font-size:13px">+ อีก ${post.length - 4} รายการ</span>` : ''}</div>` : ''}
+    ${prep.length ? `<div style="display:flex;flex-direction:column;gap:4px"><b style="font-size:14px">🎬 ต้องเตรียม</b>${prep.slice(0, 3).map((p) => row(`${esc(p.series)} ${esc(p.ep)} · ตอนนี้: ${esc(p.stageLabel)}`, new Date(p.due) < t0 ? 'เลยกำหนด' : new Date(p.due) < t1 ? 'เสร็จวันนี้' : 'เสร็จพรุ่งนี้', new Date(p.due) < t0)).join('')}${prep.length > 3 ? `<span class="muted" style="font-size:13px">+ อีก ${prep.length - 3} EP</span>` : ''}</div>` : ''}
+    ${ms.length ? `<div style="display:flex;flex-direction:column;gap:6px"><b style="font-size:14px">🎯 ภารกิจขาดอีก</b>${ms.slice(0, 3).map((m) => `<div style="display:flex;flex-direction:column;gap:3px">${row(esc(m.title), `ขาด ${num(m.left)} ${esc(m.unit)}`, m.kind === 'clips' && m.perDay > 2)}
+      <div class="pp-bar" aria-hidden="true"><i style="width:${Math.min(100, (m.done / m.target) * 100)}%"></i></div><span class="muted" style="font-size:12px">${num(m.done)}/${num(m.target)} · ต้องทำ ~${m.perDay}/วัน · รางวัล ${num(m.reward)} บาท</span></div>`).join('')}${ms.length > 3 ? `<span class="muted" style="font-size:13px">+ อีก ${ms.length - 3} ภารกิจ</span>` : ''}</div>` : ''}
+    ${!post.length && !prep.length && !ms.length ? '<span class="muted">วันนี้เคลียร์ครบแล้ว 🎉</span>' : ''}
+    <div class="row" style="gap:8px"><a class="btn sm" href="#plan?tab=today" style="flex:1">✅ งานวันนี้</a><a class="btn dark sm" href="#plan?tab=mission" style="flex:1">🎯 ภารกิจ</a></div></section>`;
 }
 
 // ---------- วันนี้: ต้องผลิต / ต้องโพสต์ / ภารกิจ ----------

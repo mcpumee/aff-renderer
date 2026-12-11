@@ -4551,14 +4551,62 @@ async function ensurePush(ask) {
   return 'on';
 }
 let PP_HAS = null;
-const PLAN_TABS = (cur) => `<nav class="ps-nav" aria-label="เมนูแผนโพสต์">${[['today', 'วันนี้', '#plan?tab=today'], ['ep', 'แผน EP', '#plan?tab=ep'], ['mission', 'ภารกิจ', '#plan?tab=mission'], ['sched', 'ผลงานที่ตั้งเวลา', '#plan?tab=sched']]
+const PLAN_TABS = (cur) => `<nav class="ps-nav" aria-label="เมนูแผนโพสต์">${[['today', 'วันนี้', '#plan?tab=today'], ['goal', 'เป้าหมาย', '#plan?tab=goal'], ['ep', 'แผน EP', '#plan?tab=ep'], ['mission', 'ภารกิจ', '#plan?tab=mission'], ['sched', 'ผลงานที่ตั้งเวลา', '#plan?tab=sched']]
   .map(([k, l, h]) => `<a href="${h}"${cur === k ? ' aria-current="page"' : ''}>${l}</a>`).join('')}</nav>`;
+// ===== 🎯 แผนโพสต์ › เป้าหมาย: แผน 12 สัปดาห์ · โพสต์จริงเทียบเป้า (นับจากแผน EP) · ตัวเลขรายสัปดาห์ · เส้นชัย · คำแนะนำ =====
+let GR = null, GR_W = null;
+const grNum = (n) => Number(n || 0).toLocaleString('en-US');
+const grDate = (d) => new Date(`${d}T00:00:00Z`).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+async function growthView() {
+  app.innerHTML = `${topbar('แผนโพสต์', 'works')}<main>${PLAN_TABS('goal')}${LOAD()}</main>${nav('works')}`;
+  GR = await api('api/growth'); growthDraw();
+}
+function growthDraw() {
+  if (!location.hash.startsWith('#plan?tab=goal') || !GR) return;
+  const g = GR, P = g.platforms;
+  const tgt = P.reduce((a, [k]) => a + (g.targets[k] || 0), 0), done = P.reduce((a, [k]) => a + Math.min(g.done[k] || 0, g.targets[k] || 0), 0);
+  const head = g.week < 1
+    ? `<b class="gr-big">อีก ${g.daysToStart} วันเริ่มโพสต์</b><span class="muted">เริ่ม ${grDate(g.start)} · ตอนนี้ทำคลิปสต๊อกไว้ก่อน แล้วจดตัวเลขเริ่มต้นใน "ก่อนเริ่ม"</span>`
+    : `<b class="gr-big">สัปดาห์ที่ ${g.week} จาก ${g.totalWeeks}</b><span class="muted">ช่วงที่ ${g.phase.i}: ${esc(g.phase.name)} · วันนี้โพสต์แล้ว ${done} จาก ${tgt}</span>
+       <div class="gr-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${tgt}" aria-valuenow="${done}"><i style="width:${tgt ? Math.round(done / tgt * 100) : 0}%"></i></div>
+       ${g.days.length > 1 ? `<div class="gr-days" aria-label="7 วันล่าสุด">${g.days.map((d) => `<span title="${grDate(d.d)} ${d.done}/${d.tgt}"><i style="height:${d.tgt ? Math.round(d.done / d.tgt * 100) : 0}%"></i><small>${grDate(d.d).split(' ')[0]}</small></span>`).join('')}</div>` : ''}`;
+  const rows = P.map(([k, l]) => { const n = g.wk[k] || 0, t = (g.targets[k] || 0) * 7, td = g.done[k] || 0; return `<div class="gr-row${t && n >= t ? ' ok' : ''}"><span><b>${l}</b><br><span class="muted">วันนี้ ${td} / ${g.targets[k] || 0} · สัปดาห์นี้ ${n} / ${t}</span></span><div class="gr-bar gr-mini"><i style="width:${t ? Math.min(100, Math.round(n / t * 100)) : 0}%"></i></div></div>`; }).join('')
+    + `<div class="gr-row${g.ep.have >= g.ep.need ? ' ok' : ''}"><span><b>ละครเต็มตอน (YouTube ยาว)</b><br><span class="muted">สัปดาห์นี้ ${g.ep.have} / ${g.ep.need} ตอน</span></span><div class="gr-bar gr-mini"><i style="width:${g.ep.need ? Math.min(100, Math.round(g.ep.have / g.ep.need * 100)) : 0}%"></i></div></div>`;
+  const ms = g.milestones.map((m) => `<div class="gr-ms${m.done ? ' ok' : ''}"><b>${m.done ? '✓ ' : ''}${esc(m.name)}</b>${m.parts.map(([l, v]) => { const pc = Math.min(100, Math.round(v.have / v.need * 100)); return `<span class="muted">${esc(l)}: ${grNum(v.have)} / ${grNum(v.need)}</span><div class="gr-bar sm"><i style="width:${pc}%"></i></div>`; }).join('')}${m.note ? `<span class="muted gr-note">${esc(m.note)}</span>` : ''}</div>`).join('');
+  const pn = (k) => (P.find(([x]) => x === k) || [k, k])[1];
+  const adv = g.advice.length ? `<ul class="gr-adv">${g.advice.map((a) => `<li class="${a.ok === true ? 'ok' : a.ok === false ? 'bad' : 'mid'}"><b>${pn(a.p)}</b> ${esc(a.t)}</li>`).join('')}</ul>` : `<span class="muted">${g.week < 1 ? 'เริ่มแนะนำหลังจดตัวเลขสัปดาห์แรก' : 'จดตัวเลขสัปดาห์นี้ แล้วคำแนะนำจะขึ้นที่นี่'}</span>`;
+  const maxW = Math.max(0, Math.min(g.totalWeeks, g.week));
+  if (GR_W === null || GR_W > maxW) GR_W = maxW;
+  const W = g.weekly[GR_W] || {};
+  const form = Object.entries(g.fields).map(([k, fs]) => `<fieldset class="gr-fs"><legend>${pn(k)}</legend>${fs.map(([f, l]) => `<label class="f">${esc(l)}<input type="number" inputmode="numeric" min="0" data-grf="${k}.${f}" value="${W[k]?.[f] ?? ''}"></label>`).join('')}</fieldset>`).join('');
+  const ph = g.phases.map((p, i) => `<fieldset class="gr-fs"><legend>ช่วงที่ ${i + 1}: ${esc(p.name)} (สัปดาห์ ${p.weeks[0]}–${p.weeks[1]})</legend><div class="gr-tg">${P.map(([k, l]) => `<label class="f">${l}<input type="number" inputmode="numeric" min="0" max="20" data-grt="${i}.${k}" value="${p.day[k] ?? 0}"></label>`).join('')}<label class="f">ละครเต็มตอน/สัปดาห์<input type="number" inputmode="numeric" min="0" max="7" data-grt="${i}.ep" value="${p.ep}"></label></div></fieldset>`).join('');
+  app.innerHTML = `${topbar('แผนโพสต์', 'works')}<main>${PLAN_TABS('goal')}
+    <section class="card gr-head">${head}</section>
+    ${g.week >= 1 ? `<h2>โพสต์จริงเทียบเป้า</h2><section class="card gr-list">${rows}</section><span class="muted">นับจากรายการที่ติ๊ก "โพสต์แล้ว" ในแท็บวันนี้/แผน EP · <a href="#plan?tab=today">ไปติ๊กโพสต์</a></span>` : ''}
+    <h2>เส้นชัย</h2><section class="card gr-mss">${ms}</section>
+    <h2>ปรับแผน</h2><section class="card">${adv}</section>
+    <details class="card gr-det"${g.week >= 1 && !g.weekly[g.week] && new Date().getDay() === 0 ? ' open' : ''}><summary><b>จดตัวเลขรายสัปดาห์</b> <span class="muted">ทุกวันอาทิตย์</span></summary>
+      <label class="f">สัปดาห์<select id="grw">${Array.from({ length: maxW + 1 }, (_, i) => `<option value="${i}"${i === GR_W ? ' selected' : ''}>${i ? `สัปดาห์ที่ ${i}` : 'ก่อนเริ่ม (ตัวเลขตอนนี้)'}${g.weekly[i] ? ' ✓' : ''}</option>`).join('')}</select></label>
+      ${form}<button type="button" class="btn" id="grsave">บันทึกตัวเลข</button></details>
+    <details class="card gr-det"><summary><b>ตั้งค่าแผน</b> <span class="muted">วันเริ่ม · เป้าต่อวัน · เตือน LINE</span></summary>
+      <label class="f">วันเริ่มโพสต์<input type="date" id="grstart" value="${g.start}"></label>
+      ${ph}
+      <label class="gr-chk"><input type="checkbox" id="grrem" ${g.remind ? 'checked' : ''}> เตือนทาง LINE ทุกวันอาทิตย์ 20:00 ให้จดตัวเลข</label>
+      <button type="button" class="btn" id="grset">บันทึกการตั้งค่า</button><button type="button" class="btn ghost" id="grreset">คืนเป้าตามแผนเดิม</button></details>
+  </main>${nav('works')}`;
+  const put = async (url, body, msg) => { try { GR = await api(url, { method: 'PUT', body }); if (msg) toast(msg); growthDraw(); } catch (e) { toast(e.message); } };
+  $('#grw').onchange = (e) => { GR_W = Number(e.target.value); growthDraw(); const d = app.querySelectorAll('.gr-det')[0]; if (d) d.open = true; };
+  $('#grsave').onclick = () => { const data = {}; app.querySelectorAll('[data-grf]').forEach((i) => { const [k, f] = i.dataset.grf.split('.'); if (i.value !== '') (data[k] ||= {})[f] = Number(i.value); }); put('api/growth/weekly', { w: GR_W, data }, 'บันทึกตัวเลขแล้ว'); };
+  $('#grset').onclick = () => { const phases = g.phases.map(() => ({ day: {} })); app.querySelectorAll('[data-grt]').forEach((i) => { const [n, k] = i.dataset.grt.split('.'); if (k === 'ep') phases[n].ep = Number(i.value); else phases[n].day[k] = Number(i.value); }); put('api/growth/settings', { start: $('#grstart').value, phases, remind: $('#grrem').checked }, 'บันทึกการตั้งค่าแล้ว'); };
+  $('#grreset').onclick = (e) => { const b = e.currentTarget; if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'แตะอีกครั้ง: คืนเป้าต่อวันตามแผนเดิม'; return; } put('api/growth/settings', { reset: true }, 'คืนเป้าตามแผนแล้ว'); };
+}
 async function planView(qs) {
   let tab = new URLSearchParams(qs || '').get('tab');
   if (!tab) { if (PP_HAS === null) PP_HAS = (await api('api/postplan/has').catch(() => ({ n: 0 }))).n > 0; tab = PP_HAS ? 'today' : 'sched'; }
   if (tab === 'today') return todayView();
   if (tab === 'ep') return ppView();
   if (tab === 'mission') return missionView();
+  if (tab === 'goal') return growthView().catch((e) => toast(e.message));
   app.innerHTML = `${topbar('ปฏิทินโพสต์', 'works')}<main>${PLAN_TABS('sched')}${LOAD()}</main>${nav('works')}`;
   const { items } = await api('api/schedules');
   const st = await ensurePush(false).catch(() => 'off');

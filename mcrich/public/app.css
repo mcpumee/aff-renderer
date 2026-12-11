@@ -613,3 +613,33 @@ input[type=date], input[type=datetime-local] { width: 100%; min-width: 0; backgr
 details.card > summary { cursor: pointer; list-style: none; min-height: 28px; }
 details.card > summary::-webkit-details-marker { display: none; }
 details.card:not([open]) > :not(summary) { display: none; }
+/* แผนโพสต์ › เป้าหมาย */
+.gr-head { gap: 6px; }
+.gr-big { font-size: 20px; }
+.gr-bar { height: 8px; border-radius: 8px; background: var(--s3); overflow: hidden; }
+.gr-bar.sm { height: 6px; }
+.gr-bar i { display: block; height: 100%; background: var(--lime); border-radius: 8px; }
+.gr-days { display: flex; gap: 6px; align-items: flex-end; height: 56px; margin-top: 4px; }
+.gr-days span { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; height: 100%; gap: 2px; }
+.gr-days i { display: block; width: 100%; max-width: 28px; min-height: 2px; background: var(--lime); border-radius: 4px 4px 0 0; }
+.gr-days small { font-size: 11px; color: var(--muted); }
+.gr-list { gap: 0; padding: 0; }
+.gr-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--line2); }
+.gr-row:last-child { border-bottom: 0; }
+.gr-row.ok { background: var(--ok-bg); }
+.gr-row.ok .muted { color: var(--ok); }
+.gr-mss { gap: 14px; }
+.gr-ms { display: flex; flex-direction: column; gap: 4px; }
+.gr-ms.ok b { color: var(--ok); }
+.gr-note { font-size: 12px; }
+.gr-adv { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
+.gr-adv li { padding: 8px 10px; border-radius: 10px; font-size: 14px; background: var(--s2); }
+.gr-adv li.ok { background: var(--ok-bg); }
+.gr-adv li.bad { background: var(--bad-bg); }
+.gr-adv li.mid { background: var(--warn-bg); }
+.gr-det summary { cursor: pointer; min-height: 32px; }
+.gr-fs { border: 1px solid var(--line2); border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 8px; margin: 0; }
+.gr-fs legend { font-weight: 600; font-size: 14px; padding: 0 4px; }
+.gr-tg { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.gr-chk { display: flex; gap: 8px; align-items: center; font-size: 14px; min-height: 44px; }
+.gr-mini { width: 84px; flex: none; }

@@ -12,6 +12,7 @@ import { registerCreate } from './create.mjs';
 import { registerExtras } from './extras.mjs';
 import { registerSchedule } from './schedule.mjs';
 import { registerPostPlan } from './postplan.mjs';
+import { registerGrowth } from './growth.mjs';
 import { registerSocial } from './social.mjs';
 import { registerFilm } from './film.mjs';
 import { registerPromptLib } from './promptlib.mjs';
@@ -421,6 +422,7 @@ const extras = registerExtras(app, { q, auth, wrap, log, DATA_DIR, rand, PUBLIC_
 const sched = registerSchedule(app, { q, auth, wrap, log, PUBLIC_URL });
 const chat = registerChat(app, { q, auth, wrap, log, me, PUBLIC_URL });
 const postplan = registerPostPlan(app, { q, auth, wrap, log, push: sched.push, notify: (uid, t) => chat.notifyLine(uid, t), appUrl: chat.appUrl });
+registerGrowth(app, { q, auth, wrap, log, DATA_DIR, notify: (uid, t) => chat.notifyLine(uid, t), link: `${PUBLIC_URL}/#plan?tab=goal` });
 sched.setNotify((uid, text) => chat.notifyLine(uid, text));
 const social = registerSocial(app, { q, auth, wrap, log, DATA_DIR, rand, PUBLIC_URL, SECRET, makeToken, readToken, getCookie, setCookie, G_ID, G_SECRET, probe: probeVideo, notify: (uid, t) => chat.notifyLine(uid, t) });
 const films = registerFilm(app, { q, auth, wrap, log });

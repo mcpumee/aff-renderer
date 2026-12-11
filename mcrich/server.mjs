@@ -425,8 +425,9 @@ const films = registerFilm(app, { q, auth, wrap, log });
 const drama = registerDrama(app, { q, auth, wrap, log, DATA_DIR, drive: extras.drive });
 registerPromptLib(app, { q, auth, wrap, onScript: (uid) => drama.touch(uid) });
 registerScriptVoice(app, { q, auth, wrap, log, DATA_DIR });
-const assemble = registerAssemble(app, { q, auth, wrap, log, DATA_DIR, drama }); drama.setAssemble?.(assemble);
-const comfy = registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemble });
+const studioNotify = (uid, t) => chat.notifyLine(uid, t); // แจ้ง LINE (ตามการตั้งค่าแจ้งเตือนของผู้ใช้)
+const assemble = registerAssemble(app, { q, auth, wrap, log, DATA_DIR, drama, notify: studioNotify, link: `${PUBLIC_URL}/#prompts?tab=board` }); drama.setAssemble?.(assemble);
+const comfy = registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemble, notify: studioNotify, link: `${PUBLIC_URL}/#prompts?tab=board` });
 registerAvatarReview(app, { q, auth, wrap, log, DATA_DIR, comfy, drama });
 registerFlow(app, { q, auth, wrap, log, notify: (uid, t) => chat.notifyLine(uid, t) });
 const create = registerCreate(app, { q, pool, auth, wrap, log, DATA_DIR, me, rand, pubUrl: social.pubUrl, films, hooks: extras.hooks });

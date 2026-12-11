@@ -27,7 +27,7 @@ const KB = (frames) => `scale=${W * 2}:${H * 2}:force_original_aspect_ratio=incr
 const srtT = (s) => { const ms = Math.max(0, Math.round(s * 1000)); const h = Math.floor(ms / 3600000), m = Math.floor(ms / 60000) % 60, sec = Math.floor(ms / 1000) % 60; return `${p2(h)}:${p2(m)}:${p2(sec)},${String(ms % 1000).padStart(3, '0')}`; };
 export const srtOf = (cues) => `${cues.map((c, i) => `${i + 1}\n${srtT(c.a)} --> ${srtT(c.b)}\n${c.t}`).join('\n\n')}\n`;
 
-export function registerAssemble(app, { q, auth, wrap, log, DATA_DIR, drama }) {
+export function registerAssemble(app, { q, auth, wrap, log, DATA_DIR, drama, notify = null, link = '' }) {
   const ROOT = path.join(DATA_DIR, 'assemble'); const SEG = path.join(ROOT, '_seg'); const TMP = path.join(ROOT, '_tmp');
   for (const d of [ROOT, SEG, TMP]) fs.mkdirSync(d, { recursive: true });
   const dirOf = (itemId) => path.join(ROOT, String(Number(itemId)));
@@ -115,7 +115,7 @@ export function registerAssemble(app, { q, auth, wrap, log, DATA_DIR, drama }) {
     for (const s of plan.segs) { const f = await renderSeg(s); const d = (await probe(f)).dur; files.push(f); cues.push({ a: t, b: t + Math.max(0.3, d - tail() * 0.8), t: s.text }); t += d; }
     fs.mkdirSync(dirOf(itemId), { recursive: true }); await concat(files, mp4);
     fs.writeFileSync(path.join(dirOf(itemId), `sub-${subId}.srt`), srtOf(cues));
-    const m = { status: 'done', at: Date.now(), ver: plan.ver, dur: Math.round(t * 10) / 10, lines: plan.segs.length, draft: plan.draft, warn: plan.warn };
+    const m = { status: 'done', at: Date.now(), ver: plan.ver, dur: Math.round(t * 10) / 10, lines: plan.segs.length, draft: plan.draft, warn: plan.warn, label: `${it.data?.eps?.[at.ei]?.title || `EP ${at.ei + 1}`} ฉาก ${at.si + 1}.${at.bi + 1}${at.B.title ? ` ${at.B.title}` : ''}` };
     writeJ(mf, m); drama?.touch?.(uid); return m;
   }
   async function buildEp(uid, itemId, epId) {
@@ -143,7 +143,7 @@ export function registerAssemble(app, { q, auth, wrap, log, DATA_DIR, drama }) {
     if (!parts.length) { const m = { status: 'error', at: Date.now(), err: 'EP นี้ยังไม่มีฉากย่อยที่ต่อได้ (ต้องมีเสียงอย่างน้อย 1 บรรทัด)', warn }; writeJ(mf, m); return m; }
     const mp4 = path.join(dirOf(itemId), `ep-${epId}.mp4`); await concat(parts, mp4);
     fs.writeFileSync(path.join(dirOf(itemId), `ep-${epId}.srt`), srtOf(cues));
-    const m = { status: 'done', at: Date.now(), ver: crypto.createHash('sha1').update(parts.join('|')).digest('hex').slice(0, 16), dur: Math.round(t * 10) / 10, subs: parts.length, draft, warn };
+    const m = { status: 'done', at: Date.now(), ver: crypto.createHash('sha1').update(parts.join('|')).digest('hex').slice(0, 16), dur: Math.round(t * 10) / 10, subs: parts.length, draft, warn, label: E.title || 'EP' };
     writeJ(mf, m); drama?.touch?.(uid); return m;
   }
 
@@ -156,8 +156,16 @@ export function registerAssemble(app, { q, auth, wrap, log, DATA_DIR, drama }) {
   }
   async function pump() {
     if (busy) return; const x = queue.shift(); if (!x) return; busy = true;
-    try { if (x.type === 'sub') await buildSub(x.uid, x.itemId, x.id, x.force); else await buildEp(x.uid, x.itemId, x.id); }
-    catch (e) { log('assemble fail', keyOf(x), String(e.message).slice(0, 200)); const { pending, ...o } = readJ(metaF(x.itemId, `${x.type}-${x.id}`), {}); writeJ(metaF(x.itemId, `${x.type}-${x.id}`), { ...o, status: 'error', at: Date.now(), err: String(e.message).slice(0, 300) }); }
+    const mmss = (d) => `${Math.floor(d / 60)}:${String(Math.round(d % 60)).padStart(2, '0')}`;
+    try {
+      const m = x.type === 'sub' ? await buildSub(x.uid, x.itemId, x.id, x.force) : await buildEp(x.uid, x.itemId, x.id);
+      // แจ้ง LINE: ฉากย่อยที่ต่อเองหลังผลิตเสร็จ · ต่อทั้ง EP
+      if (notify && m && (x.auto || x.type === 'ep')) {
+        if (m.status === 'done') await notify(x.uid, `🎞️ ${x.type === 'ep' ? 'ต่อคลิปทั้ง' : 'ผลิตเสร็จ + ต่อคลิปแล้ว:'} ${m.label} (${mmss(m.dur)} นาที)${m.draft ? '\nยังเป็นร่าง: บางบรรทัดยังไม่มีคลิป' : ''}${link ? `\n${link}` : ''}`).catch(() => {});
+        else if (m.status === 'error') await notify(x.uid, `❌ ต่อคลิป${x.type === 'ep' ? 'ทั้ง EP' : 'ฉากย่อย'}ไม่สำเร็จ: ${m.err || ''}${link ? `\n${link}` : ''}`).catch(() => {});
+      }
+    }
+    catch (e) { log('assemble fail', keyOf(x), String(e.message).slice(0, 200)); if (notify && (x.auto || x.type === 'ep')) notify(x.uid, `❌ ต่อคลิปไม่สำเร็จ: ${String(e.message).slice(0, 160)}`).catch(() => {}); const { pending, ...o } = readJ(metaF(x.itemId, `${x.type}-${x.id}`), {}); writeJ(metaF(x.itemId, `${x.type}-${x.id}`), { ...o, status: 'error', at: Date.now(), err: String(e.message).slice(0, 300) }); }
     finally { busy = false; setImmediate(pump); }
   }
   // งานค้างตอนเซิร์ฟเวอร์ดับ → ไม่ค้างเป็น running
@@ -175,7 +183,7 @@ export function registerAssemble(app, { q, auth, wrap, log, DATA_DIR, drama }) {
           if (!(B.lines || []).some((L) => L.id === lineId)) continue;
           const talk = (B.lines || []).filter((L) => L.c && L.c !== '_nar' && String(L.text || '').trim());
           const done = talk.every((L) => { const j = job(L.clip?.job); return j?.status === 'done'; });
-          if (talk.length && done) enqueue({ type: 'sub', uid, itemId: it.id, id: B.id });
+          if (talk.length && done) enqueue({ type: 'sub', uid, itemId: it.id, id: B.id, auto: true });
         }
       } catch (e) { log('assemble auto', String(e.message).slice(0, 160)); }
     }, 20000));

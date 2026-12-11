@@ -682,6 +682,7 @@ function stDramaHtml() {
   const nPend = subs.filter((x) => x.B.plan && !x.B.plan.ok).length; const nNoPlan = subs.filter((x) => !x.B.plan?.ok).length;
   const pct = all ? Math.round((ready / all) * 100) : 0;
   const em = ST_ASM.eps?.[E.id]; const notReady = subs.filter((x) => !stCheck(D, x.B).ready).length; const code = String(D.code || '').toLowerCase();
+  const toRun = stEpRunnable(D, subs); const nLines = toRun.reduce((a, x) => a + stCheck(D, x.B).talk.length, 0);
   const miss = [...agg].sort((a, b) => b[1] - a[1]);
   return `${head}
     <section class="bd-sum"><div class="bd-big"><b>${ready}</b><span>/${all} ฉากย่อยพร้อมผลิต</span></div><div class="st-bar"><i style="width:${pct}%"></i></div>
@@ -689,7 +690,9 @@ function stDramaHtml() {
     ${(D.eps || []).length > 1 ? `<div class="bd-eps" role="tablist">${(D.eps || []).map((e, i) => { const r = epSubs(e); return `<button type="button" role="tab" data-step="${i}" aria-selected="${i === ST.dEp}">${esc(e.title || `EP ${i + 1}`)}<small>${r.filter((x) => x.ready).length}/${r.length}</small></button>`; }).join('')}</div>` : `<h2 class="bd-ep1">${esc(E.title || 'EP 1')}</h2>`}
     <section class="bd-epbox">
       <div class="bd-row"><b>คลิปทั้ง ${esc(E.title || `EP ${ST.dEp + 1}`)}</b>${stAsmLine(em, `ep-${E.id}`, `${code}-e${p2c(ST.dEp + 1)}-full`) || '<span class="muted">ยังไม่ได้ต่อ</span>'}</div>
+      ${stShopHtml(D, E)}
       ${em?.warn?.length && !em.pending ? `<details class="bd-more"><summary>หมายเหตุ ${em.warn.length} ข้อ</summary><ul class="st-miss">${em.warn.slice(0, 8).map((w) => `<li>${esc(w)}</li>`).join('')}</ul></details>` : ''}
+      ${toRun.length ? `<button type="button" class="btn" id="strunep">${ST_ARM === `run:${E.id}` ? `กดอีกครั้งเพื่อยืนยัน · ${toRun.length} ฉากย่อย · ${nLines} ภาพ + ${nLines} คลิป` : `ส่งผลิตทุกฉากย่อยที่พร้อม (${toRun.length})`}</button>` : ''}
       <div class="bd-acts"><button type="button" class="btn ghost sm" id="stasmep" ${em?.pending ? 'disabled' : ''}>${ST_ARM === `ep:${E.id}` ? `ยังไม่พร้อม ${notReady} ฉากย่อย · กดอีกครั้งเพื่อต่อแบบร่าง` : 'ต่อคลิปทั้ง EP'}</button>
         <button type="button" class="btn ghost sm" id="stplanall" ${ST.planBusy || !nNoPlan ? 'disabled' : ''}>${ST.planBusy ? 'AI กำลังสรุป…' : 'สรุปเหตุการณ์ทั้ง EP'}</button>
         ${nPend ? `<button type="button" class="btn ghost sm" id="stokall">อนุมัติเหตุการณ์ (${nPend})</button>` : '<button type="button" id="stokall" hidden></button>'}</div>
@@ -697,6 +700,24 @@ function stDramaHtml() {
     ${(E.scenes || []).map((S, si) => `<section class="bd-scene"><h3>ฉาก ${si + 1}<span>${esc(S.title || '')}</span></h3>
       ${(S.subs || []).map((B, bi) => stSubHtml(D, S, B, si, bi, code)).join('') || '<span class="muted">ยังไม่มีฉากย่อย</span>'}</section>`).join('')}`;
 }
+// 🛒 สินค้าที่ใช้ใน EP + ข้อความโพสต์ (แก้ได้ · มีป้ายโฆษณา/affiliate เสมอ)
+function stShopText(D, E) {
+  const used = [...new Set((E.scenes || []).flatMap((S) => (S.subs || []).flatMap((B) => stSubProps(B))))];
+  const ps = used.map((slug) => stProp(slug)).filter(Boolean);
+  if (!ps.length) return null;
+  const lines = ps.map((p) => { const ls = PR_LINKS.filter(([k]) => p.links?.[k]).map(([k, l]) => `${l}: ${p.links[k]}`); return `• ${p.title}${p.pitch ? ` — ${p.pitch}` : ''}${ls.length ? `\n  ${ls.join('\n  ')}` : '\n  (ยังไม่ใส่ลิงก์)'}`; });
+  return { ps, text: `${ST.drama.title} · ${E.title || `EP ${ST.dEp + 1}`}\n\n🛒 สินค้าในตอนนี้\n${lines.join('\n')}\n\n#โฆษณา โพสต์นี้มีลิงก์ affiliate เราได้ค่าคอมมิชชันเมื่อซื้อผ่านลิงก์ (ราคาเท่าเดิม)` };
+}
+function stShopHtml(D, E) {
+  const x = stShopText(D, E); if (!x) return '';
+  const noLink = x.ps.filter((p) => !PR_LINKS.some(([k]) => p.links?.[k])).length;
+  return `<details class="bd-more"><summary>สินค้าใน EP นี้ ${x.ps.length} ชิ้น · ลิงก์ + ข้อความโพสต์${noLink ? ` · ไม่มีลิงก์ ${noLink}` : ''}</summary>
+    <textarea id="stshop" rows="8" style="font-size:13px">${esc(ST.shop?.[E.id] ?? x.text)}</textarea>
+    <span class="bd-hint">แก้ได้ก่อนคัดลอก · ป้าย #โฆษณา และข้อความ affiliate ควรคงไว้เมื่อโพสต์ลิงก์ขายของ</span>
+    <div class="bd-acts"><button type="button" class="btn ghost sm" id="stshopcp">คัดลอกข้อความ</button><button type="button" class="btn ghost sm" id="stshopre">สร้างข้อความใหม่</button><a class="btn ghost sm" href="#prompts?tab=prop">แก้ลิงก์สินค้า</a></div></details>`;
+}
+// ฉากย่อยที่ส่งผลิตได้: พร้อมครบ · ยังผลิตไม่ครบ · ไม่มีงานค้างบน pod
+const stEpRunnable = (D, subs) => subs.filter(({ B }) => { const r = stCheck(D, B); const busy = stRuns(B).some((x) => ['waiting', 'queued', 'running'].includes(x.st)); return r.ready && !busy && !(r.talk.length && r.clips >= r.talk.length); });
 // แถบขั้นตอนของฉากย่อย (ลำดับการผลิต) + งานถัดไป 1 ปุ่ม · รายละเอียดพับเก็บ
 const ST_STEPS = [['ev', 'เรื่อง'], ['line', 'บท'], ['voice', 'เสียง'], ['char', 'ตัวละคร'], ['loc', 'ฉาก'], ['prop', 'สินค้า'], ['shot', 'พรอมต์'], ['make', 'ผลิต']];
 function stSubHtml(D, S, B, si, bi, code) {
@@ -823,6 +844,20 @@ function stDramaBind(keep = () => {}) {
     ST_ARM = ''; ae.disabled = true;
     try { await api('api/assemble/ep', { method: 'POST', body: { itemId: ST.drama.id, epId: E.id } }); ST_ASM.eps[E.id] = { ...(ST_ASM.eps[E.id] || {}), pending: 'queued' }; toast('เริ่มต่อทั้ง EP · ฉากย่อยที่ยังไม่ได้ต่อจะต่อให้ก่อน'); } catch (e) { toast(e.message); }
     redraw(); stPoll(true); };
+  const sh = $('#stshop'); if (sh) { sh.oninput = () => { ST.shop = { ...(ST.shop || {}), [E.id]: sh.value }; };
+    $('#stshopcp').onclick = () => copyTxt(sh.value); $('#stshopre').onclick = () => { if (ST.shop) delete ST.shop[E.id]; boardDraw(); }; }
+  // 🚀 ส่งผลิตทั้ง EP: ทุกฉากย่อยที่พร้อม (กด 2 ครั้ง)
+  const re = $('#strunep'); if (re) re.onclick = async () => {
+    const k = `run:${E.id}`; if (ST_ARM !== k) { ST_ARM = k; boardDraw(); setTimeout(() => { if (ST_ARM === k) { ST_ARM = ''; boardDraw(); } }, 6000); return; }
+    ST_ARM = ''; re.disabled = true; re.textContent = 'กำลังส่ง…';
+    let ok = 0, n = 0; const errs = []; let waiting = false;
+    for (const { B, si, bi } of stEpRunnable(D, all)) {
+      try { const r = await api('api/comfy/run-sub', { method: 'POST', body: { itemId: ST.drama.id, subId: B.id } }); for (const j of r.jobs) { ST_JOBS[j.id] = j; if (j.status === 'waiting') waiting = true; } ok++; n += r.jobs.length; }
+      catch (e) { errs.push(`${si + 1}.${bi + 1}: ${e.message}`); }
+    }
+    toast(`ส่งแล้ว ${ok} ฉากย่อย · ${n} งาน${waiting ? ' · pod ปิดอยู่ จะส่งเองเมื่อเปิด' : ''}${errs.length ? ` · ไม่สำเร็จ ${errs.length}: ${errs[0]}` : ''}`);
+    boardDraw(); stPoll();
+  };
   // 🚀 ส่งเข้าคิว pod (กด 2 ครั้งเพื่อยืนยัน)
   app.querySelectorAll('[data-strun]').forEach((b) => b.onclick = async () => {
     const id = b.dataset.strun; if (ST_ARM !== id) { ST_ARM = id; redraw(); setTimeout(() => { if (ST_ARM === id) { ST_ARM = ''; if (onBoard()) redraw(); } }, 6000); return; }
@@ -1756,9 +1791,10 @@ async function igLoadFolder() {
   catch { IG.chars = []; IG.scenes = []; IG.props = []; }
 }
 // พรอมต์ที่บันทึกไว้ → การ์ดพรอมต์ (ตัวละคร: 1 การ์ดต่อชนิดภาพที่เลือก · ฉาก: ฉากเต็ม + ฉากเปล่า)
-async function igOpenItem(id) {
-  const it = await api(`api/plib/items/${encodeURIComponent(id)}`); const d = it.data || {};
-  let cards = [];
+async function igOpenItem(id) { const it = await api(`api/plib/items/${encodeURIComponent(id)}`); igAddFrom(it.kind, it.title, it.data || {}); }
+// การ์ดพรอมต์จากข้อมูลตัวละคร/ฉาก (จากโฟลเดอร์ หรือผลที่เพิ่งสร้างในหน้าสร้างตัวละคร/สร้างฉาก)
+function igAddFrom(kind, title, d) {
+  const it = { kind, title }; let cards = [];
   if (it.kind === 'char') {
     const base = d.base || ''; const picks = (Array.isArray(d.picks) ? d.picks : []).filter((p) => CPS[p]);
     cards = [{ label: it.title, hint: 'char', text: base, char: true }];
@@ -1768,9 +1804,9 @@ async function igOpenItem(id) {
     if (pr.master_positive) cards.push({ label: `${it.title} · ฉากเต็ม`, hint: 'scene', text: pr.master_positive });
     if (bgo) cards.push({ label: `${it.title} · ฉากเปล่า (ไม่มีคน)`, hint: 'bg', text: bgo, off: !!pr.master_positive });
   }
-  if (!cards.length) return toast('รายการนี้ยังไม่มีพรอมต์');
+  if (!cards.length) { toast('รายการนี้ยังไม่มีพรอมต์'); return false; }
   IG.cards.push(...cards.map((c) => ({ id: igId(), on: !c.off, orig: c.text, ...c })));
-  IG.src = it.title; toast(`เพิ่ม ${cards.length} พรอมต์ · แก้ได้เลย`);
+  IG.src = it.title; toast(`เพิ่ม ${cards.length} พรอมต์ · แก้ได้เลย`); return true;
 }
 const igOn = () => IG.cards.filter((c) => c.on && c.text.trim());
 // พรอมต์ที่จะส่งจริง: การ์ดตัวละคร × มุมภาพที่เลือกในข้อ 5 (ไม่เลือก = ส่งตามการ์ด) · การ์ดอื่นส่งตามที่แก้
@@ -2138,7 +2174,7 @@ function promptsView(qs) {
       <div class="row between" style="flex-wrap:wrap;gap:6px"><b>${esc(r.scene_analysis.summary || 'ผลวิเคราะห์').slice(0, 90)}</b><span class="muted" style="font-size:12px">${esc(SCTYPE[r.scene_analysis.scene_type] || '')} · ${esc(r.technical.aspect_ratio)} · ${esc(r.scene_metadata.mode === 'write' ? 'เขียนเอง' : (PS_PUR.find(([v]) => v === r.scene_metadata.purpose) || [])[1] || '')}</span></div>
       <div class="chips">${[...(r.scene_analysis.environment ? [['analysis', 'Analysis']] : []), ['prompts', 'Prompts'], ...(r.production?.storyboard?.length ? [['production', 'Production']] : []), ['json', 'JSON']].map(([v, l]) => `<button type="button" class="chip" data-rt="${v}" aria-pressed="${PS.rtab === v}">${l}</button>`).join('')}</div>
       <div class="grid2"><button type="button" class="btn dark" id="pscall">📋 คัดลอกทั้งหมด</button><button type="button" class="btn dark" id="psjson">⬇️ ดาวน์โหลด JSON</button></div>
-      <button type="button" class="btn" id="pssave">📁 บันทึกลงโฟลเดอร์</button>
+      <div class="grid2"><button type="button" class="btn ghost" id="pssave">📁 บันทึกลงโฟลเดอร์</button>${SCV?.admin ? '<button type="button" class="btn" id="psimg">สร้างภาพจากผลนี้</button>' : ''}</div>
       ${items.map(([l, v], i) => `<div class="card" style="padding:12px;gap:6px;background:var(--s2)"><div class="row between"><b style="font-size:14px">${esc(l)}</b>${PS.rtab === 'analysis' ? '' : `<button type="button" class="btn ghost sm" data-pc="${i}">คัดลอก</button>`}</div><div style="white-space:pre-wrap;font-size:13px;line-height:1.5;${PS.rtab === 'analysis' ? '' : 'font-family:ui-monospace,monospace;'}${PS.rtab === 'json' ? 'max-height:420px;overflow:auto;' : ''}">${esc(v)}</div></div>`).join('')}
     </section>` : ''}
   </main>${nav('profile')}`;
@@ -2152,6 +2188,7 @@ function promptsView(qs) {
   app.querySelectorAll('[data-pc]').forEach((b) => b.onclick = () => copyTxt(items[Number(b.dataset.pc)][1]));
   const ca = $('#pscall'); if (ca) ca.onclick = () => copyTxt(items.map(([l, v]) => `## ${l}\n${v}`).join('\n\n'));
   const svb = $('#pssave'); if (svb) svb.onclick = () => plibSave('scene', (r.scene_analysis.summary || 'ฉาก').slice(0, 80), r);
+  const pim = $('#psimg'); if (pim) pim.onclick = () => { if (igAddFrom('scene', (r.scene_analysis.summary || 'ฉาก').slice(0, 60), r)) { IG.ratio = IG_RATIO.some(([v]) => v === r.technical?.aspect_ratio) ? r.technical.aspect_ratio : IG.ratio; go('prompts?tab=img'); } };
   const dj = $('#psjson'); if (dj) dj.onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(r, null, 2)], { type: 'application/json' })); a.download = `scene-prompt-${Date.now()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); };
   $('#psgo').onclick = async () => {
     const wr = PS.mode === 'write';
@@ -2254,7 +2291,7 @@ function drawAvatars(qs) {
         <span class="muted" style="font-size:12px">เลือกแล้ว ${C.picks.length} ภาพ · 1 มุม = 1 พรอมต์ (พรอมต์หลัก + มุมกล้อง) ใช้สร้างภาพทีละภาพ</span></section>
       <section class="card" style="gap:8px"><b>Prompt ตัวละคร${C.picks.length > 1 ? ` (${C.picks.length} ภาพ)` : ''}</b><textarea id="cpout" rows="12" readonly style="font-family:ui-monospace,monospace;font-size:13px">${esc(cpOut(C))}</textarea>
         <div class="grid2"><button type="button" class="btn dark" id="cpcopy">📋 คัดลอก Prompt</button><button type="button" class="btn" id="cpsave">💾 บันทึกเป็นตัวละคร (${r.designPrice} ดาว)</button></div>
-        <button type="button" class="btn dark" id="cpfold">📁 บันทึกพรอมต์ลงโฟลเดอร์ (ฟรี)</button>
+        <div class="grid2"><button type="button" class="btn dark" id="cpfold">📁 บันทึกพรอมต์ลงโฟลเดอร์ (ฟรี)</button>${SCV?.admin ? '<button type="button" class="btn" id="cpimg">สร้างภาพจากผลนี้</button>' : ''}</div>
         <span class="muted" style="font-size:12px">บันทึกเป็นตัวละคร = AI วาดภาพตัวละครจากพรอมต์นี้ 2 แบบให้เลือก แล้วเก็บไว้ใช้ซ้ำทุกฉาก/ทุกงาน</span></section>` : ''}`;
   } else if (AVD.tab === 'design' && AVD.cands) {
     body = `<h2>เลือก 1 แบบที่ชอบ</h2><div class="avgrid">${AVD.cands.map((c, i) => `<button type="button" class="avcard" data-pick="${i}" aria-pressed="${AVD.pick === i}"><img src="${c.url}" alt="ตัวเลือก ${i + 1}"></button>`).join('')}</div>
@@ -2312,6 +2349,7 @@ function drawAvatars(qs) {
   const cpf = $('#cpfold'); if (cpf) cpf.onclick = () => { cpKeep(); const { result, other, ...fields } = AVCP;
     const gl = { man: 'ชาย', woman: 'หญิง', lgbtq: 'LGBTQ' }[fields.gender] || '';
     plibSave('char', `ตัวละคร ${gl} ${fields.age} ปี`, { fields, other, base: result, picks: AVCP.picks }); };
+  const cim = $('#cpimg'); if (cim) cim.onclick = () => { cpKeep(); const gl = { man: 'ชาย', woman: 'หญิง', lgbtq: 'LGBTQ' }[AVCP.gender] || ''; if (igAddFrom('char', `ตัวละคร ${gl} ${AVCP.age || ''} ปี`.replace(/\s+/g, ' '), { base: AVCP.result, picks: AVCP.picks })) go('prompts?tab=img'); };
   const cpc = $('#cpcopy'); if (cpc) cpc.onclick = () => {
     const t = cpOut(AVCP);
     if (navigator.clipboard) navigator.clipboard.writeText(t).then(() => toast('คัดลอก Prompt แล้ว')).catch(() => { const o = $('#cpout'); o.select(); document.execCommand('copy'); toast('คัดลอก Prompt แล้ว'); });

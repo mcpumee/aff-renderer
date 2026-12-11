@@ -84,7 +84,7 @@ export function qwenGraph({ prompt, neg = '', refs = [], ratio = '9:16', batch =
   return g;
 }
 
-export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemble = null }) {
+export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemble = null, notify = null, link = '' }) {
   const DIR = path.join(DATA_DIR, 'comfy');
   const WF = path.join(DIR, 'workflows'), JOBS = path.join(DIR, 'jobs'), OUT = path.join(DIR, 'out'), CAST = path.join(DIR, 'cast'), TMP = path.join(DIR, 'tmp');
   for (const d of [WF, JOBS, OUT, CAST, TMP]) fs.mkdirSync(d, { recursive: true });
@@ -510,6 +510,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
             if (j.status === 'done' && j.ref?.chain === 'talk' && !j.chained) { try { j.chained = (await chainTalk(j)).id; } catch (e) { j.chainErr = clean(e.message, 200); log('comfy chain', j.id, j.chainErr); } }
           }
           writeJ(path.join(JOBS, `${j.id}.json`), j);
+          if (j.uid && (j.status === 'error' || j.chainErr)) alertErr(j);
           if ((j.status === 'done' || j.status === 'error') && j.ref?.kind) for (const fn of HOOKS) { try { await fn(j); } catch (e) { log('comfy hook', j.id, String(e.message).slice(0, 120)); } }
         } catch (e) { log('comfy tick', j.id, String(e.message).slice(0, 120)); }
       }
@@ -517,6 +518,24 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
     finally { ticking = false; }
   };
   setInterval(tick, 5000).unref?.();
+  // ---- แจ้ง LINE: งานพัง (รวบทุก 10 นาที/คน) · มีงานรอเปิด pod นานเกิน 10 นาที (ไม่เกินชั่วโมงละครั้ง) ----
+  const ERRQ = new Map(); const lastErr = new Map(); const lastWait = new Map();
+  function alertErr(j) { if (!notify) return; const a = ERRQ.get(j.uid) || []; a.push(`• ${clean(j.label || j.wfName || j.id, 60)}: ${clean(j.chainErr || j.error || 'ไม่ทราบสาเหตุ', 120)}`); ERRQ.set(j.uid, a); }
+  async function alertTick() {
+    if (!notify) return; const now = Date.now();
+    for (const [uid, a] of ERRQ) {
+      if (!a.length || now - (lastErr.get(uid) || 0) < 600000) continue;
+      ERRQ.set(uid, []); lastErr.set(uid, now);
+      await notify(uid, `❌ งานบน pod ไม่สำเร็จ ${a.length} งาน\n${a.slice(0, 5).join('\n')}${a.length > 5 ? `\n…อีก ${a.length - 5} งาน` : ''}${link ? `\n${link}` : ''}`).catch(() => {});
+    }
+    const by = new Map(); for (const j of waitingJobs()) if (j.uid) { const x = by.get(j.uid) || { n: 0, made: now }; x.n++; x.made = Math.min(x.made, j.made || now); by.set(j.uid, x); }
+    for (const [uid, x] of by) {
+      if (now - x.made < 600000 || now - (lastWait.get(uid) || 0) < 3600000) continue;
+      lastWait.set(uid, now);
+      await notify(uid, `⏳ มีงานรอเปิด pod ${x.n} งาน (รอมา ${Math.round((now - x.made) / 60000)} นาที)\nเปิด pod แล้วระบบจะส่งงานให้เอง${link ? `\n${link}` : ''}`).catch(() => {});
+    }
+  }
+  setInterval(() => { alertTick().catch((e) => log('comfy alert', String(e.message).slice(0, 120))); }, 60000).unref?.();
   // ลบงานเก่าเกิน 30 วัน
   const sweep = () => { const cut = Date.now() - KEEP_DAYS * 864e5; for (const f of fs.readdirSync(JOBS)) { const j = readJ(path.join(JOBS, f)); if (j && j.at < cut) { fs.rmSync(path.join(OUT, j.id), { recursive: true, force: true }); fs.rmSync(path.join(JOBS, f), { force: true }); } } };
   setTimeout(sweep, 90e3); setInterval(sweep, 6 * 3600e3).unref?.();

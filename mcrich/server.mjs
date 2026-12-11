@@ -11,6 +11,7 @@ import { registerPay } from './pay.mjs';
 import { registerCreate } from './create.mjs';
 import { registerExtras } from './extras.mjs';
 import { registerSchedule } from './schedule.mjs';
+import { registerPostPlan } from './postplan.mjs';
 import { registerSocial } from './social.mjs';
 import { registerFilm } from './film.mjs';
 import { registerPromptLib } from './promptlib.mjs';
@@ -419,6 +420,7 @@ const pay = registerPay(app, { q, pool, auth, wrap, log, DATA_DIR, me, rand });
 const extras = registerExtras(app, { q, auth, wrap, log, DATA_DIR, rand, PUBLIC_URL, SECRET, makeToken, readToken, getCookie, setCookie, G_ID, G_SECRET });
 const sched = registerSchedule(app, { q, auth, wrap, log, PUBLIC_URL });
 const chat = registerChat(app, { q, auth, wrap, log, me, PUBLIC_URL });
+const postplan = registerPostPlan(app, { q, auth, wrap, log, push: sched.push, notify: (uid, t) => chat.notifyLine(uid, t), appUrl: chat.appUrl });
 sched.setNotify((uid, text) => chat.notifyLine(uid, text));
 const social = registerSocial(app, { q, auth, wrap, log, DATA_DIR, rand, PUBLIC_URL, SECRET, makeToken, readToken, getCookie, setCookie, G_ID, G_SECRET, probe: probeVideo, notify: (uid, t) => chat.notifyLine(uid, t) });
 const films = registerFilm(app, { q, auth, wrap, log });
@@ -455,7 +457,7 @@ app.get(['/', '/index.html'], (_q, res) => { res.setHeader('cache-control', 'no-
 app.get('/sw.js', (_q, r) => { r.setHeader('cache-control', 'no-cache'); r.setHeader('service-worker-allowed', './'); r.sendFile(path.join(__dir, 'public', 'sw.js')); });
 app.use(express.static(path.join(__dir, 'public'), { maxAge: '7d', index: false }));
 
-migrate().then(() => office.start()).then(() => { create.start(); sched.start(); social.start(); chat.start(); auto.start(); priv.start(); viral.start(); samples.start(); const srv = app.listen(PORT, () => log(`Mc Rich พร้อม :${PORT} (${PUBLIC_URL}) LINE=${PROVIDERS.line.enabled()} Google=${PROVIDERS.google.enabled()} เติมดาว=${pay.ready()} ตรวจสลิปอัตโนมัติ=${!!process.env.EASYSLIP_KEY} สร้างภาพ=${create.ready()} LINE OA=${chat.oaReady()}`));
+migrate().then(() => office.start()).then(() => { create.start(); sched.start(); postplan.start(); social.start(); chat.start(); auto.start(); priv.start(); viral.start(); samples.start(); const srv = app.listen(PORT, () => log(`Mc Rich พร้อม :${PORT} (${PUBLIC_URL}) LINE=${PROVIDERS.line.enabled()} Google=${PROVIDERS.google.enabled()} เติมดาว=${pay.ready()} ตรวจสลิปอัตโนมัติ=${!!process.env.EASYSLIP_KEY} สร้างภาพ=${create.ready()} LINE OA=${chat.oaReady()}`));
   // พร็อกซีหน้าบ้าน (Traefik) ถือการเชื่อมต่อค้างไว้นานกว่าค่าเริ่มต้นของ Node (5 วิ) → คำขอแรกหลังว่างเจอ 502/Load failed · ให้ Node ถือนานกว่าพร็อกซี
   srv.keepAliveTimeout = 95000; srv.headersTimeout = 96000; })
   .catch((e) => { console.error('เริ่มระบบไม่สำเร็จ', e); process.exit(1); });

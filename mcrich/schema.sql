@@ -402,3 +402,40 @@ CREATE TABLE IF NOT EXISTS prompt_items (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS prompt_items_folder ON prompt_items(folder_id, kind, id DESC);
+
+-- แผนโพสต์ราย EP × แพลตฟอร์ม (หน้า #plan?tab=ep)
+CREATE TABLE IF NOT EXISTS post_plan (
+  id          BIGSERIAL PRIMARY KEY,
+  user_id     BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  series      TEXT NOT NULL,
+  ep          TEXT NOT NULL,
+  platform    TEXT NOT NULL,                       -- tiktok | fb | ig | yts | yt | shopee | lemon8
+  channel     TEXT NOT NULL DEFAULT '',
+  plan_at     TIMESTAMPTZ,
+  status      TEXT NOT NULL DEFAULT 'todo',        -- todo | edited | uploaded | posted | skip
+  posted_at   TIMESTAMPTZ,
+  url         TEXT NOT NULL DEFAULT '',
+  note        TEXT NOT NULL DEFAULT '',
+  notified_at TIMESTAMPTZ,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (user_id, series, ep, platform)
+);
+CREATE INDEX IF NOT EXISTS post_plan_due ON post_plan(status, plan_at);
+-- ภารกิจรายเดือน (เช่น Shopee Affiliate) · kind=clips นับจาก post_plan ที่โพสต์แล้วในเดือนนั้น · manual = กรอกยอดเอง
+CREATE TABLE IF NOT EXISTS post_missions (
+  id         BIGSERIAL PRIMARY KEY,
+  user_id    BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  month      DATE NOT NULL,
+  title      TEXT NOT NULL,
+  kind       TEXT NOT NULL DEFAULT 'manual',
+  platform   TEXT,
+  target     INT NOT NULL DEFAULT 1,
+  reward     INT NOT NULL DEFAULT 0,
+  unit       TEXT NOT NULL DEFAULT '',
+  done       INT NOT NULL DEFAULT 0,
+  deadline   DATE,
+  note       TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS post_missions_user ON post_missions(user_id, month);

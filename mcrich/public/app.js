@@ -629,12 +629,18 @@ function boardDraw() {
 }
 // ===== สถานะความพร้อมของแต่ละฉากย่อย (เช็กจากข้อมูลจริงทุกครั้ง) =====
 const stTalk = (B) => (B.lines || []).filter((L) => L.c && L.c !== '_nar' && String(L.text || '').trim());
+// โหมดเล่าเรื่อง (D.mode = narrate): บรรทัดบรรยายได้ภาพช็อต/ภาพเคลื่อนไหวด้วย · ปิดโหมด = แบบเดิม (เฉพาะบทพูดตัวละคร)
+const stIsNar = (L) => !L.c || L.c === '_nar';
+const stVis = (D, B) => (D?.mode === 'narrate' ? (B.lines || []).filter((L) => String(L.text || '').trim()) : stTalk(B));
 const stLocImg = (B) => { const m = B.loc && (DM.locs || []).find((x) => x.slug === B.loc.slug); const im = m?.imgs.find((x) => x.id === B.loc.id); return im ? { m, im } : null; };
 const stProp = (slug) => (DM.props || ST_PROPS || []).find((p) => p.slug === slug);
 const stPose = (D, cid) => { const slug = dmCast(D, cid); const ch = DM.chars?.[slug]; const P = ch?.poses || []; return { slug, pose: P.find((p) => p.id === ch?.main) || P.find((p) => p.view === 'front') || P[0] || null }; };
 // ลำดับภาพอ้างอิงต้องตรงกับเซิร์ฟเวอร์: image1 ท่า · image2 ฉาก (ถ้ามี) · สินค้าที่ตัวละครใช้ · สินค้าในฉาก
 function stShotRefs(D, B, L) {
-  const { slug, pose } = stPose(D, L.c); const loc = stLocImg(B);
+  const loc = stLocImg(B);
+  // บรรทัดบรรยาย: ตัวละครที่เห็นในภาพ (≤2) + ภาพฉาก · ลำดับต้องตรงกับเซิร์ฟเวอร์ (run-sub)
+  if (stIsNar(L)) return [...(L.see || []).slice(0, 2).map((cid) => { const { slug, pose } = stPose(D, cid); return pose && { t: 'pose', slug, url: pose.url }; }), loc && { t: 'loc', slug: loc.m.slug, url: loc.im.url }].filter(Boolean).slice(0, 4);
+  const { slug, pose } = stPose(D, L.c);
   const refs = [pose && { t: 'pose', slug, url: pose.url }, loc && { t: 'loc', slug: loc.m.slug, url: loc.im.url }];
   const ps = [...new Set([L.prop?.slug, B.prop].filter(Boolean))].flatMap((x) => { const p = stProp(x); const m = prMain(p); if (!m) return [];
     const use = L.prop?.slug === x ? L.prop.use : 'place'; const hand = use !== 'place' ? p.imgs.find((im) => im.role === 'hand' && im.id !== m.id) : null;
@@ -643,24 +649,31 @@ function stShotRefs(D, B, L) {
 }
 function stShotPrompt(D, B, L, action) {
   const refs = stShotRefs(D, B, L); const hasLoc = refs.some((r) => r.t === 'loc');
+  if (stIsNar(L)) {
+    const ppl = refs.filter((r) => r.t === 'pose'); const li = refs.findIndex((r) => r.t === 'loc') + 1;
+    const base = ppl.length ? `${ppl.map((_, i) => `person ${i + 1} is the person from image${i + 1}, keeping the exact face, hair and outfit`).join('; ')}.${li ? ` Inside the location from image${li}, keeping the place and lighting exactly as in image${li}.` : ''}`
+      : li ? `The location from image${li}, keeping the place, furniture and lighting exactly as in image${li}.` : '';
+    return [base, (action || 'Atmospheric cinematic shot of the scene.').trim(), `${ppl.length ? 'Nobody is talking, mouths closed. ' : 'No people unless described. '}Cinematic, photorealistic, vertical 9:16, no text.`, (B.style || '').trim()].filter(Boolean).join('\n');
+  }
   const base = hasLoc ? 'The person from image1, keeping the exact face, hair and outfit from image1, inside the location from image2. Keep the room, furniture and lighting exactly as in image2.' : 'The person from image1, keeping the exact face, hair and outfit from image1.';
   const extra = refs.map((r, i) => (r.t !== 'prop' ? '' : r.hand ? `image${i + 1} shows the true size of the ${r.title} in a person's hand; keep exactly that scale.` : `${r.use === 'place' ? `The ${r.title} from image${i + 1} is ${prUseText('place', i + 1).replace(/^with the product from image\d+ /, '')}.` : `The person is ${/^with /.test(prUseText(r.use, i + 1)) ? "shown " : ""}${prUseText(r.use, i + 1)}.`}${r.sz ? ` ${r.sz}` : ''}`)).filter(Boolean);
   return [base, (action || 'Medium shot from the waist up, talking naturally to someone off-camera.').trim(), 'Only one person in the frame. Photorealistic, vertical 9:16.', ...extra, (B.style || '').trim()].filter(Boolean).join('\n');
 }
 function stCheck(D, B) {
-  const lines = (B.lines || []).filter((L) => String(L.text || '').trim()); const talk = stTalk(B); const miss = [];
+  const lines = (B.lines || []).filter((L) => String(L.text || '').trim()); const talk = stVis(D, B); const spk = stTalk(B); const tell = D?.mode === 'narrate'; const miss = [];
   const c = { ev: !!B.plan?.ok, line: [lines.filter((L) => L.ok).length, lines.length] };
   if (!c.ev) miss.push({ k: 'ev', t: B.plan ? 'เหตุการณ์ยังไม่อนุมัติ' : 'ยังไม่มีเหตุการณ์' });
   if (!lines.length) miss.push({ k: 'line', t: 'ยังไม่มีบทพูด' }); else if (c.line[0] < c.line[1]) miss.push({ k: 'line', t: `บทยังไม่อนุมัติ ${c.line[1] - c.line[0]} บรรทัด` });
-  const cast = [...new Set(talk.map((L) => L.c))].map((id) => D.cast?.find((x) => x.id === id)).filter(Boolean);
+  const cast = [...new Set([...spk.map((L) => L.c), ...talk.filter(stIsNar).flatMap((L) => L.see || [])])].map((id) => D.cast?.find((x) => x.id === id)).filter(Boolean);
   const noSlug = cast.filter((x) => !dmSlug(x.slug)), noImg = cast.filter((x) => dmSlug(x.slug) && !DM.chars?.[dmCast(D, x.id)]?.poses?.length);
   if (noSlug.length) miss.push({ k: 'char', t: `ยังไม่ตั้งชื่ออังกฤษ: ${noSlug.map((x) => x.name).join(', ')}` });
   if (noImg.length) miss.push({ k: 'char', t: `ไม่มีภาพตัวละคร: ${noImg.map((x) => x.name).join(', ')}` });
-  c.char = cast.length > 0 && !noSlug.length && !noImg.length;
+  c.char = (cast.length > 0 || tell) && !noSlug.length && !noImg.length;
   c.loc = !!stLocImg(B); if (!c.loc) miss.push({ k: 'loc', t: B.loc ? 'ภาพฉากที่เลือกหายจากคลัง' : 'ยังไม่เลือกภาพฉาก' });
   const used = stSubProps(B); const noP = used.filter((x) => !prMain(stProp(x)));
   c.prop = used.length ? !noP.length : null; if (noP.length) miss.push({ k: 'prop', t: `สินค้าไม่มีภาพ: ${noP.map(stPropName).join(', ')}` });
-  const noVoice = cast.filter((x) => !x.voiceId); if (noVoice.length) miss.push({ k: 'voice', t: `ยังไม่เลือกเสียงให้: ${noVoice.map((x) => x.name).join(', ')}` });
+  const noVoice = cast.filter((x) => spk.some((L) => L.c === x.id) && !x.voiceId); if (noVoice.length) miss.push({ k: 'voice', t: `ยังไม่เลือกเสียงให้: ${noVoice.map((x) => x.name).join(', ')}` });
+  if (tell && lines.some(stIsNar) && !D.narrator?.voiceId) miss.push({ k: 'voice', t: 'ยังไม่เลือกเสียงผู้บรรยาย' });
   const aOk = lines.filter((L) => L.audio && !L.stale); const stale = lines.filter((L) => L.audio && L.stale).length;
   const wrong = lines.filter((L) => { const k = D.cast?.find((x) => x.id === L.c); return L.audio?.v && k?.voiceId && L.audio.v !== k.voiceId; }).length;
   c.voice = [aOk.length - wrong, lines.length];
@@ -757,6 +770,7 @@ function stSubHtml(D, S, B, si, bi, code) {
       <div class="bd-acts"><button type="button" class="btn ghost sm" data-stre="${B.id}" ${ST.planBusy ? 'disabled' : ''}>${P ? 'สรุปเหตุการณ์ใหม่' : 'สรุปเหตุการณ์ (AI)'}</button>
         <button type="button" class="btn ghost sm" data-stuse="${B.id}" ${P?.ok ? '' : 'disabled title="อนุมัติเหตุการณ์ก่อน"'}>ส่งไปหน้าเขียนเรื่อง</button></div>
       ${stShotsHtml(D, B, r, true)}
+      ${stAmbHtml(D, B)}
       ${runs.length ? `<div class="st-runs"><b>งานบน pod</b>${runs.map((x) => `<div><span>${esc(x.who)}: ${esc(x.text.slice(0, 26))}</span> <span>ภาพ ${x.shot ? stSt(x.shot) : '—'}</span> <span>คลิป ${x.clip ? `${stSt(x.clip)}${x.clip.status === 'done' && x.clip.outputs?.[0] ? ` <a href="api/comfy/out/${x.clip.id}/${x.clip.outputs[0].f}" target="_blank" rel="noopener">ดู</a>` : ''}` : x.shot?.chainErr ? `ไม่สำเร็จ: ${esc(x.shot.chainErr)}` : '—'}</span></div>`).join('')}</div>` : ''}
       <div class="bd-row"><span>คลิปฉากย่อย</span>${stAsmLine(am, `sub-${B.id}`, `${code}-e${p2c(ST.dEp + 1)}-sc${p2c(si + 1)}-sub${p2c(bi + 1)}-full`) || '<span class="muted">ยังไม่ได้ต่อ</span>'}
         <button type="button" class="btn ghost sm" data-stasm="${B.id}" ${am?.pending ? 'disabled' : ''}>${am?.status === 'done' ? 'ต่อใหม่' : 'ต่อคลิป'}</button></div>
@@ -771,8 +785,17 @@ const stSt = (j) => (j ? `${cfStatus(j)}` : '—');
 function stRuns(B) {
   const D = ST.drama?.data; if (!D) return [];
   const shots = Object.values(ST_JOBS).filter((j) => j.ref?.ctx?.subId === B.id).sort((a, b) => b.at - a.at);
-  return stTalk(B).map((L) => { const s = shots.find((j) => j.ref.ctx.lineId === L.id); const cid = (L.clip?.at || 0) > (s?.at || 0) ? L.clip.job : s?.chained || L.clip?.job;
-    return { who: D.cast?.find((c) => c.id === L.c)?.name || '', text: L.text || '', shot: s, clip: cid ? ST_JOBS[cid] || { id: cid, status: '' } : null, st: (s && !s.chained && s.status !== 'error' ? s.status : '') || (cid && ST_JOBS[cid]?.status) || '' }; }).filter((x) => x.shot || x.clip);
+  return stVis(D, B).map((L) => { const s = shots.find((j) => j.ref.ctx.lineId === L.id); let cid = (L.clip?.at || 0) > (s?.at || 0) ? L.clip.job : s?.chained || L.clip?.job; if (cid === '-') cid = '';
+    return { who: stIsNar(L) ? 'บรรยาย' : D.cast?.find((c) => c.id === L.c)?.name || '', text: L.text || '', shot: s, clip: cid ? ST_JOBS[cid] || { id: cid, status: '' } : null, st: (s && !s.chained && s.status !== 'error' ? s.status : '') || (cid && ST_JOBS[cid]?.status) || '' }; }).filter((x) => x.shot || x.clip);
+}
+// 🌫️ เสียงบรรยากาศของฉากย่อย (ElevenLabs Sound Effects · วนใต้ทั้งฉากย่อยตอนต่อคลิป)
+function stAmbHtml(D, B) {
+  const a = B.amb || {}; const busy = ST.ambBusy === B.id;
+  return `<div class="st-shots"><div class="bd-row"><b>🌫️ เสียงบรรยากาศ</b>${a.f ? '<span class="bd-tag ok">มีเสียงแล้ว</span>' : a.text ? '<span class="bd-tag">ยังไม่สร้างเสียง</span>' : '<span class="muted">ไม่มี</span>'}</div>
+    <textarea rows="2" class="ig-ta" data-stamb="${B.id}" maxlength="300" style="font-size:12px" placeholder="ภาษาอังกฤษ เช่น heavy rain on a tin roof, distant thunder, crickets">${esc(a.text || '')}</textarea>
+    <div class="row between" style="gap:6px;flex-wrap:wrap"><span style="font-size:12px">ความดัง</span><div class="chips">${[['low', 'เบามาก'], ['mid', 'เบา'], ['high', 'กลาง']].map(([v, l]) => `<button type="button" class="chip" data-stamblv="${B.id}|${v}" aria-pressed="${(a.lvl || 'mid') === v}">${l}</button>`).join('')}</div></div>
+    <div class="bd-acts"><button type="button" class="btn ghost sm" data-stambgo="${B.id}" ${busy || !String(a.text || '').trim() ? 'disabled' : ''}>${busy ? 'กำลังสร้าง… (10–30 วิ)' : a.f ? '🔁 สร้างเสียงใหม่' : '🔊 สร้างเสียงบรรยากาศ'}</button>${a.f ? `<button type="button" class="btn ghost sm" data-stambplay="${a.f}">▶ ฟัง</button>` : ''}</div>
+    <span class="bd-hint">ElevenLabs วนต่อกันลื่น 30 วิ (ใช้เครดิต) · ตอนต่อคลิปจะเบากว่าเสียงพูด และหรี่เองตอนมีคนพูด · แก้ข้อความแล้วต้องสร้างเสียงใหม่</span></div>`;
 }
 function stShotsHtml(D, B, r, open) {
   const sh = B.shots; const talk = r.talk; if (!talk.length) return '';
@@ -781,8 +804,9 @@ function stShotsHtml(D, B, r, open) {
     ${sh ? `<span class="bd-hint">บรรทัดละ 1 ภาพ แล้วทำเป็นคลิปพูด · ดูว่าฉาก แสง สี เข้ากันทุกบรรทัด · แก้ข้อความแล้วต้องอนุมัติใหม่</span>` : ''}
     ${sh ? talk.map((L) => { const refs = stShotRefs(D, B, L); const n = (B.lines || []).indexOf(L) + 1;
       return `<div class="st-shot"><div class="st-refs">${refs.map((x, i) => `<figure><img src="${x.url}" alt="" loading="lazy"><figcaption>image${i + 1}</figcaption></figure>`).join('')}</div>
-        <span style="font-size:13px"><b>${n}. ${esc(D.cast?.find((c) => c.id === L.c)?.name || '')}</b> ${esc(L.text || '')}</span>
-        <textarea rows="5" class="ig-ta" data-stsp="${B.id}|${L.id}" style="font-size:12px">${esc(sh.lines?.[L.id] || '')}</textarea></div>`; }).join('') : ''}
+        <span style="font-size:13px"><b>${n}. ${esc(stIsNar(L) ? '🎙️ บรรยาย' : D.cast?.find((c) => c.id === L.c)?.name || '')}</b> ${esc(L.text || '')}</span>
+        <textarea rows="5" class="ig-ta" data-stsp="${B.id}|${L.id}" style="font-size:12px">${esc(sh.lines?.[L.id] || '')}</textarea>
+        ${stIsNar(L) ? `<label class="f" style="font-size:12px">🔉 เสียงเฉพาะจุด (อังกฤษ · MMAudio ทำให้ตรงภาพ)<input type="text" maxlength="160" data-stsfx="${B.id}|${L.id}" value="${esc(L.sfx || '')}" placeholder="เช่น old wooden door creaks open slowly (เว้นว่าง = ไม่มี)"></label>` : ''}</div>`; }).join('') : ''}
     <div class="bd-acts"><button type="button" class="btn ghost sm" data-stwr="${B.id}" ${can && !ST.planBusy ? '' : `disabled title="${can ? '' : 'ต้องมีเหตุการณ์ที่อนุมัติและภาพตัวละครก่อน'}"`}>${sh ? 'เขียนพรอมต์ใหม่ (AI)' : 'เขียนพรอมต์ช็อต (AI)'}</button>${sh && !sh.ok ? `<button type="button" class="btn ghost sm" data-stsok="${B.id}">อนุมัติพรอมต์</button>` : ''}</div></div>`;
 }
 function stDramaBind(keep = () => {}) {
@@ -822,11 +846,11 @@ function stDramaBind(keep = () => {}) {
   app.querySelectorAll('[data-stsh]').forEach((d) => d.ontoggle = () => { ST.open = { ...(ST.open || {}), [d.dataset.stsh]: d.open }; });
   // ✍️ พรอมต์ช็อต: AI เขียนท่าทาง/การจัดภาพต่อบรรทัด → ประกอบเป็นพรอมต์เต็ม (ตัวละคร + ฉาก + สินค้า + แสงสีของฉากย่อย)
   app.querySelectorAll('[data-stwr]').forEach((b) => b.onclick = async () => {
-    const x = find(b.dataset.stwr); if (!x) return; const { B } = x; const talk = stTalk(B);
+    const x = find(b.dataset.stwr); if (!x) return; const { B } = x; const talk = stVis(D, B);
     ST.planBusy = true; ST.open = { ...(ST.open || {}), [B.id]: true }; redraw();
     try {
       const r = await api('api/prompts/sub-shots', { method: 'POST', body: { plan: B.plan?.text || '', loc: stLocImg(B)?.m.name || '', style: B.style || '',
-        lines: talk.map((L) => ({ key: L.id, who: who(L.c), text: L.text, tone: L.tone || '', prop: L.prop?.slug ? `${prUseLabel(L.prop.use)} ${stPropName(L.prop.slug)}` : '' })) } });
+        lines: talk.map((L) => ({ key: L.id, who: who(L.c), text: L.text, tone: L.tone || '', prop: L.prop?.slug ? `${prUseLabel(L.prop.use)} ${stPropName(L.prop.slug)}` : '', nar: stIsNar(L), see: (L.see || []).map(who) })) } });
       const act = Object.fromEntries(r.shots.map((s) => [s.key, s.action]));
       await saveShots(B.id, { ok: false, lines: Object.fromEntries(talk.map((L) => [L.id, stShotPrompt(D, B, L, act[L.id])])) });
       toast(`เขียนพรอมต์ ${talk.length} บรรทัดแล้ว · ตรวจแล้วกดอนุมัติ · วันนี้เหลือ ${r.left} ครั้ง`);
@@ -838,6 +862,19 @@ function stDramaBind(keep = () => {}) {
   app.querySelectorAll('[data-stsok]').forEach((b) => b.onclick = async () => { const x = find(b.dataset.stsok); if (!x?.B.shots) return;
     const lines = { ...x.B.shots.lines }; for (const t of app.querySelectorAll(`[data-stsp^="${x.B.id}|"]`)) lines[t.dataset.stsp.split('|')[1]] = t.value;
     try { await saveShots(x.B.id, { ok: true, lines }); toast('อนุมัติพรอมต์แล้ว'); } catch (e) { toast(e.message); } redraw(); });
+  // 🔉 เสียงเฉพาะจุด / 🌫️ เสียงบรรยากาศ
+  const findL = (bid, lid) => (find(bid)?.B.lines || []).find((L) => L.id === lid);
+  app.querySelectorAll('[data-stsfx]').forEach((t) => t.onchange = async () => { const [bid, lid] = t.dataset.stsfx.split('|'); const v = t.value.trim();
+    try { await put({ sfx: { [lid]: v } }); const L = findL(bid, lid); if (L) { if (v) L.sfx = v; else delete L.sfx; } toast(v ? 'บันทึกเสียงเฉพาะจุดแล้ว (ใช้ตอนผลิตรอบถัดไป)' : 'ลบเสียงเฉพาะจุดแล้ว'); } catch (e) { toast(e.message); } });
+  app.querySelectorAll('[data-stamb]').forEach((t) => t.onchange = async () => { const bid = t.dataset.stamb; const x = find(bid); if (!x) return; const v = t.value.trim();
+    try { await put({ amb: { [bid]: v ? { text: v } : null } }); if (v) { const same = v === (x.B.amb?.text || ''); x.B.amb = { ...(same ? x.B.amb : {}), text: v, lvl: x.B.amb?.lvl || 'mid' }; if (!same) delete x.B.amb.f; } else delete x.B.amb; toast('บันทึกแล้ว'); } catch (e) { toast(e.message); } redraw(); });
+  app.querySelectorAll('[data-stamblv]').forEach((b) => b.onclick = async () => { const [bid, lv] = b.dataset.stamblv.split('|'); const x = find(bid); if (!x) return;
+    try { await put({ amb: { [bid]: { lvl: lv } } }); x.B.amb = { ...(x.B.amb || { text: '' }), lvl: lv }; toast('ตั้งความดังแล้ว · กดต่อคลิปใหม่เพื่อใช้'); } catch (e) { toast(e.message); } redraw(); });
+  app.querySelectorAll('[data-stambgo]').forEach((b) => b.onclick = async () => { const x = find(b.dataset.stambgo); if (!x) return; const ta = app.querySelector(`[data-stamb="${x.B.id}"]`);
+    ST.ambBusy = x.B.id; redraw();
+    try { const r = await api('api/script-voice/amb', { method: 'POST', body: { itemId: ST.drama.id, subId: x.B.id, text: ta?.value || x.B.amb?.text || '', lvl: x.B.amb?.lvl || 'mid' } }); x.B.amb = r.amb; toast('สร้างเสียงบรรยากาศแล้ว · กดต่อคลิปฉากย่อยใหม่เพื่อใส่เสียง'); } catch (e) { toast(e.message); }
+    ST.ambBusy = ''; if (onBoard()) boardDraw(); });
+  app.querySelectorAll('[data-stambplay]').forEach((b) => b.onclick = () => { try { ST.ambPlayer?.pause(); } catch {} ST.ambPlayer = new Audio(`api/script-voice/audio/${ST.drama.id}/${b.dataset.stambplay}`); ST.ambPlayer.play().catch(() => toast('เล่นเสียงไม่ได้')); });
   // 🎞️ ต่อคลิปฉากย่อย / ทั้ง EP (เซิร์ฟเวอร์ Mc Rich · ไม่ใช้ pod)
   app.querySelectorAll('[data-stasm]').forEach((b) => b.onclick = async () => { b.disabled = true;
     try { await api('api/assemble/sub', { method: 'POST', body: { itemId: ST.drama.id, subId: b.dataset.stasm } }); ST_ASM.subs[b.dataset.stasm] = { ...(ST_ASM.subs[b.dataset.stasm] || {}), pending: 'queued' }; toast('เริ่มต่อคลิปฉากย่อย · ไม่กี่วินาที–1 นาที'); } catch (e) { toast(e.message); }
@@ -1150,13 +1187,15 @@ function scMergePlan(plan, plotText, at = null, replaceK = null) {
   for (const E of plan.eps) {
     const id = sid(); ids.push(id);
     const name = String(E.title || '').replace(/^\s*EP\s*\d+\s*[:：.\-–]?\s*/i, '').trim();
-    D.eps.splice(pos++, 0, { id, title: `EP 0${name ? ` ${name}` : ''}`, scenes: E.scenes.map((S) => ({ id: sid(), title: S.title, subs: S.subs.map((B) => ({ id: sid(), title: B.title, note: B.note, lines: B.lines.map((L) => {
+    D.eps.splice(pos++, 0, { id, title: `EP 0${name ? ` ${name}` : ''}`, scenes: E.scenes.map((S) => ({ id: sid(), title: S.title, subs: S.subs.map((B) => ({ id: sid(), title: B.title, note: B.note, ...(B.amb ? { amb: { text: B.amb } } : {}), lines: B.lines.map((L) => {
       let c = '';
       if (/^(บรรยาย|ผู้บรรยาย|narrator)$/i.test(L.speaker)) c = '_nar';
       else if (L.speaker) { let x = findC(L.speaker); if (!x) { x = { id: sid(), name: L.speaker, voice: '', detail: '' }; D.cast.push(x); } c = x.id; }
-      return { id: sid(), c, tone: L.tone, text: L.text, done: false, ok: false };
+      const see = (L.see || []).map((n) => { let x = findC(n); if (!x) { x = { id: sid(), name: n, voice: '', detail: '' }; D.cast.push(x); } return x.id; });
+      return { id: sid(), c, tone: L.tone, text: L.text, done: false, ok: false, ...(see.length ? { see } : {}), ...(L.sfx ? { sfx: L.sfx } : {}) };
     }) })) })) });
   }
+  if (plan.mode === 'narrate') { D.mode = 'narrate'; D.pov = plan.pov || 'first'; }
   if (replaceK != null && D.plots[replaceK]) Object.assign(D.plots[replaceK], { text: plotText, eps: ids, at: Date.now() });
   else D.plots.push({ id: sid(), text: plotText, eps: ids, at: Date.now() });
   scRenumber();
@@ -1240,6 +1279,8 @@ function drawScriptHome() {
         <div class="chips">${[['', 'ทั้งหมด'], ['female', 'หญิง'], ['male', 'ชาย']].map(([v, l]) => `<button type="button" class="chip" data-lbg="${v}" aria-pressed="${SCL.gender === v}">${l}</button>`).join('')}</div>
         ${SCL.busy ? '<span class="muted" style="font-size:13px">กำลังโหลด…</span>' : SCL.list ? (SCL.list.length ? SCL.list.map((v, i) => `<div style="display:flex;gap:6px;align-items:center;border-top:1px solid var(--line, #8883);padding-top:6px"><div style="flex:1;min-width:0"><b style="font-size:14px">${esc(v.name)}</b> <span class="muted" style="font-size:12px">${esc([{ male: 'ชาย', female: 'หญิง' }[v.gender] || v.gender, v.age, v.accent].filter(Boolean).join(' · '))}</span>${v.desc ? `<br><span class="muted" style="font-size:12px">${esc(v.desc)}</span>` : ''}</div><button type="button" class="btn ghost sm" data-lbp="${i}" aria-label="ฟัง">▶</button><button type="button" class="btn sm" data-lba="${i}" ${SCV.voices?.some((x) => x.id === v.id) ? 'disabled' : ''}>${SCV.voices?.some((x) => x.id === v.id) ? 'มีแล้ว' : '+ เพิ่ม'}</button></div>`).join('') + (SCL.more ? '<button type="button" class="btn ghost sm" id="lbmore">โหลดเพิ่ม</button>' : '') : '<span class="muted" style="font-size:13px">ไม่พบเสียงไทย</span>') : ''}
         <span class="muted" style="font-size:12px">กด ▶ ฟังตัวอย่าง (ฟรี) · "+ เพิ่ม" แล้วเสียงจะขึ้นในดรอปดาวน์ของตัวละคร · เสียงจากคลังใช้ผ่าน API ได้เมื่อเป็นแพ็กเกจ Starter ขึ้นไป</span></details>`}
+      <button type="button" class="chip" id="narmode" aria-pressed="${D.mode === 'narrate'}" style="align-self:flex-start">🕯️ โหมดเล่าเรื่อง: ทำภาพประกอบทุกบรรทัดบรรยาย</button>
+      ${D.mode === 'narrate' ? '<span class="muted" style="font-size:12px">บรรทัดบรรยายจะมีพรอมต์ช็อต + ภาพ (+ ภาพเคลื่อนไหวถ้าตั้ง workflow) ในแท็บเขียนเรื่อง · ปิด = แบบเดิม (ภาพฉากซูมช้า)</span>' : ''}
       ${D.narrator?.voiceId ? `<label class="f" style="font-size:13px">ความเร็วผู้บรรยาย${spSel('id="narsp"', D.narrator.speed, 'ตามทั้งเรื่อง')}</label>` : ''}
       <button type="button" class="btn dark sm" id="zipall">⬇️ ดาวน์โหลดเสียงทั้งเรื่อง (ZIP)</button>
       <span class="muted" style="font-size:12px">ไฟล์เสียงเก็บ ${SCV.keepDays || 30} วันแล้วลบเอง</span></section>` : ''}
@@ -1254,7 +1295,10 @@ function drawScriptHome() {
       <div class="row between" style="gap:6px;flex-wrap:wrap"><span style="font-size:13px">จำนวน EP</span><div class="chips">${[1, 2, 3, 4, 5].map((n) => `<button type="button" class="chip" data-ple="${n}" aria-pressed="${(SC.pl?.eps || 1) === n}">${n}</button>`).join('')}</div></div>
       <div class="row between" style="gap:6px;flex-wrap:wrap"><span style="font-size:13px">ฉากต่อ EP</span><div class="chips">${[[0, 'AI เลือก'], [2, '2'], [3, '3'], [4, '4'], [6, '6']].map(([n, l]) => `<button type="button" class="chip" data-pls="${n}" aria-pressed="${(SC.pl?.scenes || 0) === n}">${l}</button>`).join('')}</div></div>
       <div class="row between" style="gap:6px;flex-wrap:wrap"><span style="font-size:13px">ความยาวบท</span><div class="chips">${[['short', 'สั้น'], ['medium', 'กลาง'], ['long', 'ยาว']].map(([v, l]) => `<button type="button" class="chip" data-pll="${v}" aria-pressed="${(SC.pl?.len || 'medium') === v}">${l}</button>`).join('')}</div></div>
-      <button type="button" class="chip" id="plnar" aria-pressed="${!!SC.pl?.narrator}">มีผู้บรรยาย</button>
+      <div class="row between" style="gap:6px;flex-wrap:wrap"><span style="font-size:13px">แบบเรื่อง</span><div class="chips">${[['drama', 'ละครมีบทพูด'], ['narrate', 'เล่าเรื่อง (ไม่มีบทพูด)']].map(([v, l]) => `<button type="button" class="chip" data-plm="${v}" aria-pressed="${(SC.pl?.mode || 'drama') === v}">${l}</button>`).join('')}</div></div>
+      ${SC.pl?.mode === 'narrate' ? `<div class="row between" style="gap:6px;flex-wrap:wrap"><span style="font-size:13px">มุมเล่า</span><div class="chips">${[['first', 'ผมเล่าเอง'], ['third', 'คนนอกเล่า']].map(([v, l]) => `<button type="button" class="chip" data-plp="${v}" aria-pressed="${(SC.pl?.pov || 'first') === v}">${l}</button>`).join('')}</div></div>
+      <span class="muted" style="font-size:12px">ทุกบรรทัดเป็นเสียงผู้บรรยาย (เลือก "เสียงผู้บรรยาย" ด้านบน) · AI ใส่ภาพประกอบ เสียงบรรยากาศของฉาก และเสียงเฉพาะจุดให้</span>`
+      : '<button type="button" class="chip" id="plnar" aria-pressed="${!!SC.pl?.narrator}">มีผู้บรรยาย</button>'.replace('${!!SC.pl?.narrator}', String(!!SC.pl?.narrator))}
       <button type="button" class="btn" id="plgo">${SC.planBusy ? 'AI กำลังเขียน Storyboard… (30–90 วิ)' : (P.length || hasStory ? 'สร้าง EP ต่อ' : 'สร้าง Storyboard')}</button>
       <span class="muted" style="font-size:12px">ผลจะถูกเพิ่มเป็น EP ใหม่ต่อท้าย บททุกบรรทัดเป็น "ร่าง" รอพี่ตรวจและกดอนุมัติ</span></details>`; })()}
     <div class="row between"><h2>ตอน (EP)</h2><button type="button" class="btn dark sm" id="epadd">+ EP</button></div>
@@ -1308,17 +1352,20 @@ function drawScriptHome() {
     try { const x = await api('api/comfy/cast-image', { method: 'POST', body: fd }); c.imgAt = x.at; ch(); redraw(); toast('ใส่ภาพตัวละครแล้ว'); } catch (x) { toast(x.message); } });
   app.querySelectorAll('[data-stsp]').forEach((b) => b.onclick = () => { D.speed = Number(b.dataset.stsp); ch(); redraw(); });
   app.querySelectorAll('[data-ccsp]').forEach((e) => e.onchange = () => { D.cast[Number(e.dataset.ccsp)].speed = e.value ? Number(e.value) : undefined; ch(); });
+  const nm = $('#narmode'); if (nm) nm.onclick = () => { if (D.mode === 'narrate') delete D.mode; else D.mode = 'narrate'; ch(); redraw(); };
   const nsp = $('#narsp'); if (nsp) nsp.onchange = () => { D.narrator.speed = nsp.value ? Number(nsp.value) : undefined; ch(); };
   const nv = $('#narv'); if (nv) nv.onchange = () => { D.narrator = nv.value ? { voiceId: nv.value, voice: nv.selectedOptions[0].textContent, speed: D.narrator?.speed } : null; ch(); redraw(); };
   const za = $('#zipall'); if (za) za.onclick = () => scZip('', '');
-  SC.pl = SC.pl || { eps: 1, scenes: 0, len: 'medium', narrator: false };
+  SC.pl = SC.pl || { eps: 1, scenes: 0, len: 'medium', narrator: false, mode: D.mode === 'narrate' ? 'narrate' : 'drama', pov: D.pov || 'first' };
   $('#pldet').ontoggle = (e) => { SC.planOpen = e.target.open; };
   $('#plplot').oninput = (e) => { SC.plot = e.target.value; scDraft(); };
   app.querySelectorAll('[data-plx]').forEach((e) => e.oninput = () => { D.plots[Number(e.dataset.plx)].text = e.value; ch(); });
   app.querySelectorAll('[data-ple]').forEach((b) => b.onclick = () => { SC.pl.eps = Number(b.dataset.ple); redraw(); });
   app.querySelectorAll('[data-pls]').forEach((b) => b.onclick = () => { SC.pl.scenes = Number(b.dataset.pls); redraw(); });
   app.querySelectorAll('[data-pll]').forEach((b) => b.onclick = () => { SC.pl.len = b.dataset.pll; redraw(); });
-  $('#plnar').onclick = () => { SC.pl.narrator = !SC.pl.narrator; redraw(); };
+  const pn = $('#plnar'); if (pn) pn.onclick = () => { SC.pl.narrator = !SC.pl.narrator; redraw(); };
+  app.querySelectorAll('[data-plm]').forEach((b) => b.onclick = () => { SC.pl.mode = b.dataset.plm; redraw(); });
+  app.querySelectorAll('[data-plp]').forEach((b) => b.onclick = () => { SC.pl.pov = b.dataset.plp; redraw(); });
   // สร้าง Storyboard: พล็อตใหม่ต่อท้าย (k = null) หรือสร้างใหม่แทน EP เดิมของพล็อต k
   const genPlan = async (btn, text, k = null) => {
     if (SC.planBusy) return; if ((text || '').trim().length < 20) return toast('เขียนพล็อตอย่างน้อย 2–3 ประโยค');
@@ -1506,13 +1553,13 @@ function drawComfy() {
       <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><label for="cftail" style="font-size:13px;flex:1;min-width:180px">⏱ ช่วงค้างท้ายคลิปพูด (วินาที)<br><span class="muted" style="font-size:12px">เติมความเงียบหลังพูดจบ ตัวละครนิ่งค้างก่อนตัด · 0–1.5</span></label><input id="cftail" type="number" min="0" max="1.5" step="0.1" value="${c.tail ?? 0.6}" style="width:80px"><button type="button" class="btn ghost sm" id="cftails">บันทึก</button></div>
       ${CF.test ? `<span style="font-size:13px;${CF.test.ok ? '' : 'color:#c33'}">${CF.test.ok ? `✅ ต่อได้ · ${esc(CF.test.gpu || 'GPU')}${CF.test.vram ? ` ${CF.test.vram}GB (ว่าง ${CF.test.vramFree}GB)` : ''} · ComfyUI ${esc(CF.test.version || '')}${CF.test.queue ? ` · คิว: รัน ${CF.test.queue.running} รอ ${CF.test.queue.pending}` : ''}` : `❌ ${esc(CF.test.error)}`}</span>` : ''}
     </section></details>
-    <details class="cf-fold"${CF.wfs.length ? '' : ' open'}><summary><b>Workflow</b><span>${CF.wfs.length} ตัว${c.lipsync ? ' · ตั้งคลิปพูดแล้ว' : ' · ยังไม่ตั้งคลิปพูด'}</span></summary><section class="card" style="gap:8px">
+    <details class="cf-fold"${CF.wfs.length ? '' : ' open'}><summary><b>Workflow</b><span>${CF.wfs.length} ตัว${c.lipsync ? ' · ตั้งคลิปพูดแล้ว' : ' · ยังไม่ตั้งคลิปพูด'}${c.motion ? ' · ภาพเคลื่อนไหว ✓' : ''}${c.sfx ? ' · เสียงเฉพาะจุด ✓' : ''}</span></summary><section class="card" style="gap:8px">
       <span class="muted" style="font-size:12px">ใน ComfyUI เปิด workflow ที่รันได้แล้ว → เมนู Workflow → <b>Export (API)</b> → อัปโหลดไฟล์ .json ที่นี่ ระบบหาช่องใส่ภาพ/เสียง/ข้อความให้เอง</span>
       <div style="display:flex;gap:6px"><input id="cfwn" type="text" maxlength="60" placeholder="ชื่อ เช่น InfiniteTalk พูดคนเดียว" style="flex:1;min-width:0"><label class="btn sm" for="cfwf" style="cursor:pointer">📁 เลือกไฟล์</label><input id="cfwf" type="file" accept=".json,application/json" hidden></div>
       ${CF.wfs.map((x) => `<div class="card" style="padding:10px;gap:6px;background:var(--s2)${x.id === CF.sel ? ';outline:2px solid var(--accent, #c8f031)' : ''}">
-        <div class="row between" style="gap:6px"><b style="font-size:14px">${esc(x.name)}${c.lipsync === x.id ? ' ⭐' : ''}</b><span class="muted" style="font-size:12px">${x.inputs.length} ช่อง</span></div>
+        <div class="row between" style="gap:6px"><b style="font-size:14px">${esc(x.name)}${c.lipsync === x.id ? ' ⭐' : ''}${c.motion === x.id ? ' 🌫️' : ''}${c.sfx === x.id ? ' 🔉' : ''}</b><span class="muted" style="font-size:12px">${x.inputs.length} ช่อง</span></div>
         <span class="muted" style="font-size:12px">${[...new Set(x.inputs.map((i) => cfKind[i.kind]))].join(' · ') || 'ไม่มีช่องให้กรอก (รันตามไฟล์)'}</span>
-        <div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn sm" data-cfsel="${x.id}">▶ ใช้ส่งงาน</button><button type="button" class="btn ghost sm" data-cflip="${x.id}">${c.lipsync === x.id ? '⭐ คลิปพูด (ค่าเริ่มต้น)' : 'ตั้งเป็น workflow คลิปพูด'}</button><button type="button" class="btn ghost sm" data-cfdel="${x.id}">ลบ</button></div></div>`).join('')}
+        <div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn sm" data-cfsel="${x.id}">▶ ใช้ส่งงาน</button><button type="button" class="btn ghost sm" data-cflip="${x.id}">${c.lipsync === x.id ? '⭐ คลิปพูด (ค่าเริ่มต้น)' : 'ตั้งเป็น workflow คลิปพูด'}</button>${x.inputs.some((i) => i.kind === 'image') && x.inputs.some((i) => i.kind === 'text') ? `<button type="button" class="btn ghost sm" data-cfrole="motion|${x.id}">${c.motion === x.id ? '🌫️ ภาพเคลื่อนไหวบรรยาย (ใช้อยู่)' : 'ตั้งเป็นภาพเคลื่อนไหว (บรรยาย)'}</button>` : ''}${x.inputs.some((i) => i.kind === 'video' || i.kind === 'file') ? `<button type="button" class="btn ghost sm" data-cfrole="sfx|${x.id}">${c.sfx === x.id ? '🔉 เสียงเฉพาะจุด (ใช้อยู่)' : 'ตั้งเป็นเสียงเฉพาะจุด (MMAudio)'}</button>` : ''}<button type="button" class="btn ghost sm" data-cfdel="${x.id}">ลบ</button></div></div>`).join('')}
     </section></details>
     ${W ? `<details class="cf-fold"><summary><b>ส่งงานเองจาก workflow</b><span>${esc(W.name)}</span></summary><section class="card" style="gap:8px" id="cfform">
       ${W.inputs.map((i, k) => `<label class="f" style="font-size:13px">${cfKind[i.kind]} · ${esc(i.title)} <span class="muted">(${esc(i.input)})</span>
@@ -1551,6 +1598,8 @@ function CF_REST(W, c, sure) {
   $('#cfwf').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; const fd = new FormData(); fd.append('file', f); fd.append('name', $('#cfwn').value || f.name.replace(/\.json$/i, ''));
     try { const x = await api('api/comfy/workflows', { method: 'POST', body: fd }); toast(`เพิ่ม workflow แล้ว · พบ ${x.inputs.length} ช่อง`); CF.sel = x.id; await comfyView(); } catch (x) { toast(x.message); } };
   app.querySelectorAll('[data-cfsel]').forEach((b) => b.onclick = () => { CF.sel = b.dataset.cfsel; drawComfy(); setTimeout(() => $('#cfform')?.scrollIntoView({ behavior: 'smooth' }), 50); });
+  app.querySelectorAll('[data-cfrole]').forEach((b) => b.onclick = async () => { const [k, id0] = b.dataset.cfrole.split('|'); const id = c[k] === id0 ? '' : id0;
+    try { await api('api/comfy/config', { method: 'PUT', body: { [k]: id } }); c[k] = id; drawComfy(); toast(id ? (k === 'motion' ? 'ตั้งเป็นภาพเคลื่อนไหวของบรรทัดบรรยายแล้ว (โหมดเล่าเรื่อง)' : 'ตั้งเป็นเสียงเฉพาะจุดแล้ว (ใช้กับบรรทัดที่ใส่ 🔉)') : 'ยกเลิกแล้ว'); } catch (e) { toast(e.message); } });
   app.querySelectorAll('[data-cflip]').forEach((b) => b.onclick = async () => { const id = c.lipsync === b.dataset.cflip ? '' : b.dataset.cflip; try { await api('api/comfy/config', { method: 'PUT', body: { lipsync: id } }); c.lipsync = id; drawComfy(); toast(id ? 'ตั้งเป็น workflow คลิปพูดแล้ว (ใช้กับปุ่ม 🎬 ในบทละคร)' : 'ยกเลิกแล้ว'); } catch (e) { toast(e.message); } });
   app.querySelectorAll('[data-cfdel]').forEach((b) => b.onclick = async () => { if (!sure(b, 'แตะอีกครั้งเพื่อลบ')) return; try { await api(`api/comfy/workflows/${b.dataset.cfdel}`, { method: 'DELETE' }); await comfyView(); } catch (e) { toast(e.message); } });
   const run = $('#cfrun'); if (run) run.onclick = async () => {

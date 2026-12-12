@@ -70,11 +70,14 @@ export function registerPromptLib(app, { q, auth, wrap, onScript }) {
     if (data && cur.kind === 'script') {
       // เหมือนกันกับพรอมต์ช็อต (B.shots) · คลิปพูด (L.clip) ที่ระบบคิวบันทึกเอง: อันที่ใหม่กว่าชนะ
       const old = (await q('SELECT data FROM prompt_items WHERE id=$1', [cur.id])).rows[0]?.data || {}; const keep = new Map(); const clips = new Map();
-      for (const E of old.eps || []) for (const S of E.scenes || []) for (const B of S.subs || []) { keep.set(B.id, { plan: B.plan, shots: B.shots }); for (const L of B.lines || []) if (L?.clip) clips.set(L.id, L.clip); }
+      const ambs = new Map(); const sfxs = new Map();
+      for (const E of old.eps || []) for (const S of E.scenes || []) for (const B of S.subs || []) { keep.set(B.id, { plan: B.plan, shots: B.shots }); if (B.amb) ambs.set(B.id, B.amb); for (const L of B.lines || []) { if (L?.clip) clips.set(L.id, L.clip); if (L && Object.prototype.hasOwnProperty.call(L, 'sfx')) sfxs.set(L.id, L.sfx); } }
       for (const E of data.eps || []) for (const S of E?.scenes || []) for (const B of S?.subs || []) {
         if (!B || typeof B !== 'object') continue; const k = keep.get(B.id) || {};
         for (const f of ['plan', 'shots']) { if (k[f]) B[f] = k[f]; else delete B[f]; }
-        for (const L of Array.isArray(B.lines) ? B.lines : []) { const c = L && clips.get(L.id); if (c && (!L.clip || (Number(c.at) || 0) > (Number(L.clip.at) || 0))) L.clip = c; }
+        // เสียงบรรยากาศ (B.amb) / เสียงเฉพาะจุด (L.sfx) แก้ที่แท็บเขียนเรื่อง: มีในฐานข้อมูลแล้วใช้ของฐานข้อมูล (บทใหม่จาก Storyboard ใช้ของที่ส่งมา)
+        if (ambs.has(B.id)) B.amb = ambs.get(B.id);
+        for (const L of Array.isArray(B.lines) ? B.lines : []) { const c = L && clips.get(L.id); if (c && (!L.clip || (Number(c.at) || 0) > (Number(L.clip.at) || 0))) L.clip = c; if (L && sfxs.has(L.id)) { if (sfxs.get(L.id)) L.sfx = sfxs.get(L.id); else delete L.sfx; } }
       }
     }
     if (data && JSON.stringify(data).length > (cur.kind === 'script' ? 1500000 : 200000)) return res.status(400).json({ error: 'ข้อมูลใหญ่เกินไป' });
@@ -97,8 +100,17 @@ export function registerPromptLib(app, { q, auth, wrap, onScript }) {
     if (!cur || cur.kind !== 'script') return res.status(404).json({ error: 'ไม่พบบทละคร' });
     const plans = req.body?.plans && typeof req.body.plans === 'object' ? req.body.plans : {};
     const shots = req.body?.shots && typeof req.body.shots === 'object' ? req.body.shots : {};
+    const ambs = req.body?.amb && typeof req.body.amb === 'object' ? req.body.amb : {};   // { subId: { text?, lvl? } | null }
+    const sfxs = req.body?.sfx && typeof req.body.sfx === 'object' ? req.body.sfx : {};   // { lineId: "EN sound" }
     const data = cur.data || {}; let n = 0;
     for (const E of data.eps || []) for (const S of E.scenes || []) for (const B of S.subs || []) {
+      if (Object.prototype.hasOwnProperty.call(ambs, B.id)) {
+        const x = ambs[B.id]; n++;
+        if (!x || typeof x !== 'object') delete B.amb;
+        else { const t = x.text !== undefined ? clean(String(x.text).replace(/[\u0E00-\u0E7F]+/g, ' '), 300) : B.amb?.text || ''; const same = t === (B.amb?.text || '');
+          B.amb = { text: t, ...(same && B.amb?.f ? { f: B.amb.f, at: B.amb.at } : {}), lvl: ['low', 'mid', 'high'].includes(x.lvl) ? x.lvl : B.amb?.lvl || 'mid' }; }
+      }
+      for (const L of B.lines || []) if (Object.prototype.hasOwnProperty.call(sfxs, L.id)) { n++; const t = clean(String(sfxs[L.id] || '').replace(/[\u0E00-\u0E7F]+/g, ' '), 160); if (t) L.sfx = t; else delete L.sfx; }
       if (Object.prototype.hasOwnProperty.call(shots, B.id)) {
         const x = shots[B.id]; n++;
         if (!x || typeof x !== 'object') delete B.shots;

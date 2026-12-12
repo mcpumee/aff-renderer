@@ -34,7 +34,7 @@ const safe = (s, n = 40) => clean(s, n).replace(/[\\/:*?"<>|]+/g, '-').replace(/
 const p2 = (n) => String(n).padStart(2, '0');
 // อารมณ์ภาษาไทย → แท็กเสียงของ v3 (พิมพ์แท็กอังกฤษเองในวงเล็บ [ ] ก็ได้)
 const TONE = [[/กระซิบ/, 'whispers'], [/โกรธ|โมโห|ฉุน/, 'angry'], [/เศร้า|เสียใจ/, 'sad'], [/ร้องไห้|สะอื้น/, 'crying'], [/หัวเราะ|ขำ/, 'laughs'], [/ตกใจ|ประหลาดใจ/, 'surprised'],
-  [/ตื่นเต้น|ดีใจ/, 'excited'], [/กลัว|หวาดกลัว/, 'scared'], [/ตะโกน|ตวาด/, 'shouting'], [/ถอนหายใจ/, 'sighs'], [/ประชด|เหน็บ/, 'sarcastic'], [/อ่อนโยน|นุ่มนวล/, 'softly'], [/เหนื่อย/, 'tired'], [/ลังเล/, 'hesitant'], [/ขี้เล่น|แซว/, 'playfully'], [/เย็นชา/, 'coldly'], [/หงุดหงิด|รำคาญ/, 'annoyed'], [/เขิน|อาย/, 'shy'], [/จริงจัง/, 'serious'], [/อ้อน|ออดอ้อน/, 'sweetly'], [/เมา/, 'drunk'], [/ง่วง/, 'sleepy'], [/ตื่นตระหนก|ลนลาน/, 'panicked'], [/สงสัย/, 'curious']];
+  [/ตื่นเต้น|ดีใจ/, 'excited'], [/กลัว|หวาดกลัว/, 'scared'], [/ตะโกน|ตวาด/, 'shouting'], [/ถอนหายใจ/, 'sighs'], [/ประชด|เหน็บ/, 'sarcastic'], [/อ่อนโยน|นุ่มนวล/, 'softly'], [/เหนื่อย/, 'tired'], [/ลังเล/, 'hesitant'], [/ขี้เล่น|แซว/, 'playfully'], [/เย็นชา/, 'coldly'], [/หงุดหงิด|รำคาญ/, 'annoyed'], [/เขิน|อาย/, 'shy'], [/จริงจัง/, 'serious'], [/อ้อน|ออดอ้อน/, 'sweetly'], [/เมา/, 'drunk'], [/ง่วง/, 'sleepy'], [/ตื่นตระหนก|ลนลาน/, 'panicked'], [/สงสัย/, 'curious'], [/ลึกลับ|หลอน|ขนลุก|น่ากลัว/, 'mysteriously'], [/เบาลง|แผ่ว/, 'quietly'], [/สั่น|ประหม่า/, 'nervously'], [/ช้าๆ|ค่อยๆ/, 'slowly']];
 export function toneTags(tone) {
   const t = clean(tone, 120); if (!t) return '';
   const own = t.match(/\[[a-z][a-z \-']{1,30}\]/gi); if (own) return own.slice(0, 3).join(' ');
@@ -193,6 +193,32 @@ export function registerScriptVoice(app, { q, auth, wrap, log, DATA_DIR }) {
     fs.writeFileSync(path.join(d, f), buf);
     if (b.oldFile && b.oldFile !== f) { const o = fileOf(it.id, b.oldFile); if (o) { const base = path.basename(o, '.mp3'); for (const x of fs.readdirSync(d)) if (x === `${base}.mp3` || x.startsWith(`${base}-x`)) fs.rm(path.join(d, x), { force: true }, () => {}); } }
     res.json({ audio: { f, at: Date.now(), chars: [...input].length, tags, v: voiceId } });
+  }));
+  // 🌫️ เสียงบรรยากาศของฉากย่อย: ElevenLabs Sound Effects (วนต่อกันลื่น 30 วิ) · บันทึก B.amb ลงบท · ตอนต่อคลิปจะวนใต้ทั้งฉากย่อย
+  app.post('/api/script-voice/amb', auth, admin(async (req, res) => {
+    const b = req.body || {};
+    const it = await own(req.uid, b.itemId); if (!it) return res.status(404).json({ error: 'ไม่พบบท' });
+    const text = clean(String(b.text || '').replace(/[\u0E00-\u0E7F]+/g, ' ').replace(/\s{2,}/g, ' '), 300);
+    if (text.length < 4) return res.status(400).json({ error: 'เขียนเสียงบรรยากาศเป็นภาษาอังกฤษ เช่น "heavy rain on a tin roof, distant thunder"' });
+    let B = null; for (const E of it.data?.eps || []) for (const S of E.scenes || []) for (const x of S.subs || []) if (x.id === String(b.subId || '')) B = x;
+    if (!B) return res.status(404).json({ error: 'ไม่พบฉากย่อย' });
+    const r = await el('/v1/sound-generation?output_format=mp3_44100_128', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'audio/mpeg' }, timeout: 120000,
+      body: JSON.stringify({ text: `${text}. Continuous ambient background loop, no voices, no music.`, loop: true, duration_seconds: 30, prompt_influence: 0.5, model_id: process.env.ELEVENLABS_SFX_MODEL || 'eleven_text_to_sound_v2' }) });
+    if (!r.ok) {
+      const j = await r.json().catch(() => ({})); const m = j.detail?.message || j.detail?.status || (typeof j.detail === 'string' ? j.detail : '') || '';
+      log('amb sfx fail', r.status, String(m).slice(0, 160));
+      return res.status(502).json({ error: `ElevenLabs ${r.status}${/quota|credit/i.test(m) ? ': เครดิตไม่พอ' : m ? `: ${String(m).slice(0, 120)}` : ''}` });
+    }
+    const buf = Buffer.from(await r.arrayBuffer()); if (buf.length < 500) return res.status(502).json({ error: 'ElevenLabs ส่งเสียงว่างกลับมา ลองใหม่' });
+    const d = path.join(DIR, String(it.id)); fs.mkdirSync(d, { recursive: true });
+    const f = `amb-${clean(B.id, 20).replace(/[^\w-]/g, '')}-${crypto.randomBytes(4).toString('hex')}.mp3`; fs.writeFileSync(path.join(d, f), buf);
+    // เขียนลงบทล่าสุด (กันทับงานอื่นที่เพิ่งบันทึก)
+    const cur = (await q('SELECT data FROM prompt_items WHERE id=$1 AND user_id=$2', [it.id, req.uid])).rows[0]?.data || it.data;
+    let old = '';
+    for (const E of cur.eps || []) for (const S of E.scenes || []) for (const x of S.subs || []) if (x.id === B.id) { old = x.amb?.f || ''; x.amb = { text, f, lvl: ['low', 'mid', 'high'].includes(b.lvl) ? b.lvl : x.amb?.lvl || 'mid', at: Date.now() }; B = x; }
+    await q('UPDATE prompt_items SET data=$3 WHERE id=$1 AND user_id=$2', [it.id, req.uid, cur]);
+    if (old && old !== f) { const o = fileOf(it.id, old); if (o) fs.rm(o, { force: true }, () => {}); }
+    res.json({ amb: B.amb });
   }));
   app.get('/api/script-voice/audio/:id/:f', auth, admin(async (req, res) => {
     const it = await own(req.uid, req.params.id);

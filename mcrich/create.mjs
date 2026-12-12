@@ -1480,7 +1480,8 @@ ${subs.map((x) => `[${x.key}] ${x.scene ? `${x.scene} › ` : ''}${x.title}${x.l
   app.post('/api/prompts/sub-shots', auth, wrap(async (req, res) => {
     if (!KEY()) return res.status(503).json({ error: 'ระบบ AI กำลังตั้งค่า' });
     const b = req.body || {};
-    const lines = (Array.isArray(b.lines) ? b.lines : []).slice(0, 40).map((l) => ({ key: clean(l?.key, 40), who: clean(l?.who, 40), text: clean(l?.text, 300), tone: clean(l?.tone, 60), prop: clean(l?.prop, 120) })).filter((l) => l.key && l.text);
+    const lines = (Array.isArray(b.lines) ? b.lines : []).slice(0, 40).map((l) => ({ key: clean(l?.key, 40), who: clean(l?.who, 40), text: clean(l?.text, 300), tone: clean(l?.tone, 60), prop: clean(l?.prop, 120), nar: !!l?.nar, see: (Array.isArray(l?.see) ? l.see : []).slice(0, 2).map((x) => clean(x, 40)).filter(Boolean) })).filter((l) => l.key && l.text);
+    const hasNar = lines.some((l) => l.nar);
     if (!lines.length) return res.status(400).json({ error: 'ฉากย่อยนี้ไม่มีบทพูดของตัวละคร' });
     const day = thaiToday(), u = STORY_USE.get(req.uid), used = u && u.day === day ? u.n : 0;
     const LIM = Number(process.env.STORY_PER_DAY) || 30;
@@ -1490,8 +1491,9 @@ ${subs.map((x) => `[${x.key}] ${x.scene ? `${x.scene} › ` : ''}${x.title}${x.l
 Sub-scene event (Thai): ${clean(b.plan, 400) || '-'}
 Location: ${clean(b.loc, 80) || '-'}
 Lighting/look of this sub-scene (keep identical in every shot): ${clean(b.style, 600) || '-'}
-Lines in order (speaker: dialogue [tone] {product}):
-${lines.map((l) => `[${l.key}] ${l.who}: ${l.text}${l.tone ? ` [${l.tone}]` : ''}${l.prop ? ` {${l.prop}}` : ''}`).join('\n')}
+Lines in order (speaker: dialogue [tone] {product}${hasNar ? ' <visible characters>' : ''}):
+${lines.map((l) => `[${l.key}] ${l.nar ? 'NARRATOR (voice-over)' : l.who}: ${l.text}${l.tone ? ` [${l.tone}]` : ''}${l.prop ? ` {${l.prop}}` : ''}${l.nar ? ` <${l.see.length ? l.see.map((_, i) => `person ${i + 1}`).join(' + ') : 'no people'}>` : ''}`).join('\n')}${hasNar ? `
+NARRATOR lines are voice-over (nobody speaks on screen): write an illustrative cinematic shot of what the narration describes — an establishing wide shot, an eerie detail or object close-up, or the visible people (as "person 1"/"person 2") acting silently with mouths closed. Vary framing between narrator lines, build suspense, keep it cinematic and atmospheric.` : ''}
 For EACH line write "action": 1-2 English sentences describing the speaker's shot — framing (vary medium / medium close-up / close-up to keep it cinematic), body position and gesture, facial expression matching the line, where the eyes look (toward the other person off-camera, left or right consistently with who they talk to). Mouth open naturally as if speaking. Do NOT describe face, hair, outfit, the location, lighting or the product's look (those are added separately). No Thai, no names, no quotes of dialogue.
 Return ONLY JSON: {"shots":[{"key":"","action":""}]}`;
     let o;
@@ -1553,6 +1555,8 @@ ${draft ? `ร่างที่ผู้เขียนพิมพ์ไว้
     const scenes = Math.max(0, Math.min(8, Number(b.scenes) || 0));
     const len = ['short', 'medium', 'long'].includes(b.len) ? b.len : 'medium';
     const narr = !!b.narrator;
+    // โหมดเล่าเรื่อง (เช่น เรื่องผี): ไม่มีบทพูดตัวละคร ทุกบรรทัดเป็นเสียงบรรยาย · pov first = "ผม/ฉัน" เล่าเอง · third = คนนอกเล่า
+    const tell = b.mode === 'narrate'; const pov = b.pov === 'third' ? 'third' : 'first';
     // ต่อเรื่องเดิม: พล็อตก่อนหน้า + โครง EP เดิม + บทล่าสุด
     const pv = b.prev && typeof b.prev === 'object' ? b.prev : null;
     const startEp = Math.max(1, Math.min(500, Number(pv?.startEp) || 1));
@@ -1571,7 +1575,24 @@ ${last.join('\n') || '-'}
 `;
     }
     PLAN_USE.set(req.uid, { day, n: used + 1 });
-    const prompt = `คุณคือผู้กำกับและนักเขียนบทละครไทย แตกพล็อตเป็น Storyboard สำหรับทำคลิปละคร (เสียงพากย์ ElevenLabs)
+    const prompt = tell ? `คุณคือนักเล่าเรื่องและผู้กำกับคลิปเล่าเรื่องไทย (สไตล์เรื่องเล่าสยองขวัญ/ลี้ลับ) แตกพล็อตเป็น Storyboard สำหรับคลิปเล่าเรื่อง "ไม่มีบทพูดตัวละคร" มีแต่เสียงผู้เล่า (เสียงพากย์ ElevenLabs v3)
+${recap}พล็อต${recap ? 'ช่วงใหม่ (ต่อจากด้านบน)' : ''}:
+${plot}
+ตัวละครที่ปรากฏในภาพ (ใช้ชื่อตามนี้เป๊ะๆ):
+${cast.length ? cast.map((c) => `- ${c.name}: ${c.detail || '-'}`).join('\n') : '- (ยังไม่กำหนด ให้สร้างเท่าที่จำเป็น ไม่เกิน 4 ตัว)'}
+จำนวน EP: ${eps} · ฉากต่อ EP: ${scenes || '3-5 ตามความเหมาะสม'} · ความยาว: ${{ short: 'สั้น ฉากย่อยละ 2-3 บรรทัด', medium: 'กลาง ฉากย่อยละ 3-5 บรรทัด', long: 'ยาว ฉากย่อยละ 5-8 บรรทัด' }[len]}
+มุมเล่า: ${pov === 'first' ? 'บุรุษที่ 1 ผู้เล่าเป็นคนในเหตุการณ์ ใช้ "ผม" เล่าประสบการณ์ตัวเอง (ห้ามมีบทพูดของคนอื่น ถ้าจำเป็นให้เล่าว่าเขาพูดอะไรแทน)' : 'บุรุษที่ 3 ผู้เล่าเป็นคนนอก เล่าเหตุการณ์ของตัวละคร'}
+กติกา:
+- ทุกบรรทัด speaker = "บรรยาย" เท่านั้น ห้ามมีบทพูดตัวละคร
+- ภาษาเล่าเรื่องไทยฟังลื่น ชวนขนลุก จังหวะช้า-เร็วสลับ ประโยคสั้นตอนลุ้น แต่ละบรรทัดไม่เกิน 140 ตัวอักษร
+- tone = วิธีเล่าภาษาไทยสั้นๆ เช่น กระซิบ ลึกลับ เบาลง ตื่นตระหนก ถอนหายใจ กลัว (ใช้ทำแท็กเสียง) หรือว่าง
+- see = ชื่อตัวละครที่ควรเห็นในภาพของบรรทัดนั้น (0-2 คน) · ว่าง = ภาพบรรยากาศ/สิ่งของ/สถานที่
+- sfx = เสียงเฉพาะจุดของบรรทัดนั้นเป็นภาษาอังกฤษสั้นๆ ที่ควรได้ยินตรงกับภาพ เช่น "old wooden door creaks open slowly" หรือว่าง (ใส่เฉพาะจุดสำคัญ ไม่ต้องทุกบรรทัด ห้ามเสียงพูด)
+- แต่ละฉากย่อยมี amb = เสียงบรรยากาศพื้นหลังของสถานที่ภาษาอังกฤษ เช่น "heavy rain on a tin roof, distant thunder, crickets" (ไม่มีเสียงพูด ไม่มีดนตรี)
+- แต่ละฉากแบ่งเป็นฉากย่อย 2-4 ช่วง · title ฉากย่อย = สรุปเหตุการณ์สั้นๆ ภาษาไทย
+- EP จบแบบค้างให้อยากดูต่อ
+ตอบเป็น JSON เท่านั้น:
+{"cast":[{"name":"","detail":""}],"eps":[{"title":"EP 1 ชื่อตอน","scenes":[{"title":"ฉาก 1 สถานที่/เหตุการณ์","subs":[{"title":"ฉากย่อย 1 สรุปเหตุการณ์","amb":"","lines":[{"speaker":"บรรยาย","tone":"","text":"","see":[],"sfx":""}]}]}]}]}` : `คุณคือผู้กำกับและนักเขียนบทละครไทย แตกพล็อตเป็น Storyboard สำหรับทำคลิปละคร (เสียงพากย์ ElevenLabs)
 ${recap}พล็อต${recap ? 'ช่วงใหม่ (ต่อจากด้านบน)' : ''}:
 ${plot}
 ตัวละคร (ใช้ชื่อตามนี้เป๊ะๆ ห้ามแปลงชื่อ):
@@ -1594,8 +1615,10 @@ ${narr ? 'มีผู้บรรยายได้ (speaker = "บรรยา
     const out = {
       cast: A(o.cast).slice(0, 12).map((c) => ({ name: clean(c?.name, 40), detail: clean(c?.detail, 300) })).filter((c) => c.name),
       eps: A(o.eps).slice(0, 5).map((E, ei) => ({ title: clean(E?.title, 60) || `EP ${ei + 1}`, scenes: A(E?.scenes).slice(0, 10).map((S, si) => ({ title: clean(S?.title, 80) || `ฉาก ${si + 1}`,
-        subs: A(S?.subs).slice(0, 8).map((B, bi) => ({ title: clean(B?.title, 60) || `ฉากย่อย ${bi + 1}`, note: '',
-          lines: A(B?.lines).slice(0, 12).map((L) => ({ speaker: clean(L?.speaker, 40), tone: clean(L?.tone, 60), text: clean(L?.text, 300) })).filter((L) => L.text) })) })) })),
+        subs: A(S?.subs).slice(0, 8).map((B, bi) => ({ title: clean(B?.title, 60) || `ฉากย่อย ${bi + 1}`, note: '', amb: clean(String(B?.amb ?? '').replace(/[฀-๿]+/g, ' '), 200),
+          lines: A(B?.lines).slice(0, 12).map((L) => ({ speaker: tell ? 'บรรยาย' : clean(L?.speaker, 40), tone: clean(L?.tone, 60), text: clean(L?.text, 300),
+            see: A(L?.see).slice(0, 2).map((x) => clean(x, 40)).filter(Boolean), sfx: clean(String(L?.sfx ?? '').replace(/[฀-๿]+/g, ' '), 160) })).filter((L) => L.text) })) })) })),
+      mode: tell ? 'narrate' : 'drama', pov,
     };
     if (!out.eps.length) { PLAN_USE.set(req.uid, { day, n: used }); return res.status(502).json({ error: 'AI ตอบไม่ครบ ลองใหม่อีกครั้ง' }); }
     res.json({ plan: out, left: LIM - used - 1 });

@@ -20,6 +20,7 @@ import { registerScriptVoice } from './scriptvoice.mjs';
 import { registerComfy } from './comfy.mjs';
 import { registerDrama } from './drama.mjs';
 import { registerAssemble } from './assemble.mjs';
+import { registerTrend } from './trend.mjs';
 import { registerFlow } from './flow.mjs';
 import { registerAvatarReview } from './avatar.mjs';
 import { probe as probeVideo } from './video.mjs';
@@ -432,6 +433,7 @@ registerScriptVoice(app, { q, auth, wrap, log, DATA_DIR });
 const studioNotify = (uid, t) => chat.notifyLine(uid, t); // แจ้ง LINE (ตามการตั้งค่าแจ้งเตือนของผู้ใช้)
 const assemble = registerAssemble(app, { q, auth, wrap, log, DATA_DIR, drama, notify: studioNotify, link: `${PUBLIC_URL}/#prompts?tab=board` }); drama.setAssemble?.(assemble);
 const comfy = registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemble, notify: studioNotify, link: `${PUBLIC_URL}/#prompts?tab=board` });
+registerTrend(app, { q, auth, wrap, log, DATA_DIR, drama, comfy, notify: studioNotify, link: `${PUBLIC_URL}/#prompts?tab=trend` });
 registerAvatarReview(app, { q, auth, wrap, log, DATA_DIR, comfy, drama });
 registerFlow(app, { q, auth, wrap, log, notify: (uid, t) => chat.notifyLine(uid, t) });
 const create = registerCreate(app, { q, pool, auth, wrap, log, DATA_DIR, me, rand, pubUrl: social.pubUrl, films, hooks: extras.hooks });

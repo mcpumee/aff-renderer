@@ -447,7 +447,7 @@ function psItems(r) {
 }
 // เมนู Studio: แถวเดียว เลื่อนซ้าย-ขวา ติดใต้แถบบน · เรียงตามลำดับงาน
 const PS_TABS = (cur) => {
-  const tabs = [...(SCV?.admin ? [['board', 'บอร์ดผลิต', '#prompts?tab=board']] : []), ['scene', 'สร้างฉาก', '#prompts?tab=scene'], ['char', 'สร้างตัวละคร', '#prompts?tab=char'], ...(SCV?.admin ? [['prop', 'สร้างสินค้า', '#prompts?tab=prop'], ['img', 'สร้างภาพ', '#prompts?tab=img'], ['avatar', 'รีวิวอวตาร', '#prompts?tab=avatar']] : []), ['script', 'บทละคร', '#prompts?tab=script'], ['story', 'เขียนเรื่อง', '#prompts?tab=story'], ['lib', 'โฟลเดอร์', '#prompts?tab=lib'], ...(SCV?.admin ? [['comfy', 'ComfyUI', '#prompts?tab=comfy']] : [])];
+  const tabs = [...(SCV?.admin ? [['board', 'บอร์ดผลิต', '#prompts?tab=board']] : []), ['scene', 'สร้างฉาก', '#prompts?tab=scene'], ['char', 'สร้างตัวละคร', '#prompts?tab=char'], ...(SCV?.admin ? [['prop', 'สร้างสินค้า', '#prompts?tab=prop'], ['img', 'สร้างภาพ', '#prompts?tab=img'], ['avatar', 'รีวิวอวตาร', '#prompts?tab=avatar'], ['trend', '🕺 คลิปเทรนด์', '#prompts?tab=trend']] : []), ['script', 'บทละคร', '#prompts?tab=script'], ['story', 'เขียนเรื่อง', '#prompts?tab=story'], ['lib', 'โฟลเดอร์', '#prompts?tab=lib'], ...(SCV?.admin ? [['comfy', 'ComfyUI', '#prompts?tab=comfy']] : [])];
   setTimeout(() => { const a = document.querySelector('.ps-nav [aria-current="page"]'); const n = a?.parentElement; if (a && n) n.scrollLeft = a.offsetLeft - (n.clientWidth - a.offsetWidth) / 2; }, 0);
   return `<nav class="ps-nav" aria-label="เมนู Studio">${tabs.map(([k, l, h]) => `<a href="${h}"${cur === k ? ' aria-current="page"' : ''}>${l}</a>`).join('')}</nav>`;
 };
@@ -1559,7 +1559,7 @@ function drawComfy() {
       ${CF.wfs.map((x) => `<div class="card" style="padding:10px;gap:6px;background:var(--s2)${x.id === CF.sel ? ';outline:2px solid var(--accent, #c8f031)' : ''}">
         <div class="row between" style="gap:6px"><b style="font-size:14px">${esc(x.name)}${c.lipsync === x.id ? ' ⭐' : ''}${c.motion === x.id ? ' 🌫️' : ''}${c.sfx === x.id ? ' 🔉' : ''}</b><span class="muted" style="font-size:12px">${x.inputs.length} ช่อง</span></div>
         <span class="muted" style="font-size:12px">${[...new Set(x.inputs.map((i) => cfKind[i.kind]))].join(' · ') || 'ไม่มีช่องให้กรอก (รันตามไฟล์)'}</span>
-        <div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn sm" data-cfsel="${x.id}">▶ ใช้ส่งงาน</button><button type="button" class="btn ghost sm" data-cflip="${x.id}">${c.lipsync === x.id ? '⭐ คลิปพูด (ค่าเริ่มต้น)' : 'ตั้งเป็น workflow คลิปพูด'}</button>${x.inputs.some((i) => i.kind === 'image') && x.inputs.some((i) => i.kind === 'text') ? `<button type="button" class="btn ghost sm" data-cfrole="motion|${x.id}">${c.motion === x.id ? '🌫️ ภาพเคลื่อนไหวบรรยาย (ใช้อยู่)' : 'ตั้งเป็นภาพเคลื่อนไหว (บรรยาย)'}</button>` : ''}${x.inputs.some((i) => i.kind === 'video' || i.kind === 'file') ? `<button type="button" class="btn ghost sm" data-cfrole="sfx|${x.id}">${c.sfx === x.id ? '🔉 เสียงเฉพาะจุด (ใช้อยู่)' : 'ตั้งเป็นเสียงเฉพาะจุด (MMAudio)'}</button>` : ''}<button type="button" class="btn ghost sm" data-cfdel="${x.id}">ลบ</button></div></div>`).join('')}
+        <div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn sm" data-cfsel="${x.id}">▶ ใช้ส่งงาน</button><button type="button" class="btn ghost sm" data-cflip="${x.id}">${c.lipsync === x.id ? '⭐ คลิปพูด (ค่าเริ่มต้น)' : 'ตั้งเป็น workflow คลิปพูด'}</button>${x.inputs.some((i) => i.kind === 'image') && x.inputs.some((i) => i.kind === 'text') ? `<button type="button" class="btn ghost sm" data-cfrole="motion|${x.id}">${c.motion === x.id ? '🌫️ ภาพเคลื่อนไหวบรรยาย (ใช้อยู่)' : 'ตั้งเป็นภาพเคลื่อนไหว (บรรยาย)'}</button>` : ''}${x.inputs.some((i) => i.kind === 'image') && x.inputs.some((i) => i.kind === 'video' || i.kind === 'file') ? [['tdance', '🕺 เต้นตาม (Wan Animate 2)'], ['treplace', '🔁 แทนคนในคลิป (Animate Mix)']].map(([k, l]) => `<button type="button" class="btn ghost sm" data-cfrole="${k}|${x.id}">${c[k] === x.id ? `${l} ✓` : `ตั้งเป็น ${l}`}</button>`).join('') : ''}${x.inputs.some((i) => i.kind === 'image') && x.inputs.some((i) => i.kind === 'audio') ? `<button type="button" class="btn ghost sm" data-cfrole="tmusic|${x.id}">${c.tmusic === x.id ? '💃 เต้นจากเพลง (Wan Dancer) ✓' : 'ตั้งเป็น 💃 เต้นจากเพลง (Wan Dancer)'}</button>` : ''}${x.inputs.some((i) => i.kind === 'video' || i.kind === 'file') ? `<button type="button" class="btn ghost sm" data-cfrole="sfx|${x.id}">${c.sfx === x.id ? '🔉 เสียงเฉพาะจุด (ใช้อยู่)' : 'ตั้งเป็นเสียงเฉพาะจุด (MMAudio)'}</button>` : ''}<button type="button" class="btn ghost sm" data-cfdel="${x.id}">ลบ</button></div></div>`).join('')}
     </section></details>
     ${W ? `<details class="cf-fold"><summary><b>ส่งงานเองจาก workflow</b><span>${esc(W.name)}</span></summary><section class="card" style="gap:8px" id="cfform">
       ${W.inputs.map((i, k) => `<label class="f" style="font-size:13px">${cfKind[i.kind]} · ${esc(i.title)} <span class="muted">(${esc(i.input)})</span>
@@ -1599,7 +1599,7 @@ function CF_REST(W, c, sure) {
     try { const x = await api('api/comfy/workflows', { method: 'POST', body: fd }); toast(`เพิ่ม workflow แล้ว · พบ ${x.inputs.length} ช่อง`); CF.sel = x.id; await comfyView(); } catch (x) { toast(x.message); } };
   app.querySelectorAll('[data-cfsel]').forEach((b) => b.onclick = () => { CF.sel = b.dataset.cfsel; drawComfy(); setTimeout(() => $('#cfform')?.scrollIntoView({ behavior: 'smooth' }), 50); });
   app.querySelectorAll('[data-cfrole]').forEach((b) => b.onclick = async () => { const [k, id0] = b.dataset.cfrole.split('|'); const id = c[k] === id0 ? '' : id0;
-    try { await api('api/comfy/config', { method: 'PUT', body: { [k]: id } }); c[k] = id; drawComfy(); toast(id ? (k === 'motion' ? 'ตั้งเป็นภาพเคลื่อนไหวของบรรทัดบรรยายแล้ว (โหมดเล่าเรื่อง)' : 'ตั้งเป็นเสียงเฉพาะจุดแล้ว (ใช้กับบรรทัดที่ใส่ 🔉)') : 'ยกเลิกแล้ว'); } catch (e) { toast(e.message); } });
+    try { await api('api/comfy/config', { method: 'PUT', body: { [k]: id } }); c[k] = id; drawComfy(); toast(id ? ({ motion: 'ตั้งเป็นภาพเคลื่อนไหวของบรรทัดบรรยายแล้ว (โหมดเล่าเรื่อง)', sfx: 'ตั้งเป็นเสียงเฉพาะจุดแล้ว (ใช้กับบรรทัดที่ใส่ 🔉)' }[k] || 'ตั้งแล้ว · ใช้ในแท็บ 🕺 คลิปเทรนด์') : 'ยกเลิกแล้ว'); } catch (e) { toast(e.message); } });
   app.querySelectorAll('[data-cflip]').forEach((b) => b.onclick = async () => { const id = c.lipsync === b.dataset.cflip ? '' : b.dataset.cflip; try { await api('api/comfy/config', { method: 'PUT', body: { lipsync: id } }); c.lipsync = id; drawComfy(); toast(id ? 'ตั้งเป็น workflow คลิปพูดแล้ว (ใช้กับปุ่ม 🎬 ในบทละคร)' : 'ยกเลิกแล้ว'); } catch (e) { toast(e.message); } });
   app.querySelectorAll('[data-cfdel]').forEach((b) => b.onclick = async () => { if (!sure(b, 'แตะอีกครั้งเพื่อลบ')) return; try { await api(`api/comfy/workflows/${b.dataset.cfdel}`, { method: 'DELETE' }); await comfyView(); } catch (e) { toast(e.message); } });
   const run = $('#cfrun'); if (run) run.onclick = async () => {
@@ -2296,6 +2296,84 @@ function drawAvr() {
   one('[data-avfin]', (b) => b.onclick = async () => { b.disabled = true; try { upd((await api(`api/avr/${b.dataset.avfin}/finish`, { method: 'POST' })).item); toast('กำลังต่อคลิป · ใช้เวลาสักครู่'); drawAvr(); avrPoll(); } catch (x) { toast(x.message); b.disabled = false; } });
   one('[data-avdel]', (b) => b.onclick = async () => { if (!avSure(b, 'แตะอีกครั้งเพื่อลบ')) return; try { await api(`api/avr/${b.dataset.avdel}`, { method: 'DELETE' }); AVR.d.items = AVR.d.items.filter((x) => x.id !== b.dataset.avdel); drawAvr(); } catch (x) { toast(x.message); } });
 }
+// ===== 🕺 คลิปเทรนด์: ตัวละครเต้นตามมีม / ลิปซิงก์เสียงเทรนด์ (โพสต์แยก) =====
+const TR = { src: null, mode: 'dance', chars: [], start: 0, end: 0, prompt: '', title: '', every: 4, cuts: '', busy: false, setup: null, items: [], poll: 0 };
+const TR_ST = { waiting: 'รอเปิด pod', queued: 'รอคิว', running: 'กำลังทำ', making: 'กำลังประกอบคลิป', done: 'เสร็จแล้ว', error: 'ไม่สำเร็จ' };
+async function trendView() {
+  await scVoiceInit();
+  if (!SCV?.admin) { app.innerHTML = `${topbar('Prompt Studio', 'home')}<main>${PS_TABS('trend')}<section class="card"><b>เฉพาะแอดมิน</b></section></main>${nav('profile')}`; return; }
+  app.innerHTML = `${topbar('Prompt Studio', 'home')}<main>${PS_TABS('trend')}${LOAD()}</main>${nav('profile')}`;
+  const [s, l] = await Promise.all([api('api/trend/setup'), api('api/trend')]); TR.setup = s; TR.items = l.items;
+  drawTrend(); trendPoll();
+}
+function trendPoll() {
+  clearTimeout(TR.poll);
+  if (!TR.items.some((x) => !['done', 'error'].includes(x.status))) return;
+  TR.poll = setTimeout(async () => { if (!location.hash.includes('tab=trend')) return; try { TR.items = (await api('api/trend')).items; drawTrend(true); } catch {} trendPoll(); }, 8000);
+}
+function drawTrend(keep = false) {
+  if (!location.hash.includes('tab=trend')) return;
+  const S = TR.setup; const r = S.roles[TR.mode]; const src = TR.src; const duo = TR.chars.length === 2;
+  const cap = r?.cap || 10; const len = src ? Math.max(0, (TR.end || src.dur) - TR.start) : 0;
+  const sec = (v) => `${Math.round(v * 10) / 10} วิ`;
+  const form = `<section class="card" style="gap:10px"><b>1) คลิปต้นฉบับ</b>
+      ${src ? `<div class="row" style="gap:10px;align-items:flex-start"><img src="${src.thumb}" alt="" style="width:84px;border-radius:10px"><div style="display:flex;flex-direction:column;gap:4px;font-size:14px"><span>ยาว ${sec(src.dur)}${src.audio ? ' · มีเสียง' : ' · ไม่มีเสียง'}</span><button type="button" class="linkbtn" id="trclr">เปลี่ยนคลิป</button></div></div>
+        <video src="api/trend/src/${src.id}.mp4" controls playsinline style="width:100%;max-height:320px;border-radius:12px;background:#000" id="trvid"></video>
+        <div class="grid2"><label class="f">เริ่มวินาทีที่<input type="number" inputmode="decimal" step="0.1" min="0" id="trs" value="${TR.start}"></label><label class="f">ถึงวินาทีที่<input type="number" inputmode="decimal" step="0.1" min="0" id="tre" value="${TR.end || src.dur}"></label></div>
+        <button type="button" class="linkbtn" id="trnow" style="align-self:flex-start">ใช้เวลาที่หยุดคลิปไว้เป็นจุดเริ่ม</button>`
+      : `<label class="f">วางลิงก์ TikTok / IG / FB / YouTube<input type="url" id="trurl" placeholder="https://www.tiktok.com/@.../video/..."></label>
+        <button type="button" class="btn dark sm" id="trlink" ${TR.busy ? 'disabled' : ''}>${TR.busy === 'link' ? 'กำลังดึงคลิป…' : 'ดึงคลิปจากลิงก์'}</button>${S.sc ? '' : '<span class="muted" style="font-size:12px">ยังไม่ได้ตั้งคีย์ ScrapeCreators · ใช้อัปไฟล์แทน</span>'}
+        <label class="btn sm" style="text-align:center">${TR.busy === 'up' ? 'กำลังอัป…' : '📁 อัปไฟล์คลิป'}<input type="file" id="trfile" accept="video/*" hidden></label>`}</section>
+    <section class="card" style="gap:10px"><b>2) แบบคลิป</b>
+      <div class="chips">${Object.entries(S.modes).map(([k, l]) => `<button type="button" class="chip" data-trm="${k}" aria-pressed="${TR.mode === k}">${l}${S.roles[k] ? '' : ' ⚠️'}</button>`).join('')}</div>
+      <span class="muted" style="font-size:12px">${{ dance: 'ตัวละครเต้นตามท่าในคลิป (Wan Animate 2) · 2 ตัว = เต้นคู่ซ้าย-ขวา', replace: 'เอาตัวละครไปแทนคนในคลิป ฉากหลังเดิม (Wan 2.2 Animate Mix) · ทีละ 1 ตัว', lipsync: 'ตัวละครร้อง/พูดตามเสียงในคลิป (InfiniteTalk) · 2 ตัว = สลับกันร้อง', music: 'ตัวละครเต้นตามจังหวะเพลงในคลิป ท่าใหม่ (Wan Dancer) · 2 ตัว = ซ้าย-ขวา' }[TR.mode]}</span>
+      ${r ? `<span style="font-size:13px">workflow: <b>${esc(r.name)}</b> · ยาวสุด ${sec(cap)}${TR.mode === 'lipsync' && duo ? ' ต่อช่วง (รวมได้ถึง 60 วิ)' : ''}</span>` : `<span class="cal-warn">ยังไม่ได้ตั้ง workflow "${S.modes[TR.mode]}" · ไปตั้งที่แท็บ ComfyUI</span>`}
+      ${src && len > (TR.mode === 'lipsync' && duo ? 60 : cap) + 0.05 ? `<span class="cal-warn">ช่วงที่เลือกยาว ${sec(len)} เกินที่ทำได้ · ระบบจะตัดเหลือ ${sec(TR.mode === 'lipsync' && duo ? 60 : cap)}</span>` : ''}</section>
+    <section class="card" style="gap:10px"><b>3) ตัวละคร (เลือก 1–2 ตัว)</b>
+      ${S.chars.length ? `<div class="tr-chars">${S.chars.map((c) => `<button type="button" class="tr-ch" data-trc="${c.slug}" aria-pressed="${TR.chars.includes(c.slug)}"><img src="${c.img}" alt="" loading="lazy"><span>${esc(c.name)}</span>${c.full ? '' : '<small>ไม่มีภาพเต็มตัว</small>'}</button>`).join('')}</div>` : '<span class="muted">ยังไม่มีตัวละครในคลัง · <a href="#prompts?tab=img">สร้างภาพตัวละคร</a></span>'}
+      ${TR.mode === 'lipsync' && duo ? `<div class="grid2"><label class="f">สลับคนร้องทุก (วิ)<input type="number" inputmode="decimal" step="0.5" min="1.5" id="trevery" value="${TR.every}"></label><label class="f">หรือระบุจุดสลับ (วิ)<input type="text" id="trcuts" value="${esc(TR.cuts)}" placeholder="เช่น 3.2, 6.8, 10"></label></div>
+        <span class="muted" style="font-size:12px">ตัวแรกที่เลือกร้องก่อน แล้วสลับกันไปเรื่อยๆ</span>` : ''}</section>
+    <section class="card" style="gap:10px"><b>4) รายละเอียด (ไม่บังคับ)</b>
+      <label class="f">ชื่อคลิป<input type="text" id="trtitle" maxlength="80" value="${esc(TR.title)}" placeholder="เช่น Boy เต้นตามเพลงฮิต"></label>
+      ${TR.mode === 'lipsync' ? '' : `<label class="f">ฉาก/บรรยากาศ (อังกฤษ)<input type="text" id="trprompt" maxlength="600" value="${esc(TR.prompt)}" placeholder="เช่น dancing on a rooftop at sunset, city lights"></label>`}
+      <button type="button" class="btn" id="trgo" ${src && TR.chars.length && r && !TR.busy ? '' : 'disabled'}>${TR.busy === 'go' ? 'กำลังส่ง…' : `🚀 ส่งทำบน pod${TR.chars.length ? ` (${TR.chars.length} ตัว)` : ''}`}</button>
+      <span class="muted" style="font-size:12px">ได้ 2 ไฟล์: แบบไม่มีเพลง (ไว้โพสต์ แล้วกดใส่เสียงเทรนด์ในแอป TikTok/IG กันโดนเคลม) + แบบมีเสียงต้นฉบับ (ไว้ดูจังหวะ)</span></section>`;
+  const list = TR.items.length ? TR.items.map((it) => `<article class="card" style="gap:8px"><div class="row" style="gap:10px;align-items:flex-start"><img src="${it.thumb}" alt="" style="width:64px;border-radius:8px">
+      <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:3px"><b style="font-size:14px">${esc(it.title)}</b><span class="muted" style="font-size:12px">${esc(it.modeLabel)} · ${Math.round(it.dur * 10) / 10} วิ · ${it.chars.map((c) => esc(c.name)).join(' & ')}</span>
+      <span class="badge ${it.status === 'done' ? 'b-ok' : it.status === 'error' ? 'b-warn' : 'b-lime'}" style="align-self:flex-start">${TR_ST[it.status] || it.status}${!['done', 'error'].includes(it.status) ? ` ${it.parts.filter((p) => p.status === 'done').length}/${it.parts.length}` : ''}</span></div>
+      <button type="button" class="linkbtn" data-trdel="${it.id}" aria-label="ลบ ${esc(it.title)}">ลบ</button></div>
+      ${it.err ? `<span class="cal-warn">${esc(it.err)}</span>` : ''}
+      ${it.status === 'done' ? `<video src="api/trend/${it.id}/file/${it.out?.audio ? 'audio' : 'silent'}.mp4" controls playsinline style="width:100%;max-height:420px;border-radius:12px;background:#000"></video>
+        <div class="row" style="gap:6px;flex-wrap:wrap"><a class="btn sm" href="api/trend/${it.id}/file/silent.mp4?dl=1">⬇️ ไม่มีเพลง (โพสต์)</a>${it.out?.audio ? `<a class="btn dark sm" href="api/trend/${it.id}/file/audio.mp4?dl=1">⬇️ มีเสียงต้นฉบับ</a>` : ''}<button type="button" class="btn dark sm" data-trcp="${it.id}">📋 แคปชั่น</button></div>
+        ${it.planned ? `<span class="muted" style="font-size:12px">✅ อยู่ในแผนโพสต์: ${esc(it.planned.series)} · ${esc(it.planned.ep)}</span>` : `<details class="card" style="padding:10px;background:var(--s2)"><summary><b>📅 ใส่แผนโพสต์</b></summary>
+          <div class="chips" data-trpl="${it.id}">${[['tiktok', 'TikTok'], ['ig', 'IG Reels'], ['fb', 'FB Reels'], ['yts', 'YT Shorts'], ['fbgroup', 'FB กลุ่ม']].map(([k, l]) => `<button type="button" class="chip" data-p="${k}" aria-pressed="${['tiktok', 'ig'].includes(k)}">${l}</button>`).join('')}</div>
+          <div class="grid2"><label class="f">วัน<input type="date" data-trd="${it.id}" value="${ppToday()}"></label><label class="f">เวลา<input type="time" data-trt="${it.id}" value="18:00"></label></div>
+          <label class="f">ซีรีส์<input type="text" data-trse="${it.id}" value="${esc(it.chars.length ? 'Gen X or Z · เทรนด์' : 'คลิปเทรนด์')}"></label>
+          <button type="button" class="btn sm" data-trplan="${it.id}">เพิ่มเข้าแผน</button></details>`}` : ''}</article>`).join('') : '<p class="muted">ยังไม่มีคลิปเทรนด์</p>';
+  const y = keep ? window.scrollY : 0;
+  app.innerHTML = `${topbar('Prompt Studio', 'home')}<main>${PS_TABS('trend')}<h2>🕺 คลิปเทรนด์</h2>${form}<h2>งานของฉัน</h2>${list}</main>${nav('profile')}`;
+  if (keep) window.scrollTo(0, y);
+  const re = () => drawTrend(true);
+  const sv = () => { const g = (id) => $(`#${id}`); if (g('trs')) TR.start = Math.max(0, Number(g('trs').value) || 0); if (g('tre')) TR.end = Number(g('tre').value) || 0; if (g('trtitle')) TR.title = g('trtitle').value; if (g('trprompt')) TR.prompt = g('trprompt').value; if (g('trevery')) TR.every = Number(g('trevery').value) || 4; if (g('trcuts')) TR.cuts = g('trcuts').value; };
+  app.querySelectorAll('input').forEach((i) => { if (!i.type || ['text', 'number', 'url'].includes(i.type)) i.addEventListener('change', sv); });
+  const got = (s) => { TR.src = s; TR.start = 0; TR.end = Math.min(s.dur, (TR.setup.roles[TR.mode]?.cap || 10)); TR.busy = false; re(); };
+  const fi = $('#trfile'); if (fi) fi.onchange = async () => { const f = fi.files[0]; if (!f) return; TR.busy = 'up'; re(); const fd = new FormData(); fd.append('file', f); try { got(await api('api/trend/source', { method: 'POST', body: fd })); } catch (e) { TR.busy = false; toast(e.message); re(); } };
+  const lk = $('#trlink'); if (lk) lk.onclick = async () => { const u = $('#trurl').value.trim(); if (!u) return toast('วางลิงก์ก่อน'); TR.busy = 'link'; re(); try { got(await api('api/trend/source', { method: 'POST', body: { url: u } })); } catch (e) { TR.busy = false; toast(e.message); re(); } };
+  const cl = $('#trclr'); if (cl) cl.onclick = () => { TR.src = null; re(); };
+  const nw = $('#trnow'); if (nw) nw.onclick = () => { const v = $('#trvid'); if (!v) return; const len = Math.max(0.5, (TR.end || TR.src.dur) - TR.start); TR.start = Math.round(v.currentTime * 10) / 10; TR.end = Math.min(TR.src.dur, Math.round((TR.start + len) * 10) / 10); re(); };
+  app.querySelectorAll('[data-trm]').forEach((b) => b.onclick = () => { sv(); TR.mode = b.dataset.trm; if (TR.mode === 'replace' && TR.chars.length > 1) TR.chars = TR.chars.slice(0, 1); re(); });
+  app.querySelectorAll('[data-trc]').forEach((b) => b.onclick = () => { sv(); const s = b.dataset.trc; if (TR.chars.includes(s)) TR.chars = TR.chars.filter((x) => x !== s); else { if (TR.chars.length >= (TR.mode === 'replace' ? 1 : 2)) TR.chars.shift(); TR.chars.push(s); } re(); });
+  const go1 = $('#trgo'); if (go1) go1.onclick = async () => { sv(); TR.busy = 'go'; re();
+    try { const r = await api('api/trend', { method: 'POST', body: { srcId: TR.src.id, mode: TR.mode, chars: TR.chars, start: TR.start, end: TR.end, title: TR.title, prompt: TR.prompt, every: TR.every, cuts: TR.cuts } });
+      TR.items = [r.item, ...TR.items]; TR.title = ''; toast(r.warn?.length ? r.warn.join(' · ') : 'ส่งทำบน pod แล้ว · เสร็จแล้วแจ้ง LINE'); trendPoll(); } catch (e) { toast(e.message); }
+    TR.busy = false; re(); };
+  app.querySelectorAll('[data-trdel]').forEach((b) => b.onclick = async () => { if (!confirm('ลบคลิปนี้?')) return; try { await api(`api/trend/${b.dataset.trdel}`, { method: 'DELETE' }); TR.items = TR.items.filter((x) => x.id !== b.dataset.trdel); re(); } catch (e) { toast(e.message); } });
+  app.querySelectorAll('[data-trcp]').forEach((b) => b.onclick = () => { const it = TR.items.find((x) => x.id === b.dataset.trcp); copyTxt(`${it.caption}\n${it.tags.join(' ')}`); });
+  app.querySelectorAll('[data-trpl] [data-p]').forEach((b) => b.onclick = () => b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') === 'true' ? 'false' : 'true'));
+  app.querySelectorAll('[data-trplan]').forEach((b) => b.onclick = async () => { const id = b.dataset.trplan;
+    const body = { platforms: [...app.querySelectorAll(`[data-trpl="${id}"] [aria-pressed="true"]`)].map((x) => x.dataset.p), date: $(`[data-trd="${id}"]`).value, time: $(`[data-trt="${id}"]`).value, series: $(`[data-trse="${id}"]`).value };
+    try { const r = await api(`api/trend/${id}/plan`, { method: 'POST', body }); const it = TR.items.find((x) => x.id === id); it.planned = { series: body.series, ep: it.title }; toast(`เพิ่มเข้าแผนโพสต์ ${r.n} รายการ`); re(); } catch (e) { toast(e.message); } });
+}
 function promptsView(qs) {
   // โหลดสิทธิ์แอดมินก่อน เพื่อให้แท็บ 🖥️ ComfyUI ขึ้นตั้งแต่เปิด Prompt Studio
   if (!SCV) return scVoiceInit().then(() => promptsView(qs));
@@ -2307,6 +2385,7 @@ function promptsView(qs) {
   if (PS.tab === 'comfy') return comfyView().catch((e) => toast(e.message));
   if (PS.tab === 'img') return imgView().catch((e) => toast(e.message));
   if (PS.tab === 'avatar') return avrView().catch((e) => toast(e.message));
+  if (PS.tab === 'trend') return trendView().catch((e) => toast(e.message));
   if (PS.tab === 'prop') return propView(q).catch((e) => toast(e.message));
   if (PS.tab === 'script') return (q.get('id') ? scriptEdit(q.get('id'), q.get('ep'), q.get('sc'), q.get('sub')) : scriptList()).catch((e) => toast(e.message));
   if (PS.tab === 'char') { PS_TOCHAR = true; PS.tab = 'scene'; return go('avatars?from=prompts'); }

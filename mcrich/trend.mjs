@@ -1,0 +1,260 @@
+// 🕺 คลิปเทรนด์ (แอดมิน): ให้ตัวละครละครเต้นตามมีม / ลิปซิงก์เสียงเทรนด์ · ทำบน pod (ComfyUI) · ต่อ/ประกอบบนเซิร์ฟเวอร์ (ffmpeg)
+// คลิปต้นฉบับ: อัปไฟล์ หรือวางลิงก์ (TikTok/IG/FB/YouTube ผ่าน ScrapeCreators) → ตัดช่วง → เลือกตัวละคร 1–2 ตัว → เลือกแบบ
+// - dance  เต้นตาม (Wan Animate 2: ภาพตัวละคร + คลิปต้นฉบับ) · 2 ตัว = เต้นท่าเดียวกันคู่กัน (ซ้าย-ขวา)
+// - replace แทนคนในคลิป (Wan 2.2 Animate โหมด Mix) · ตัวเดียว
+// - lipsync ลิปซิงก์เสียงในคลิป (InfiniteTalk = workflow คลิปพูด) · 2 ตัว = สลับกันร้องตามจุดตัด
+// - music  เต้นจากเพลงในคลิป (Wan Dancer: ภาพ + เสียง) · 2 ตัว = ซ้าย-ขวา
+// ผลลัพธ์: คลิป 9:16 แบบมีเสียง (ไว้ดู/ตั้งจังหวะ) + แบบไม่มีเสียง (ไว้โพสต์แล้วใส่เสียงเทรนด์ในแอป กันโดนเคลมลิขสิทธิ์) · ใส่แผนโพสต์เป็นคลิปเดี่ยวได้
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import multer from 'multer';
+import { execFile } from 'node:child_process';
+
+const W = 720, H = 1280, FPS = 25;
+export const MODES = { dance: 'เต้นตาม', replace: 'แทนคนในคลิป', lipsync: 'ลิปซิงก์', music: 'เต้นจากเพลง' };
+const ROLE = { dance: 'tdance', replace: 'treplace', music: 'tmusic', lipsync: 'lipsync' };
+const SC_API = () => (process.env.SC_API_URL || 'https://api.scrapecreators.com').replace(/\/+$/, '');
+const SC_KEY = () => process.env.SCRAPECREATORS_API_KEY || '';
+const clean = (v, n) => String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
+const readJ = (f, d = null) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
+const writeJ = (f, o) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(`${f}.tmp`, JSON.stringify(o)); fs.renameSync(`${f}.tmp`, f); };
+const sh = (bin, args, timeout = 600000) => new Promise((ok, no) => execFile(bin, args, { timeout, maxBuffer: 8 << 20 }, (e, out, err) => (e ? no(new Error(String(err || e.message).trim().split('\n').slice(-2).join(' ').slice(0, 300))) : ok(String(out)))));
+const ff = (args, t) => sh('ffmpeg', ['-v', 'error', '-y', ...args], t);
+async function probe(f) {
+  const j = JSON.parse(await sh('ffprobe', ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type,width,height', '-of', 'json', f], 30000));
+  const v = (j.streams || []).find((s) => s.codec_type === 'video');
+  return { dur: Number(j.format?.duration) || 0, audio: (j.streams || []).some((s) => s.codec_type === 'audio'), video: !!v, w: v?.width || 0, h: v?.height || 0 };
+}
+const ENC = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', '-r', String(FPS), '-movflags', '+faststart'];
+const AENC = ['-c:a', 'aac', '-b:a', '160k', '-ar', '48000', '-ac', '2'];
+const FIT = (w, h) => `scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},setsar=1,fps=${FPS},format=yuv420p`;
+
+// ลิงก์คลิป → URL ไฟล์วิดีโอ (ScrapeCreators) · TikTok: ไม่มีลายน้ำก่อน
+const kindOf = (u) => { const h = (() => { try { return new URL(u).hostname; } catch { return ''; } })(); return /tiktok/.test(h) ? 'tiktok' : /instagram/.test(h) ? 'instagram' : /facebook|fb\.watch/.test(h) ? 'facebook' : /youtu/.test(h) ? 'youtube' : ''; };
+const SC_EP = { tiktok: '/v2/tiktok/video', instagram: '/v1/instagram/post', facebook: '/v1/facebook/post', youtube: '/v1/youtube/video' };
+const PREF = ['download_no_watermark_addr', 'video_url', 'playable_url_quality_hd', 'browser_native_hd_url', 'hd_url', 'playable_url', 'browser_native_sd_url', 'sd_url', 'download_url', 'play_addr', 'url'];
+export function findVideoUrl(o) {
+  const hits = [];
+  const walk = (x, key, depth) => {
+    if (!x || depth > 12) return;
+    if (typeof x === 'string') { if (/^https:\/\//.test(x) && (/\.mp4(\?|$)/i.test(x) || /video|play|download|mime_type=video/i.test(`${key} ${x}`)) && !/\.(jpe?g|png|webp|heic)(\?|$)/i.test(x)) hits.push({ key, x }); return; }
+    if (Array.isArray(x)) { for (const y of x) walk(y, key, depth + 1); return; }
+    if (typeof x === 'object') for (const [k, v] of Object.entries(x)) walk(v, /^url(_list)?$/.test(k) ? key : k, depth + 1);
+  };
+  walk(o, '', 0);
+  hits.sort((a, b) => (PREF.indexOf(a.key) < 0 ? 99 : PREF.indexOf(a.key)) - (PREF.indexOf(b.key) < 0 ? 99 : PREF.indexOf(b.key)));
+  return hits[0]?.x || '';
+}
+
+export function registerTrend(app, { q, auth, wrap, log, DATA_DIR, drama, comfy, notify = null, link = '' }) {
+  const ROOT = path.join(DATA_DIR, 'trend'); const SRC = path.join(ROOT, 'src'); const ITEMS = path.join(ROOT, 'items'); const TMP = path.join(ROOT, 'tmp');
+  for (const d of [SRC, ITEMS, TMP]) fs.mkdirSync(d, { recursive: true });
+  const up = multer({ dest: TMP, limits: { fileSize: 150 * 1024 * 1024, files: 1 } });
+  const admin = (fn) => wrap(async (req, res) => { if (!(await comfy.isAdmin(req.uid))) return res.status(403).json({ error: 'คลิปเทรนด์เปิดให้เฉพาะแอดมิน' }); return fn(req, res); });
+  const itemF = (id) => (/^[\w-]{6,30}$/.test(id || '') ? path.join(ITEMS, `${id}.json`) : null);
+  const getItem = (uid, id) => { const f = itemF(id); const it = f && readJ(f); return it && it.uid === Number(uid) ? it : null; };
+  const saveItem = (it) => writeJ(itemF(it.id), it);
+  const dirOf = (it) => path.join(ROOT, it.id);
+  const srcF = (id) => (/^[\w-]{6,30}$/.test(id || '') ? path.join(SRC, `${id}.mp4`) : null);
+
+  // คลิปต้นฉบับ → mp4 มาตรฐาน (h264 · ยาวไม่เกิน 3 นาที) + ภาพปก
+  async function keepSource(uid, file, from) {
+    const p = await probe(file).catch(() => null);
+    if (!p?.video) throw Object.assign(new Error('ไฟล์นี้ไม่ใช่วิดีโอ'), { status: 400 });
+    if (p.dur > 180) throw Object.assign(new Error('คลิปยาวเกิน 3 นาที ตัดให้สั้นลงก่อน'), { status: 400 });
+    const id = crypto.randomBytes(6).toString('hex'); const out = srcF(id);
+    await ff(['-i', file, '-vf', "scale='min(1080,iw)':-2", '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', ...(p.audio ? AENC : ['-an']), '-movflags', '+faststart', out]);
+    await ff(['-ss', String(Math.min(1, p.dur / 2)), '-i', out, '-frames:v', '1', '-vf', 'scale=360:-2', path.join(SRC, `${id}.jpg`)]).catch(() => {});
+    writeJ(path.join(SRC, `${id}.json`), { id, uid: Number(uid), from, at: Date.now(), dur: p.dur, audio: p.audio, w: p.w, h: p.h });
+    return { id, dur: Math.round(p.dur * 10) / 10, audio: p.audio, w: p.w, h: p.h, thumb: `api/trend/src/${id}.jpg` };
+  }
+  app.post('/api/trend/source', auth, up.single('file'), admin(async (req, res) => {
+    try {
+      if (req.file) { try { return res.json(await keepSource(req.uid, req.file.path, { kind: 'upload', name: clean(req.file.originalname, 80) })); } finally { fs.rm(req.file.path, { force: true }, () => {}); } }
+      const url = clean(req.body?.url, 500); const k = kindOf(url);
+      if (!/^https:\/\//.test(url) || !k) return res.status(400).json({ error: 'วางลิงก์ TikTok / Instagram / Facebook / YouTube หรืออัปไฟล์คลิป' });
+      if (!SC_KEY()) return res.status(503).json({ error: 'ยังไม่ได้ตั้งคีย์ ScrapeCreators · อัปไฟล์คลิปแทนได้' });
+      const r = await fetch(`${SC_API()}${SC_EP[k]}?${new URLSearchParams({ url, ...(k === 'tiktok' ? { trim: 'true' } : {}) })}`, { headers: { 'x-api-key': SC_KEY() }, signal: AbortSignal.timeout(60000) });
+      if (!r.ok) return res.status(502).json({ error: `ดึงข้อมูลคลิปไม่สำเร็จ (${r.status}) · ลองอัปไฟล์แทน` });
+      const j = await r.json(); const v = k === 'tiktok' ? (j?.aweme_detail?.video?.download_no_watermark_addr?.url_list?.[0] || (j?.aweme_detail?.video?.has_watermark === false ? j?.aweme_detail?.video?.play_addr?.url_list?.[0] : '') || findVideoUrl(j)) : findVideoUrl(j);
+      if (!v) return res.status(422).json({ error: 'ไม่พบไฟล์วิดีโอจากลิงก์นี้ (คลิปส่วนตัว/ถูกลบ?) · ลองอัปไฟล์แทน' });
+      const vr = await fetch(v, { headers: { 'user-agent': 'Mozilla/5.0', referer: k === 'tiktok' ? 'https://www.tiktok.com/' : '' }, signal: AbortSignal.timeout(180000) });
+      if (!vr.ok) return res.status(502).json({ error: `ดาวน์โหลดคลิปไม่สำเร็จ (${vr.status}) · ลองอัปไฟล์แทน` });
+      const len = Number(vr.headers.get('content-length') || 0); if (len > 150 * 1024 * 1024) return res.status(413).json({ error: 'คลิปใหญ่เกิน 150MB' });
+      const tmp = path.join(TMP, `dl_${crypto.randomBytes(5).toString('hex')}.mp4`); fs.writeFileSync(tmp, Buffer.from(await vr.arrayBuffer()));
+      try { res.json(await keepSource(req.uid, tmp, { kind: 'link', url, platform: k })); } finally { fs.rm(tmp, { force: true }, () => {}); }
+    } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+  }));
+  app.get('/api/trend/src/:f', auth, admin(async (req, res) => {
+    const m = /^([\w-]{6,30})\.(jpg|mp4)$/.exec(req.params.f || ''); const meta = m && readJ(path.join(SRC, `${m[1]}.json`));
+    if (!meta || Number(meta.uid) !== Number(req.uid)) return res.status(404).json({ error: 'ไม่พบไฟล์' });
+    res.sendFile(path.join(SRC, req.params.f));
+  }));
+
+  // ภาพตัวละคร: เต้น/เพลง ใช้ภาพเต็มตัว (frame=full) ก่อน · ลิปซิงก์ใช้ภาพครึ่งตัว/หน้าตรง
+  const charImg = (uid, slug, mode) => {
+    const m = (drama?.charList?.(uid) || []).find((x) => x.slug === slug); if (!m) return null;
+    const P = m.poses || []; const full = P.find((p) => p.frame === 'full' && p.view === 'front') || P.find((p) => p.frame === 'full');
+    const pick = mode === 'lipsync' ? (P.find((p) => p.id === m.main) || P.find((p) => p.view === 'front') || P[0]) : (full || P.find((p) => p.id === m.main) || P[0]);
+    const f = pick && drama.poseFor(uid, slug, pick.id); return f ? { ...f, full: pick.frame === 'full', name0: m.name || slug } : null;
+  };
+  // ความยาวสูงสุดที่ workflow ทำได้ (เฟรมใน workflow ÷ fps) · ไม่มีช่อง length = 10 วิ
+  const fpsOf = (api) => { for (const n of Object.values(api || {})) { const f = n?.inputs?.fps ?? n?.inputs?.frame_rate; if (/CreateVideo|VHS_VideoCombine/i.test(n?.class_type || '') && typeof f === 'number' && f > 0) return f; } return 16; };
+  const LEN_RE = /Animate|Dancer|ImageToVideo/i;
+  const capOf = (mode, w) => {
+    if (mode === 'lipsync') return 15;
+    let fr = 0; for (const n of Object.values(w?.api || {})) if (LEN_RE.test(n?.class_type || '') && typeof n.inputs?.length === 'number') fr = Math.max(fr, n.inputs.length);
+    return fr ? Math.max(2, Math.floor(((fr - 1) / fpsOf(w.api)) * 10) / 10) : mode === 'music' ? 15 : 10;
+  };
+  // ตั้งความยาวใน workflow ให้เท่าช่วงคลิป (4n+1 เฟรม) + จำกัดเฟรมที่โหลดจากวิดีโอ (VHS_LoadVideo)
+  const fitLen = (api, secs) => {
+    const fps = fpsOf(api); const fr = Math.ceil(Math.ceil(secs * fps) / 4) * 4 + 1;
+    for (const n of Object.values(api)) {
+      if (LEN_RE.test(n?.class_type || '') && typeof n.inputs?.length === 'number') n.inputs.length = Math.min(n.inputs.length, fr);
+      if (/VHS_LoadVideo/i.test(n?.class_type || '')) { if (typeof n.inputs.force_rate === 'number') n.inputs.force_rate = fps; if (typeof n.inputs.frame_load_cap === 'number') n.inputs.frame_load_cap = fr; }
+    }
+    return api;
+  };
+
+  app.get('/api/trend/setup', auth, admin(async (req, res) => {
+    const roles = Object.fromEntries(Object.entries(ROLE).map(([m, r]) => { const w = comfy.role(r); return [m, w ? { name: w.name, cap: capOf(m, w) } : null]; }));
+    const chars = (drama?.charList?.(req.uid) || []).map((m) => { const P = m.poses || []; const im = P.find((p) => p.frame === 'full') || P.find((p) => p.id === m.main) || P[0]; return { slug: m.slug, name: m.name || m.slug, full: P.some((p) => p.frame === 'full'), img: im ? `api/drama/chars/${m.slug}/${im.id}` : '' }; }).filter((c) => c.img);
+    res.json({ modes: MODES, roles, chars, sc: !!SC_KEY() });
+  }));
+
+  // สั่งทำคลิปเทรนด์
+  app.post('/api/trend', auth, admin(async (req, res) => {
+    const b = req.body || {}; const mode = MODES[b.mode] ? b.mode : '';
+    if (!mode) return res.status(400).json({ error: 'เลือกแบบคลิป' });
+    const sm = readJ(path.join(SRC, `${clean(b.srcId, 30)}.json`)); if (!sm || Number(sm.uid) !== Number(req.uid)) return res.status(404).json({ error: 'ไม่พบคลิปต้นฉบับ (อัปใหม่)' });
+    const w = comfy.role(ROLE[mode]); if (!w) return res.status(400).json({ error: `ยังไม่ได้ตั้ง workflow "${MODES[mode]}" ในหน้า ComfyUI` });
+    const want = (k) => w.inputs.find((x) => x.kind === k);
+    const vIn = want('video') || want('file'), iIn = want('image'), aIn = want('audio');
+    if (!iIn) return res.status(400).json({ error: 'workflow นี้ไม่มีช่อง Load Image' });
+    if (['dance', 'replace'].includes(mode) && !vIn) return res.status(400).json({ error: 'workflow นี้ไม่มีช่อง Load Video' });
+    if (['lipsync', 'music'].includes(mode) && !aIn) return res.status(400).json({ error: 'workflow นี้ไม่มีช่อง Load Audio' });
+    if (['lipsync', 'music'].includes(mode) && !sm.audio) return res.status(400).json({ error: 'คลิปต้นฉบับไม่มีเสียง' });
+    const slugs = [...new Set((Array.isArray(b.chars) ? b.chars : []).map((x) => clean(x, 20)).filter(Boolean))].slice(0, 2);
+    if (!slugs.length) return res.status(400).json({ error: 'เลือกตัวละครอย่างน้อย 1 ตัว' });
+    if (mode === 'replace' && slugs.length > 1) return res.status(400).json({ error: 'แบบ "แทนคนในคลิป" ทำได้ทีละ 1 ตัว · คู่ใช้แบบ "เต้นตาม"' });
+    const imgs = slugs.map((s) => charImg(req.uid, s, mode)); if (imgs.some((x) => !x)) return res.status(400).json({ error: 'ตัวละครที่เลือกยังไม่มีภาพในคลัง' });
+    const cap = capOf(mode, w);
+    const start = Math.max(0, Math.min(sm.dur - 0.5, Number(b.start) || 0)); let end = Math.min(sm.dur, Number(b.end) || sm.dur);
+    if (!(end > start + 0.5)) return res.status(400).json({ error: 'ช่วงคลิปสั้นเกินไป' });
+    // ลิปซิงก์คู่: แต่ละช่วงไม่เกิน cap · อื่นๆ: ทั้งช่วงไม่เกิน cap
+    const duoSing = mode === 'lipsync' && slugs.length === 2;
+    if (!duoSing && end - start > cap + 0.05) end = start + cap;
+    if (duoSing && end - start > 60) end = start + 60;
+    const dur = Math.round((end - start) * 100) / 100;
+    // จุดสลับคนร้อง (วินาทีนับจากต้นช่วง) · ไม่ระบุ = สลับทุก N วิ (ค่าเริ่ม 4)
+    let cuts = [];
+    if (duoSing) {
+      cuts = (Array.isArray(b.cuts) ? b.cuts : String(b.cuts || '').split(/[,\s]+/)).map(Number).filter((x) => x > 0.3 && x < dur - 0.3).sort((x, y) => x - y);
+      if (!cuts.length) { const every = Math.max(1.5, Math.min(cap, Number(b.every) || 4)); for (let t = every; t < dur - 0.5; t += every) cuts.push(Math.round(t * 100) / 100); }
+      const pts = [0, ...cuts, dur]; if (pts.some((t, i) => i && t - pts[i - 1] > cap + 0.05)) return res.status(400).json({ error: `ช่วงร้องของแต่ละคนยาวได้ไม่เกิน ${cap} วิ · เพิ่มจุดสลับ` });
+    }
+    const id = crypto.randomBytes(6).toString('hex'); const it = { id, uid: Number(req.uid), at: Date.now(), mode, srcId: sm.id, start, end, dur, chars: slugs.map((s, i) => ({ slug: s, name: imgs[i].name0 })),
+      title: clean(b.title, 80) || `${imgs.map((x) => x.name0).join(' & ')} ${MODES[mode]}`, prompt: clean(b.prompt, 600), cuts, status: 'running', parts: [], src: sm.from };
+    fs.mkdirSync(dirOf(it), { recursive: true });
+    const cut = path.join(dirOf(it), 'cut.mp4'); const wav = path.join(dirOf(it), 'cut.wav');
+    await ff(['-ss', String(start), '-i', srcF(sm.id), '-t', String(dur), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', ...(sm.audio ? AENC : ['-an']), cut]);
+    if (sm.audio) await ff(['-i', cut, '-vn', '-ac', '1', '-ar', '44100', wav]);
+    const txtIn = w.inputs.find((x) => x.kind === 'text' && !/neg/i.test(`${x.input} ${x.title}`));
+    const values = txtIn && it.prompt ? { [txtIn.key]: it.prompt } : {};
+    const send = async (img, seg, extra = {}) => {
+      const i = it.parts.length; const files = { [iIn.key]: { path: img.file, name: img.name, as: img.name, sub: img.sub } };
+      const secs = seg[1] - seg[0];
+      if (vIn && ['dance', 'replace'].includes(mode)) files[vIn.key] = { path: cut, name: 'drive.mp4', as: `trend_${id}.mp4`, sub: 'mcrich/trend' };
+      if (aIn && ['lipsync', 'music'].includes(mode)) {
+        let a = wav; if (seg[0] > 0 || seg[1] < dur) { a = path.join(dirOf(it), `seg${i}.wav`); await ff(['-ss', String(seg[0]), '-i', wav, '-t', String(secs), a]); }
+        files[aIn.key] = { path: a, name: 'song.wav', as: `trend_${id}_${i}.wav`, sub: 'mcrich/trend' };
+      }
+      const ww = { ...w, api: fitLen(JSON.parse(JSON.stringify(w.api)), secs) };
+      const j = await comfy.submitOrWait({ w: ww, values, files, talkSecs: mode === 'lipsync' ? secs : 0, ref: { kind: 'trend', trendId: id, part: i }, label: `🕺 ${it.title}${it.parts.length || extra.many ? ` · ${img.name0}` : ''}`, uid: req.uid, prefix: `mcrich/trend/${id}_${i}` });
+      it.parts.push({ job: j.id, char: img.name0, seg, status: j.status === 'waiting' ? 'waiting' : 'queued', ...extra });
+    };
+    try {
+      if (duoSing) { const pts = [0, ...cuts, dur]; for (let k = 0; k < pts.length - 1; k++) await send(imgs[k % 2], [pts[k], pts[k + 1]], { many: true }); }
+      else for (const [k, img] of imgs.entries()) await send(img, [0, dur], { side: imgs.length > 1 ? (k ? 'right' : 'left') : '', many: imgs.length > 1 });
+    } catch (e) { it.status = 'error'; it.err = clean(e.message, 300); }
+    saveItem(it);
+    res.json({ item: view(it), cap, warn: [...(!duoSing && (Number(b.end) || sm.dur) - start > cap + 0.05 ? [`workflow นี้ทำได้ยาวสุด ${cap} วิ · ตัดเหลือ ${dur} วิ`] : []), ...imgs.filter((x) => ['dance', 'music', 'replace'].includes(mode) && !x.full).map((x) => `${x.name0} ยังไม่มีภาพเต็มตัว (ใช้ภาพที่มีแทน ท่าเต้นอาจไม่ครบ)`)] });
+  }));
+
+  // งานบน pod เสร็จ/ล้ม → อัปเดตชิ้นส่วน · ครบทุกชิ้น → ประกอบคลิป
+  comfy.onDone(async (j) => {
+    if (j.ref?.kind !== 'trend') return;
+    const f = itemF(j.ref.trendId); const it = f && readJ(f); if (!it) return;
+    const p = it.parts[j.ref.part]; if (!p) return;
+    p.status = j.status; if (j.status === 'error') p.err = clean(j.error, 200);
+    const o = (j.outputs || []).find((x) => x.kind === 'video'); if (o) p.file = comfy.outFile(j, o.f);
+    if (j.status === 'error') { it.status = 'error'; it.err = `${p.char}: ${p.err || 'งานบน pod ไม่สำเร็จ'}`; saveItem(it); notify?.(it.uid, `❌ คลิปเทรนด์ไม่สำเร็จ: ${it.title}\n${it.err}${link ? `\n${link}` : ''}`).catch(() => {}); return; }
+    if (j.status === 'done' && !o) { it.status = 'error'; it.err = 'pod ไม่ได้ส่งวิดีโอกลับมา'; saveItem(it); return; }
+    saveItem(it);
+    if (it.parts.every((x) => x.status === 'done' && x.file)) finish(it.id).catch((e) => log('trend finish', it.id, e.message));
+  });
+  async function finish(id) {
+    const it = readJ(itemF(id)); if (!it || it.status === 'done') return;
+    it.status = 'making'; saveItem(it);
+    const d = dirOf(it); const cut = path.join(d, 'cut.mp4'); const hasA = fs.existsSync(path.join(d, 'cut.wav'));
+    const fill = (dur) => `tpad=stop_mode=clone:stop_duration=${Math.ceil(dur + 1)},trim=duration=${dur.toFixed(3)},setpts=PTS-STARTPTS`;
+    const vid = path.join(d, 'video.mp4');
+    try {
+      if (it.mode === 'lipsync' && it.parts.length > 1) {
+        // ลิปซิงก์คู่: ต่อช่วงตามลำดับ (แต่ละช่วงยาวเท่าเสียงช่วงนั้นพอดี)
+        const segs = [];
+        for (const [i, p] of it.parts.entries()) { const s = path.join(d, `p${i}.mp4`); await ff(['-i', p.file, '-vf', `${FIT(W, H)},${fill(p.seg[1] - p.seg[0])}`, '-an', ...ENC, s]); segs.push(s); }
+        const list = path.join(d, 'list.txt'); fs.writeFileSync(list, segs.map((s) => `file '${s}'`).join('\n'));
+        await ff(['-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', vid]);
+      } else if (it.parts.length > 1) {
+        // คู่: ซ้าย-ขวา ท่าเดียวกัน
+        await ff(['-i', it.parts[0].file, '-i', it.parts[1].file, '-filter_complex', `[0:v]${FIT(W / 2, H)},${fill(it.dur)}[a];[1:v]${FIT(W / 2, H)},${fill(it.dur)}[b];[a][b]hstack=inputs=2[v]`, '-map', '[v]', '-an', ...ENC, vid]);
+      } else await ff(['-i', it.parts[0].file, '-vf', `${FIT(W, H)},${fill(it.dur)}`, '-an', ...ENC, vid]);
+      // แบบไม่มีเสียง (ไว้โพสต์) + แบบมีเสียงต้นฉบับ (ไว้ดู/ตั้งจังหวะเสียงในแอป)
+      fs.copyFileSync(vid, path.join(d, 'silent.mp4'));
+      if (hasA) await ff(['-i', vid, '-i', cut, '-map', '0:v', '-map', '1:a', '-c:v', 'copy', ...AENC, '-shortest', '-movflags', '+faststart', path.join(d, 'audio.mp4')]);
+      await ff(['-ss', String(Math.min(1, it.dur / 2)), '-i', vid, '-frames:v', '1', '-vf', 'scale=360:-2', path.join(d, 'thumb.jpg')]).catch(() => {});
+      it.status = 'done'; it.done = Date.now(); it.out = { silent: true, audio: hasA };
+      it.caption = `${it.chars.map((c) => c.name).join(' กับ ')} ${MODES[it.mode]}เทรนด์นี้ ใครเต้นได้บ้าง? 🕺✨`;
+      it.tags = ['#เต้นตามเทรนด์', '#ละครAI', ...it.chars.map((c) => `#${String(c.name).replace(/\s+/g, '')}`), '#fyp', '#tiktokthailand'].slice(0, 6);
+      saveItem(it);
+      notify?.(it.uid, `🕺 คลิปเทรนด์เสร็จแล้ว: ${it.title} (${Math.round(it.dur)} วิ)\nโพสต์ไฟล์แบบไม่มีเสียง แล้วใส่เสียงเทรนด์ในแอป${link ? `\n${link}` : ''}`).catch(() => {});
+    } catch (e) { it.status = 'error'; it.err = `ประกอบคลิปไม่สำเร็จ: ${clean(e.message, 200)}`; saveItem(it); log('trend finish fail', id, e.message); }
+  }
+
+  const view = (it) => ({ id: it.id, at: it.at, mode: it.mode, modeLabel: MODES[it.mode], title: it.title, chars: it.chars, dur: it.dur, status: it.status, err: it.err || '', cuts: it.cuts, prompt: it.prompt,
+    parts: it.parts.map((p) => ({ char: p.char, seg: p.seg, status: p.status, side: p.side || '' })), out: it.out || null, caption: it.caption || '', tags: it.tags || [], planned: it.planned || null,
+    thumb: it.status === 'done' ? `api/trend/${it.id}/file/thumb.jpg` : `api/trend/src/${it.srcId}.jpg`, src: it.src || null });
+  app.get('/api/trend', auth, admin(async (req, res) => {
+    const items = fs.readdirSync(ITEMS).filter((f) => f.endsWith('.json')).map((f) => readJ(path.join(ITEMS, f))).filter((it) => it && it.uid === Number(req.uid)).sort((a, b) => b.at - a.at).slice(0, 60);
+    res.json({ items: items.map(view) });
+  }));
+  app.get('/api/trend/:id/file/:name', auth, admin(async (req, res) => {
+    const it = getItem(req.uid, req.params.id); const nm = String(req.params.name);
+    if (!it || !/^(silent|audio)\.mp4$|^thumb\.jpg$/.test(nm)) return res.status(404).json({ error: 'ไม่พบไฟล์' });
+    const f = path.join(dirOf(it), nm); if (!fs.existsSync(f)) return res.status(404).json({ error: 'ยังไม่มีไฟล์' });
+    if (req.query.dl) res.setHeader('content-disposition', `attachment; filename="trend-${it.id}-${nm === 'silent.mp4' ? 'no-music' : nm}"`);
+    res.sendFile(f);
+  }));
+  app.delete('/api/trend/:id', auth, admin(async (req, res) => {
+    const it = getItem(req.uid, req.params.id); if (!it) return res.status(404).json({ error: 'ไม่พบ' });
+    fs.rmSync(dirOf(it), { recursive: true, force: true }); fs.rmSync(itemF(it.id), { force: true }); res.json({ ok: true });
+  }));
+  // ใส่แผนโพสต์ (คลิปเดี่ยว · ซีรีส์ "<ชื่อ> · เทรนด์")
+  app.post('/api/trend/:id/plan', auth, admin(async (req, res) => {
+    const it = getItem(req.uid, req.params.id); if (!it) return res.status(404).json({ error: 'ไม่พบ' });
+    if (it.status !== 'done') return res.status(400).json({ error: 'คลิปยังไม่เสร็จ' });
+    const b = req.body || {}; const PL = ['tiktok', 'fb', 'ig', 'yts', 'shopee', 'thaimart', 'fbgroup', 'lemon8'];
+    const plats = (Array.isArray(b.platforms) ? b.platforms : []).filter((p) => PL.includes(p)); if (!plats.length) return res.status(400).json({ error: 'เลือกแพลตฟอร์ม' });
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(b.date || '') ? b.date : null; const time = /^\d{1,2}:\d{2}$/.test(b.time || '') ? b.time.padStart(5, '0') : '19:00';
+    const when = date ? new Date(`${date}T${time}:00+07:00`) : null;
+    const series = clean(b.series, 80) || 'คลิปเทรนด์'; const ep = clean(it.title, 40) || `เทรนด์ ${it.id.slice(0, 4)}`;
+    let n = 0; for (const p of plats) n += (await q(`INSERT INTO post_plan(user_id,series,ep,platform,plan_at,note) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT (user_id,series,ep,platform,channel) DO NOTHING`, [req.uid, series, ep, p, when, `คลิปเทรนด์ · ใส่เสียงเทรนด์ในแอป`])).rowCount;
+    it.planned = { series, ep, at: Date.now(), n }; saveItem(it);
+    res.json({ ok: true, n });
+  }));
+  // ลบไฟล์เก่า 30 วัน
+  setInterval(() => { const cut = Date.now() - 30 * 864e5; try { for (const f of fs.readdirSync(SRC)) { const p = path.join(SRC, f); if (fs.statSync(p).mtimeMs < cut) fs.rmSync(p, { force: true }); } for (const f of fs.readdirSync(ITEMS)) { const it = readJ(path.join(ITEMS, f)); if (it && it.at < cut) { fs.rmSync(path.join(ROOT, it.id), { recursive: true, force: true }); fs.rmSync(path.join(ITEMS, f), { force: true }); } } } catch {} }, 6 * 3600e3).unref();
+  return { finish };
+}

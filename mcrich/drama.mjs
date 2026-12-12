@@ -81,8 +81,11 @@ export function registerDrama(app, { q, auth, wrap, log, DATA_DIR, drive }) {
   const cDir = (uid, slug) => path.join(uDir(uid), slug);
   const meta = (uid, slug) => readJ(path.join(cDir(uid, slug), 'meta.json'), null) || { slug, name: '', poses: [] };
   const saveMeta = (uid, m) => writeJ(path.join(cDir(uid, m.slug), 'meta.json'), m);
-  const charList = (uid) => (fs.existsSync(uDir(uid)) ? fs.readdirSync(uDir(uid)) : []).filter((s) => toSlug(s) === s).map((s) => meta(uid, s)).filter((m) => m.poses.length || m.name);
-  const charView = (m) => { const names = poseNames(m.slug, m.poses); return { slug: m.slug, name: m.name || '', main: m.poses.some((p) => p.id === m.main) ? m.main : '', poses: m.poses.map((p) => ({ ...p, file: names[p.id], url: `api/drama/chars/${m.slug}/${p.id}?v=${p.at}` })) }; };
+  // โปรไฟล์ตัวละคร (ใช้ร่วมทุกเรื่อง): ชุดประจำตัวแบบล็อก (ไทย + อังกฤษสำหรับพรอมต์) · ของติดตัว (slug ในคลังสินค้า) · นิสัย · วิธีพูด · เป้าหมาย
+  const PF_TXT = { outfit: 200, outfitEn: 300, traits: 300, speech: 200, goal: 200 };
+  const profileOf = (m) => { const p = m.profile || {}; const o = {}; for (const k of Object.keys(PF_TXT)) o[k] = String(p[k] || ''); o.props = Array.isArray(p.props) ? p.props : []; return o; };
+  const charList = (uid) => (fs.existsSync(uDir(uid)) ? fs.readdirSync(uDir(uid)) : []).filter((s) => toSlug(s) === s).map((s) => meta(uid, s)).filter((m) => m.poses.length || m.name || m.profile);
+  const charView = (m) => { const names = poseNames(m.slug, m.poses); return { slug: m.slug, name: m.name || '', profile: profileOf(m), main: m.poses.some((p) => p.id === m.main) ? m.main : '', poses: m.poses.map((p) => ({ ...p, file: names[p.id], url: `api/drama/chars/${m.slug}/${p.id}?v=${p.at}` })) }; };
   const poseFile = (uid, slug, p) => path.join(cDir(uid, slug), `${p.id}${p.ext || '.png'}`);
   // ใช้กับ ComfyUI: ภาพท่าของตัวละคร → { file, name, sub } หรือ null
   function poseFor(uid, slug, poseId) {
@@ -161,6 +164,15 @@ export function registerDrama(app, { q, auth, wrap, log, DATA_DIR, drive }) {
     const slug = toSlug(req.params.slug); const m = meta(req.uid, slug); const id = String(req.body?.pose || '');
     if (id && !m.poses.some((p) => p.id === id)) return res.status(404).json({ error: 'ไม่พบท่านี้' });
     if (id) m.main = id; else delete m.main; saveMeta(req.uid, m);
+    res.json({ char: charView(m) });
+  }));
+  app.put('/api/drama/chars/:slug/profile', auth, admin(async (req, res) => {
+    const slug = toSlug(req.params.slug); if (!slug) return res.status(400).json({ error: 'ชื่ออังกฤษของตัวละครไม่ถูกต้อง' });
+    const m = meta(req.uid, slug); const b = req.body || {}; const p = profileOf(m);
+    for (const [k, n] of Object.entries(PF_TXT)) if (b[k] !== undefined) p[k] = String(b[k] ?? '').replace(/[\u0000-\u001f]+/g, ' ').trim().slice(0, n);
+    if (Array.isArray(b.props)) p.props = [...new Set(b.props.map((x) => toSlug(x, 40)).filter(Boolean))].slice(0, 6);
+    if (b.name !== undefined && String(b.name).trim()) m.name = String(b.name).trim().slice(0, 40);
+    m.profile = p; saveMeta(req.uid, m); touch(req.uid);
     res.json({ char: charView(m) });
   }));
   app.delete('/api/drama/chars/:slug/poses/:pose', auth, admin(async (req, res) => {

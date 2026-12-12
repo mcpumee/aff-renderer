@@ -1512,12 +1512,12 @@ Return ONLY JSON: {"shots":[{"key":"","action":""}]}`;
   app.post('/api/prompts/script-line', auth, wrap(async (req, res) => {
     if (!KEY()) return res.status(503).json({ error: 'ระบบ AI กำลังตั้งค่า' });
     const b = req.body || {};
-    const sp = { name: clean(b.speaker?.name, 40), detail: clean(b.speaker?.detail, 300) };
+    const sp = { name: clean(b.speaker?.name, 40), detail: clean(b.speaker?.detail, 700) };
     if (!sp.name) return res.status(400).json({ error: 'เลือกตัวละครก่อน' });
     const day = thaiToday(), u = LINE_USE.get(req.uid), used = u && u.day === day ? u.n : 0;
     const LIM = Number(process.env.SCRIPT_LINE_PER_DAY) || 300;
     if (used >= LIM) return res.status(429).json({ error: `วันนี้ใช้ AI ช่วยเขียนบทครบ ${LIM} ครั้งแล้ว` });
-    const cast = (Array.isArray(b.cast) ? b.cast : []).slice(0, 12).map((c) => `- ${clean(c?.name, 40)}: ${clean(c?.detail, 300) || '(ไม่ระบุนิสัย)'}`).join('\n');
+    const cast = (Array.isArray(b.cast) ? b.cast : []).slice(0, 12).map((c) => `- ${clean(c?.name, 40)}: ${clean(c?.detail, 700) || '(ไม่ระบุนิสัย)'}`).join('\n');
     const prev = (Array.isArray(b.prev) ? b.prev : []).slice(-16).map((l) => `${clean(l?.who, 40) || '?'}: ${clean(l?.text, 300)}`).filter((x) => !x.endsWith(': ')).join('\n');
     const scene = clean(b.scene, 200), draft = clean(b.draft, 200);
     LINE_USE.set(req.uid, { day, n: used + 1 });
@@ -1540,6 +1540,19 @@ ${draft ? `ร่างที่ผู้เขียนพิมพ์ไว้
     res.json({ text: t, left: LIM - used - 1 });
   }));
 
+  // ชุดประจำตัวละคร (ไทย) → วลีภาษาอังกฤษสั้นๆ สำหรับพรอมต์สร้างภาพ
+  app.post('/api/prompts/outfit-en', auth, wrap(async (req, res) => {
+    if (!KEY()) return res.status(503).json({ error: 'ระบบ AI กำลังตั้งค่า' });
+    const t = clean(req.body?.text, 200); if (!t) return res.status(400).json({ error: 'พิมพ์ชุดของตัวละครก่อน' });
+    const prompt = `Translate this Thai description of a character's outfit into one short English phrase for an image-generation prompt. Keep every garment, color and material; add nothing. Reply with the phrase only, no quotes.\n${t}`;
+    try {
+      const j = await gpost(`${API()}/v1beta/models/${TEXT_MODEL}:generateContent`, { contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0.2, maxOutputTokens: 400 } }, 30000);
+      const en = String(findText(j.candidates?.[0]?.content || j) || '').split('\n').map((x) => x.trim()).filter(Boolean)[0]?.replace(/^["'“”]+|["'“”.]+$/g, '').slice(0, 300) || '';
+      if (!en) return res.status(502).json({ error: 'AI ตอบว่างเปล่า ลองใหม่อีกครั้ง' });
+      res.json({ text: en });
+    } catch (e) { log('outfit-en fail', String(e.message).slice(0, 160)); res.status(502).json({ error: 'AI ตอบไม่สำเร็จ ลองใหม่อีกครั้ง' }); }
+  }));
+
   // ---------- บทละคร: พล็อต → Storyboard (EP/ฉาก/ภาพ/บทพูด) ให้ตรวจก่อนอนุมัติ ----------
   const PLAN_USE = new Map();
   app.post('/api/prompts/script-plan', auth, wrap(async (req, res) => {
@@ -1550,7 +1563,7 @@ ${draft ? `ร่างที่ผู้เขียนพิมพ์ไว้
     const day = thaiToday(), u = PLAN_USE.get(req.uid), used = u && u.day === day ? u.n : 0;
     const LIM = Number(process.env.SCRIPT_PLAN_PER_DAY) || 30;
     if (used >= LIM) return res.status(429).json({ error: `วันนี้สร้าง Storyboard ครบ ${LIM} ครั้งแล้ว` });
-    const cast = (Array.isArray(b.cast) ? b.cast : []).slice(0, 12).map((c) => ({ name: clean(c?.name, 40), detail: clean(c?.detail, 300) })).filter((c) => c.name);
+    const cast = (Array.isArray(b.cast) ? b.cast : []).slice(0, 12).map((c) => ({ name: clean(c?.name, 40), detail: clean(c?.detail, 700) })).filter((c) => c.name);
     const eps = Math.max(1, Math.min(5, Number(b.eps) || 1));
     const scenes = Math.max(0, Math.min(8, Number(b.scenes) || 0));
     const len = ['short', 'medium', 'long'].includes(b.len) ? b.len : 'medium';
@@ -1613,7 +1626,7 @@ ${narr ? 'มีผู้บรรยายได้ (speaker = "บรรยา
     } catch (e) { PLAN_USE.set(req.uid, { day, n: used }); log('script plan fail', String(e.message).slice(0, 160)); return res.status(502).json({ error: 'AI สร้าง Storyboard ไม่สำเร็จ ลองใหม่อีกครั้ง' }); }
     const A = (v) => (Array.isArray(v) ? v : []);
     const out = {
-      cast: A(o.cast).slice(0, 12).map((c) => ({ name: clean(c?.name, 40), detail: clean(c?.detail, 300) })).filter((c) => c.name),
+      cast: A(o.cast).slice(0, 12).map((c) => ({ name: clean(c?.name, 40), detail: clean(c?.detail, 700) })).filter((c) => c.name),
       eps: A(o.eps).slice(0, 5).map((E, ei) => ({ title: clean(E?.title, 60) || `EP ${ei + 1}`, scenes: A(E?.scenes).slice(0, 10).map((S, si) => ({ title: clean(S?.title, 80) || `ฉาก ${si + 1}`,
         subs: A(S?.subs).slice(0, 8).map((B, bi) => ({ title: clean(B?.title, 60) || `ฉากย่อย ${bi + 1}`, note: '', amb: clean(String(B?.amb ?? '').replace(/[฀-๿]+/g, ' '), 200),
           lines: A(B?.lines).slice(0, 12).map((L) => ({ speaker: tell ? 'บรรยาย' : clean(L?.speaker, 40), tone: clean(L?.tone, 60), text: clean(L?.text, 300),

@@ -446,10 +446,24 @@ function psItems(r) {
   return [['JSON', JSON.stringify(r, null, 2)]];
 }
 // เมนู Studio: แถวเดียว เลื่อนซ้าย-ขวา ติดใต้แถบบน · เรียงตามลำดับงาน
+// เมนู Studio แบบจัดกลุ่ม (แนวเว็บ studio): มือถือ = กลุ่มด้านบน + แท็บย่อย · iPad/จอกว้าง = แถบข้างซ้าย
+const PS_LAST = {};
+const PS_GROUPS = () => { const A = !!SCV?.admin; return [
+  ['make', 'ผลิต', [A && ['board', 'บอร์ดผลิต'], A && ['comfy', 'ComfyUI']]],
+  ['write', 'เขียน', [['story', 'เขียนเรื่อง'], ['script', 'บทละคร']]],
+  ['lib', 'คลัง', [['char', 'ตัวละคร'], ['scene', 'ฉาก'], A && ['prop', 'สินค้า'], ['lib', 'โฟลเดอร์']]],
+  ['gen', 'สร้าง', [A && ['img', 'สร้างภาพ'], A && ['trend', 'คลิปเทรนด์'], A && ['avatar', 'รีวิวอวตาร']]],
+].map(([k, l, it]) => [k, l, it.filter(Boolean)]).filter((g) => g[2].length); };
 const PS_TABS = (cur) => {
-  const tabs = [...(SCV?.admin ? [['board', 'บอร์ดผลิต', '#prompts?tab=board']] : []), ['scene', 'สร้างฉาก', '#prompts?tab=scene'], ['char', 'สร้างตัวละคร', '#prompts?tab=char'], ...(SCV?.admin ? [['prop', 'สร้างสินค้า', '#prompts?tab=prop'], ['img', 'สร้างภาพ', '#prompts?tab=img'], ['avatar', 'รีวิวอวตาร', '#prompts?tab=avatar'], ['trend', '🕺 คลิปเทรนด์', '#prompts?tab=trend']] : []), ['script', 'บทละคร', '#prompts?tab=script'], ['story', 'เขียนเรื่อง', '#prompts?tab=story'], ['lib', 'โฟลเดอร์', '#prompts?tab=lib'], ...(SCV?.admin ? [['comfy', 'ComfyUI', '#prompts?tab=comfy']] : [])];
-  setTimeout(() => { const a = document.querySelector('.ps-nav [aria-current="page"]'); const n = a?.parentElement; if (a && n) n.scrollLeft = a.offsetLeft - (n.clientWidth - a.offsetWidth) / 2; }, 0);
-  return `<nav class="ps-nav" aria-label="เมนู Studio">${tabs.map(([k, l, h]) => `<a href="${h}"${cur === k ? ' aria-current="page"' : ''}>${l}</a>`).join('')}</nav>`;
+  const G = PS_GROUPS(); const g = G.find((x) => x[2].some(([k]) => k === cur)) || G[0];
+  PS_LAST[g[0]] = cur;
+  const href = (k) => `#prompts?tab=${k}`; const here = (k) => (k === cur ? ' aria-current="page"' : '');
+  setTimeout(() => { const a = document.querySelector('.ps-sub [aria-current="page"]'); const n = a?.parentElement; if (a && n && n.scrollWidth > n.clientWidth) n.scrollLeft = a.offsetLeft - (n.clientWidth - a.offsetWidth) / 2; }, 0);
+  return `<nav class="ps-nav studio-nav" aria-label="เมนู Studio">
+    <div class="ps-seg" role="list">${G.map(([k, l, it]) => `<a role="listitem" href="${href(PS_LAST[k] && it.some(([x]) => x === PS_LAST[k]) ? PS_LAST[k] : it[0][0])}"${k === g[0] ? ' aria-current="true"' : ''}>${l}</a>`).join('')}</div>
+    ${g[2].length > 1 ? `<div class="ps-sub">${g[2].map(([k, l]) => `<a href="${href(k)}"${here(k)}>${l}</a>`).join('')}</div>` : ''}
+    <div class="ps-tree">${G.map(([k, l, it]) => `<div class="ps-grp"><span class="ps-gl">${l}</span>${it.map(([x, t]) => `<a href="${href(x)}"${here(x)}>${t}</a>`).join('')}</div>`).join('')}</div>
+  </nav>`;
 };
 // ---------- คลังพรอมต์: โฟลเดอร์ (เช่น ชื่อละคร) → หมวด ฉาก / ตัวละคร / (อนาคต) ----------
 const PLIB_K = [['script', '🎙️ บทละคร', 1], ['story', '📝 เรื่อง', 1], ['scene', '🎬 ฉาก', 1], ['char', '🧑 ตัวละคร', 1], ['prop', '📦 สินค้า', 1], ['vehicle', '🚗 ยานพาหนะ', 0], ['tool', '🔧 เครื่องมือ', 0], ['weapon', '🗡️ อาวุธ', 0], ['household', '🛋️ ของใช้ในบ้าน', 0]];
@@ -520,7 +534,7 @@ function drawStory(folders) {
   const inCast = (id) => ST.cast.some((c) => String(c.id) === String(id));
   const inScene = (id) => ST.scenes.some((c) => String(c.id) === String(id));
   const row = (arr, k, i, ph) => `<div style="display:flex;gap:6px;align-items:center"><span style="font-size:13px;white-space:nowrap">${arr[i].slot ? `🖼️ ${arr[i].slot}` : k === 'scenes' ? '🎬' : k === 'vehicles' ? '🚗' : '🧑'}</span><input type="text" maxlength="40" data-stn="${k}" data-i="${i}" value="${esc(arr[i].name)}" placeholder="${ph}" style="flex:1">${k === 'vehicles' ? `<input type="text" maxlength="300" data-stv="${i}" value="${esc(arr[i].desc || '')}" placeholder="ลักษณะ เช่น กระบะสีแดงเก่า" style="flex:1.4">` : ''}<button type="button" class="btn ghost sm" data-strm="${k}" data-i="${i}" aria-label="เอาออก">✕</button></div>`;
-  app.innerHTML = `${topbar('Prompt Studio', 'home')}<main>${PS_TABS('story')}
+  app.innerHTML = `${topbar('Studio', 'home')}<main>${PS_TABS('story')}
     <p class="bd-hint">เขียนเรื่องเป็นภาษาไทย ได้พรอมต์ภาพ/วิดีโอภาษาอังกฤษทีละช็อต · พิมพ์ @ เพื่อเรียกตัวละคร ฉาก หรือสินค้า</p>
     <label class="f" for="stf">โฟลเดอร์ <span class="muted" style="font-weight:400">(สลับได้ ของที่เลือกไว้ไม่หาย)</span><select id="stf">${folders.length ? folders.map((f) => `<option value="${f.id}"${String(f.id) === String(ST.folderId) ? ' selected' : ''}>${esc(f.name)}</option>`).join('') : '<option value="">ยังไม่มีโฟลเดอร์</option>'}</select></label>
     <section class="card" style="gap:8px"><b>🧑 ตัวละคร</b>
@@ -653,11 +667,13 @@ function stShotPrompt(D, B, L, action) {
     const ppl = refs.filter((r) => r.t === 'pose'); const li = refs.findIndex((r) => r.t === 'loc') + 1;
     const base = ppl.length ? `${ppl.map((_, i) => `person ${i + 1} is the person from image${i + 1}, keeping the exact face, hair and outfit`).join('; ')}.${li ? ` Inside the location from image${li}, keeping the place and lighting exactly as in image${li}.` : ''}`
       : li ? `The location from image${li}, keeping the place, furniture and lighting exactly as in image${li}.` : '';
-    return [base, (action || 'Atmospheric cinematic shot of the scene.').trim(), `${ppl.length ? 'Nobody is talking, mouths closed. ' : 'No people unless described. '}Cinematic, photorealistic, vertical 9:16, no text.`, (B.style || '').trim()].filter(Boolean).join('\n');
+    const outfit = ppl.map((r, i) => dmOutfit(r.slug, `Person ${i + 1}`)).filter(Boolean);
+    return [base, ...outfit, (action || 'Atmospheric cinematic shot of the scene.').trim(), `${ppl.length ? 'Nobody is talking, mouths closed. ' : 'No people unless described. '}Cinematic, photorealistic, vertical 9:16, no text.`, (B.style || '').trim()].filter(Boolean).join('\n');
   }
   const base = hasLoc ? 'The person from image1, keeping the exact face, hair and outfit from image1, inside the location from image2. Keep the room, furniture and lighting exactly as in image2.' : 'The person from image1, keeping the exact face, hair and outfit from image1.';
   const extra = refs.map((r, i) => (r.t !== 'prop' ? '' : r.hand ? `image${i + 1} shows the true size of the ${r.title} in a person's hand; keep exactly that scale.` : `${r.use === 'place' ? `The ${r.title} from image${i + 1} is ${prUseText('place', i + 1).replace(/^with the product from image\d+ /, '')}.` : `The person is ${/^with /.test(prUseText(r.use, i + 1)) ? "shown " : ""}${prUseText(r.use, i + 1)}.`}${r.sz ? ` ${r.sz}` : ''}`)).filter(Boolean);
-  return [base, (action || 'Medium shot from the waist up, talking naturally to someone off-camera.').trim(), 'Only one person in the frame. Photorealistic, vertical 9:16.', ...extra, (B.style || '').trim()].filter(Boolean).join('\n');
+  const pose = refs.find((r) => r.t === 'pose');
+  return [base, pose && dmOutfit(pose.slug, 'The person'), (action || 'Medium shot from the waist up, talking naturally to someone off-camera.').trim(), 'Only one person in the frame. Photorealistic, vertical 9:16.', ...extra, (B.style || '').trim()].filter(Boolean).join('\n');
 }
 function stCheck(D, B) {
   const lines = (B.lines || []).filter((L) => String(L.text || '').trim()); const talk = stVis(D, B); const spk = stTalk(B); const tell = D?.mode === 'narrate'; const miss = [];
@@ -829,7 +845,7 @@ function stDramaBind(keep = () => {}) {
     if (!list.length) return toast('ทุกฉากย่อยใน EP นี้อนุมัติแล้ว · กด 🔁 สรุปใหม่ ทีละฉากย่อยได้');
     ST.planBusy = true; redraw();
     try {
-      const x = await api('api/prompts/story-plan', { method: 'POST', body: { title: ST.drama.title, cast: (D.cast || []).map((c) => ({ name: c.name, detail: c.detail })),
+      const x = await api('api/prompts/story-plan', { method: 'POST', body: { title: ST.drama.title, cast: dmCastAI(D),
         subs: list.map(({ S, B }) => ({ key: B.id, title: B.title, scene: S.title, loc: stLocImg(B)?.m.name || B.loc?.slug || '', props: stSubProps(B).map(stPropName), lines: (B.lines || []).map((L) => ({ who: who(L.c), text: L.text })) })) } });
       await save(Object.fromEntries(x.plans.map((p) => [p.key, { text: p.plan, ok: false }])));
       toast(`สรุปแล้ว ${x.plans.length} ฉากย่อย · ตรวจ/แก้ แล้วกดอนุมัติ · วันนี้เหลือ ${x.left} ครั้ง`);
@@ -960,6 +976,18 @@ const DM_VIEWS = [['front', 'มองตรง'], ['3q', 'เฉียง'], ['
 const DM_FRAMES = [['full', 'ทั้งตัว'], ['half', 'ครึ่งตัว'], ['close', 'ใบหน้า']];
 const DM_ACTS = [['stand', 'ยืน'], ['talk', 'พูด'], ['walk', 'เดิน'], ['run', 'วิ่ง'], ['sit', 'นั่ง'], ['point', 'ชี้']];
 let DM = { chars: null, status: null, add: null };
+// โปรไฟล์ตัวละครจากคลังกลาง (ชุดประจำตัว · ของติดตัว · นิสัย · วิธีพูด · เป้าหมาย)
+const dmProfile = (slug) => DM.chars?.[dmSlug(slug)]?.profile || null;
+// รายละเอียดตัวละครที่ส่งให้ AI เขียนเรื่อง/บท = คำบรรยายในบท + โปรไฟล์จากคลัง
+function dmDetailOf(c) {
+  const pf = dmProfile(c?.slug); const base = String(c?.detail || '').trim();
+  if (!pf) return base;
+  const props = (pf.props || []).map((x) => (DM.props || []).find((p) => p.slug === x)?.title || x);
+  return [base, pf.traits && `นิสัย: ${pf.traits}`, pf.speech && `วิธีพูด: ${pf.speech}`, pf.goal && `เป้าหมาย: ${pf.goal}`, pf.outfit && `ชุดประจำตัว: ${pf.outfit}`, props.length && `ของติดตัว: ${props.join(', ')}`].filter(Boolean).join(' · ').slice(0, 700);
+}
+const dmCastAI = (D) => (D.cast || []).map((c) => ({ name: c.name, detail: dmDetailOf(c) }));
+// ประโยคล็อกชุดในพรอมต์ภาพ (ใช้ชุดภาษาอังกฤษ ถ้าไม่มีใช้ชุดไทย)
+const dmOutfit = (slug, who) => { const pf = dmProfile(slug); const o = (pf?.outfitEn || pf?.outfit || '').trim(); return o ? `${who} wears exactly: ${o}. Keep this outfit identical, no other clothes.` : ''; };
 async function dmLoad(force) {
   if (!SCV?.admin || (DM.chars && !force)) return;
   try { const [c, s, l, pr] = await Promise.all([api('api/drama/chars'), api('api/drama/status'), api('api/drama/locs').catch(() => ({ items: [] })), api('api/drama/products').catch(() => ({ items: [] }))]); DM.chars = Object.fromEntries(c.items.map((x) => [x.slug, x])); DM.status = s; DM.locs = l.items; DM.props = pr.items; }
@@ -1001,7 +1029,8 @@ function dmPoses(c, i) {
     ${P.length ? `<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px">${P.map((p) => `<div style="display:flex;flex-direction:column;gap:3px"><img src="${p.url}" alt="" loading="lazy" style="width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:8px;background:#8882"><span style="font-size:10px;font-family:ui-monospace,monospace;word-break:break-all">${esc(p.file)}</span><button type="button" class="btn ghost sm" data-pse="${esc(slug)}|${p.id}">แก้ป้าย</button><button type="button" class="btn ${DM.chars[slug].main === p.id ? '' : 'ghost'} sm" data-pmain="${esc(slug)}|${p.id}" title="ภาพต้นแบบ ใช้เป็น image1 ตอนสร้างภาพช็อต">${DM.chars[slug].main === p.id ? '⭐ ต้นแบบ' : '☆ ตั้งต้นแบบ'}</button></div>`).join('')}</div>` : ''}
     ${A && A.where === `cast:${c.id}` ? dmForm(A) : `<div class="grid2"><label class="btn ghost sm" style="cursor:pointer">📱 อัปจากเครื่อง<input type="file" accept="image/png,image/jpeg,image/webp" data-psup="${i}" hidden></label><button type="button" class="btn ghost sm" data-psav="${i}">🧑 จากอวตาร</button></div>
     ${c.imgAt ? `<button type="button" class="btn ghost sm" data-psleg="${i}">↪ ใช้ภาพเดิมของบทเป็นท่าในคลัง</button>` : ''}
-    <span class="muted" style="font-size:12px">ภาพจาก ComfyUI: ไปที่แท็บ ComfyUI → งานล่าสุด → กด "🧍 ตั้งเป็นท่าตัวละคร"</span>`}`}`;
+    <span class="muted" style="font-size:12px">ภาพจาก ComfyUI: ไปที่แท็บ ComfyUI → งานล่าสุด → กด "🧍 ตั้งเป็นท่าตัวละคร"</span>`}`}
+    ${slug ? clProfileLink(slug) : ''}`;
 }
 // ฟอร์มป้ายท่า (ใช้ทั้งหน้าบทและหน้า ComfyUI)
 function dmForm(A) {
@@ -1066,7 +1095,7 @@ async function scriptList() {
   if (!ST.folderId && folders[0]) ST.folderId = String(folders[0].id);
   let items = [];
   if (ST.folderId) { try { items = (await api(`api/plib/folders/${encodeURIComponent(ST.folderId)}/items?kind=script`)).items; } catch {} }
-  app.innerHTML = `${topbar('Prompt Studio', 'home')}<main>${PS_TABS('script')}
+  app.innerHTML = `${topbar('Studio', 'home')}<main>${PS_TABS('script')}
     <section class="card"><b>🎙️ บทละคร (บทพูดสำหรับพากย์)</b><span class="muted">ตั้งตัวละคร + ชื่อเสียง ElevenLabs → เขียนบทแยกตาม EP / ฉาก / ฉากย่อย · มีปุ่มคัดลอกบท และติ๊ก "สร้างแล้ว" · บันทึกอัตโนมัติ · ฟรี</span></section>
     <label class="f" for="scf">โฟลเดอร์เรื่อง<select id="scf">${folders.length ? folders.map((f) => `<option value="${f.id}"${String(f.id) === String(ST.folderId) ? ' selected' : ''}>${esc(f.name)}</option>`).join('') : '<option value="">ยังไม่มีโฟลเดอร์</option>'}</select></label>
     <div class="grid2"><input id="scn" type="text" maxlength="120" placeholder="ชื่อบท เช่น ละคร รักๆ ซีซั่น 1"><button type="button" class="btn" id="scnew">+ สร้างบทใหม่</button></div>
@@ -1382,7 +1411,7 @@ function drawScriptHome() {
     SC.planBusy = true; btn.disabled = true; btn.textContent = 'AI กำลังเขียน Storyboard… (30–90 วิ)';
     try {
       const opt = { ...SC.pl, ...(k != null && oldIdx.length ? { eps: Math.min(5, oldIdx.length) } : {}) };
-      const x = await api('api/prompts/script-plan', { method: 'POST', body: { plot: text, cast: D.cast.map((c) => ({ name: c.name, detail: c.detail })), ...opt, prev } });
+      const x = await api('api/prompts/script-plan', { method: 'POST', body: { plot: text, cast: dmCastAI(D), ...opt, prev } });
       if (SC !== me) return;
       const n = scMergePlan(x.plan, text, at, k);
       if (k == null) { SC.plot = ''; scDraft(); }
@@ -1520,7 +1549,7 @@ function drawScriptEp() {
     const prev = [...S.subs.slice(0, SC.sub).flatMap((x) => x.lines), ...B.lines.slice(0, li)].filter((l) => l.text).map((l) => ({ who: castName(l.c), text: l.text }));
     b.disabled = true; b.textContent = '…';
     try {
-      const x = await api('api/prompts/script-line', { method: 'POST', body: { speaker: { name: who.name, detail: who.detail }, cast: D.cast.map((c) => ({ name: c.name, detail: c.detail })), prev, scene: [S.title, B.title].filter(Boolean).join(' · '), draft: L.text } });
+      const x = await api('api/prompts/script-line', { method: 'POST', body: { speaker: { name: who.name, detail: dmDetailOf(who) }, cast: dmCastAI(D), prev, scene: [S.title, B.title].filter(Boolean).join(' · '), draft: L.text } });
       L.text = x.text; ch();
       const ta = app.querySelector(`[data-lx="${li}"]`); if (ta) ta.value = x.text;
     } catch (e) { toast(e.message); }
@@ -1556,14 +1585,14 @@ function cfMedia(j, poseBtn) {
 }
 async function comfyView() {
   await scVoiceInit(); DM.add = null; await dmLoad(true);
-  if (!SCV?.admin) { app.innerHTML = `${topbar('Prompt Studio', 'home')}<main>${PS_TABS('comfy')}<section class="card"><b>เฉพาะแอดมิน</b></section></main>${nav('profile')}`; return; }
+  if (!SCV?.admin) { app.innerHTML = `${topbar('Studio', 'home')}<main>${PS_TABS('comfy')}<section class="card"><b>เฉพาะแอดมิน</b></section></main>${nav('profile')}`; return; }
   const [c, w, j] = await Promise.all([api('api/comfy/config'), api('api/comfy/workflows'), api('api/comfy/jobs')]);
   CF.cfg = c; CF.wfs = w.items; CF.jobs = j.items; if (!CF.wfs.some((x) => x.id === CF.sel)) CF.sel = CF.wfs[0]?.id || '';
   drawComfy();
 }
 function drawComfy() {
   const c = CF.cfg, W = CF.wfs.find((x) => x.id === CF.sel);
-  app.innerHTML = `${topbar('Prompt Studio', 'home')}<main>${PS_TABS('comfy')}
+  app.innerHTML = `${topbar('Studio', 'home')}<main>${PS_TABS('comfy')}
     ${(() => { const n = CF.jobs.filter((j) => j.status === 'waiting').length; return n ? `<section class="card" style="gap:4px;padding:12px;border:1px solid #c80"><b>🕒 มี ${n} งานรอ pod เปิด</b><span class="muted" style="font-size:13px">เปิด pod + รัน ComfyUI แล้วระบบส่งงานให้เองตามลำดับภายใน ~15 วิ (กด "ทดสอบการเชื่อมต่อ" เพื่อส่งทันที) · ปิดแอปได้ งานไม่หาย</span></section>` : ''; })()}
     <details class="cf-fold"${c.base ? '' : ' open'}><summary><b>เชื่อมต่อ pod</b><span>${c.base ? esc(c.base).slice(0, 24) : 'ยังไม่ได้ตั้ง'}</span></summary><section class="card" style="gap:8px">
       <div style="display:flex;gap:6px"><input id="cfbase" type="text" maxlength="200" value="${esc(c.base)}" placeholder="Pod ID เช่น abc123xyz หรือ URL เต็ม" style="flex:1;min-width:0"><button type="button" class="btn sm" id="cfsave">บันทึก</button></div>
@@ -1641,7 +1670,7 @@ async function plibView(q) {
   const fid = q.get('f'); const kind = PLIB_K.some(([k, , on]) => k === q.get('k') && on) ? q.get('k') : 'scene';
   if (!fid) {
     const { folders } = await api('api/plib');
-    app.innerHTML = `${topbar('Prompt Studio', 'home')}<main>${PS_TABS('lib')}
+    app.innerHTML = `${topbar('Studio', 'home')}<main>${PS_TABS('lib')}
       <section class="card"><b>โฟลเดอร์ของฉัน</b><span class="muted">เก็บฉากและตัวละครแยกตามเรื่อง เปิดกลับมาใช้ซ้ำได้ทุกเมื่อ · บันทึกได้จากปุ่ม 📁 หลังสร้างพรอมต์</span></section>
       <div class="grid2"><input id="nfn" type="text" maxlength="60" placeholder="ชื่อโฟลเดอร์ เช่น ละคร รักๆ"><button type="button" class="btn" id="nfb">+ สร้างโฟลเดอร์</button></div>
       ${folders.length ? `<div class="list">${folders.map((f) => { const c = f.counts || {}; return `<a href="#prompts?tab=lib&f=${f.id}"><span><b>📁 ${esc(f.name)}</b><br><span class="muted">บท ${c.script || 0} · เรื่อง ${c.story || 0} · ฉาก ${c.scene || 0} · ตัวละคร ${c.char || 0}</span></span><span aria-hidden="true">›</span></a>`; }).join('')}</div>`
@@ -1695,7 +1724,7 @@ async function prLoad() { const [p, f] = await Promise.all([api('api/drama/produ
 const prMain = (p) => p?.imgs?.find((x) => x.id === p.main) || p?.imgs?.[0];
 async function propView(q) {
   await scVoiceInit();
-  if (!SCV?.admin) { app.innerHTML = `${topbar('Prompt Studio', 'home')}<main>${PS_TABS('prop')}<section class="card"><b>เฉพาะแอดมิน</b></section></main>${nav('profile')}`; return; }
+  if (!SCV?.admin) { app.innerHTML = `${topbar('Studio', 'home')}<main>${PS_TABS('prop')}<section class="card"><b>เฉพาะแอดมิน</b></section></main>${nav('profile')}`; return; }
   await prLoad();
   const id = q?.get('id'); const isNew = q?.get('new') === '1';
   if (id) { const p = PR.items.find((x) => String(x.itemId) === String(id)); const it = p ? null : await api(`api/plib/items/${encodeURIComponent(id)}`).catch(() => null);
@@ -1787,7 +1816,7 @@ async function pr3dBind(E, keep) {
 function drawPropList() {
   const folders = [...new Set(PR.items.map((p) => p.folder).filter(Boolean))];
   const list = PR.items.filter((p) => !PR.fid || p.folder === PR.fid);
-  app.innerHTML = `${topbar('Prompt Studio', 'home')}<main class="ig">${PS_TABS('prop')}
+  app.innerHTML = `${topbar('Studio', 'home')}<main class="ig">${PS_TABS('prop')}
     <p class="bd-hint">ภาพจริงของสินค้าคือภาพต้นแบบ ลายและโลโก้จะตรงตามสินค้า · ใส่ให้ตัวละครใช้ได้ในบทละคร</p>
     <a class="btn" href="#prompts?tab=prop&new=1" style="text-decoration:none">+ เพิ่มสินค้า</a>
     ${folders.length > 1 ? `<div class="chips"><button type="button" class="chip" data-pf="" aria-pressed="${!PR.fid}">ทั้งหมด</button>${folders.map((f) => `<button type="button" class="chip" data-pf="${esc(f)}" aria-pressed="${PR.fid === f}">📁 ${esc(f)}</button>`).join('')}</div>` : ''}
@@ -1912,7 +1941,7 @@ function igFromLine(D, B, L, li, code) {
     const hand = use !== 'place' ? p.imgs.find((im) => im.role === 'hand' && im.id !== pm.id) : null;
     if (hand && IG.refs.length < 4) { IG.refs.push({ t: 'prop', slug: ps, id: hand.id, url: hand.url }); extra.push(`image${IG.refs.length} shows the true size of the ${p.title} in a person's hand; keep exactly that scale.`); }
   }
-  const text = [base, ...extra, (B.style || '').trim()].filter(Boolean).join('\n');
+  const text = [base, dmOutfit(slug, 'The person'), ...extra, (B.style || '').trim()].filter(Boolean).join('\n');
   IG.cards = [{ id: igId(), on: true, label: `${code} · ${who} · ภาพช็อต${used.size ? ' · 📦' : ''}`, hint: 'shot', text, orig: text, ctx: { itemId: String(SC.id), lineId: L.id, slug, mood: B.loc?.slug || '' } }];
   IG.ratio = '9:16'; IG.count = 2; IG.src = code; IG.focus = true; if (SC?.folderId) IG.fid = String(SC.folderId);
   if (!im) toast('ฉากย่อยนี้ยังไม่ได้เลือกภาพฉาก · สร้างได้ แต่ตัวละครจะไม่อยู่ในฉาก');
@@ -1950,7 +1979,7 @@ const igGuess = (hint) => {
 };
 async function imgView() {
   await scVoiceInit();
-  if (!SCV?.admin) { app.innerHTML = `${topbar('Prompt Studio', 'home')}<main>${PS_TABS('img')}<section class="card"><b>เฉพาะแอดมิน</b></section></main>${nav('profile')}`; return; }
+  if (!SCV?.admin) { app.innerHTML = `${topbar('Studio', 'home')}<main>${PS_TABS('img')}<section class="card"><b>เฉพาะแอดมิน</b></section></main>${nav('profile')}`; return; }
   DM.add = null;
   const [f, l, j, pr] = await Promise.all([api('api/plib'), api('api/drama/locs').catch(() => ({ items: [] })), api('api/comfy/jobs').catch(() => ({ items: [] })), api('api/drama/products').catch(() => ({ items: [] })), dmLoad(true)]);
   DM.props = pr.items;
@@ -2013,7 +2042,7 @@ function igJobsHtml() {
 }
 function drawImg() {
   const on = igOn(); const fin = igFinal(); const n = fin.length * IG.count; const hasChar = IG.cards.some((c) => c.char); const hasProp = IG.cards.some((c) => c.prop);
-  app.innerHTML = `${topbar('Prompt Studio', 'home')}<main class="ig">${PS_TABS('img')}
+  app.innerHTML = `${topbar('Studio', 'home')}<main class="ig">${PS_TABS('img')}
     <p class="bd-hint">ส่งพรอมต์ตามที่แก้ทุกตัวอักษร และต้องกดยืนยันก่อนส่งทุกครั้ง</p>
     <section class="ig-step"><h2><span class="ig-no">1</span>เลือกพรอมต์ที่เตรียมไว้</h2>
       ${IG.folders.length ? `<label class="f" for="igf">โฟลเดอร์ <span class="muted" style="font-weight:400">(สลับได้ ของที่เลือกไว้ไม่หาย)</span><select id="igf">${IG.folders.map((f) => `<option value="${f.id}"${String(f.id) === String(IG.fid) ? ' selected' : ''}>${esc(f.name)}</option>`).join('')}</select></label>
@@ -2208,7 +2237,7 @@ const AVR_STEP = { ref: '① รอเลือกรูปอวตาร', rea
 const AVR_JS = { done: '✅', queued: '⏳', running: '🔄', waiting: '🕒', error: '❌', lost: '❌', new: '·' };
 async function avrView() {
   await scVoiceInit();
-  if (!SCV?.admin) { app.innerHTML = `${topbar('Prompt Studio', 'home')}<main>${PS_TABS('avatar')}<section class="card"><b>เฉพาะแอดมิน</b></section></main>${nav('profile')}`; return; }
+  if (!SCV?.admin) { app.innerHTML = `${topbar('Studio', 'home')}<main>${PS_TABS('avatar')}<section class="card"><b>เฉพาะแอดมิน</b></section></main>${nav('profile')}`; return; }
   const [d, a, c] = await Promise.all([api('api/avr'), api('api/avatars').catch(() => ({ items: [] })), api('api/drama/chars').catch(() => ({ items: [] }))]);
   AVR.d = d; AVR.avs = a.items || []; AVR.chars = c.items || [];
   if (!AVR.open && d.items[0]) AVR.open = d.items[0].id;
@@ -2263,7 +2292,7 @@ function drawAvr() {
   const thumb = (key, url, label) => `<button type="button" data-avpick="${esc(key)}" style="padding:0;border:0;background:none;display:flex;flex-direction:column;gap:2px;font-size:10px;align-items:center;${AVR.pick?.key === key ? 'outline:3px solid var(--accent,#c8f031);border-radius:8px' : ''}"><img src="${url}" alt="" loading="lazy" style="width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:8px;background:#8882"><span>${esc(label)}</span></button>`;
   const avs = [...AVR.avs.map((a) => thumb(`av|${a.id}`, a.img, a.name || `อวตาร ${a.id}`)), ...AVR.chars.flatMap((c) => c.poses.filter((p) => !c.main || p.id === c.main).slice(0, 1).map((p) => thumb(`pose|${c.slug}|${p.id}`, p.url, c.name || c.slug)))];
   const scroll = window.scrollY;
-  app.innerHTML = `${topbar('Prompt Studio', 'home')}<main id="avr">${PS_TABS('avatar')}
+  app.innerHTML = `${topbar('Studio', 'home')}<main id="avr">${PS_TABS('avatar')}
     <details class="cf-fold" id="avnewbox"${d.items.length && !AVR.newOpen ? '' : ' open'}><summary><b>🧑‍🎤 งานรีวิวอวตารใหม่</b><span>อัปคลิปที่ถ่ายเอง</span></summary><section class="card" style="gap:10px">
       <span class="muted" style="font-size:12px">ถ่าย 9:16 ตั้งกล้องนิ่ง ไม่เกิน ${Math.round(d.maxSec / 60)} นาที · ความละเอียด 1080p (ไฟล์ไม่เกิน 200MB) · งานจะรอคิวถ้า pod ปิด</span>
       <label class="f" style="font-size:13px">คลิปรีวิว<input type="file" id="avfile" accept="video/*"></label>
@@ -2322,8 +2351,8 @@ const TR = { src: null, mode: 'dance', chars: [], start: 0, end: 0, prompt: '', 
 const TR_ST = { waiting: 'รอเปิด pod', queued: 'รอคิว', running: 'กำลังทำ', making: 'กำลังประกอบคลิป', done: 'เสร็จแล้ว', error: 'ไม่สำเร็จ' };
 async function trendView() {
   await scVoiceInit();
-  if (!SCV?.admin) { app.innerHTML = `${topbar('Prompt Studio', 'home')}<main>${PS_TABS('trend')}<section class="card"><b>เฉพาะแอดมิน</b></section></main>${nav('profile')}`; return; }
-  app.innerHTML = `${topbar('Prompt Studio', 'home')}<main>${PS_TABS('trend')}${LOAD()}</main>${nav('profile')}`;
+  if (!SCV?.admin) { app.innerHTML = `${topbar('Studio', 'home')}<main>${PS_TABS('trend')}<section class="card"><b>เฉพาะแอดมิน</b></section></main>${nav('profile')}`; return; }
+  app.innerHTML = `${topbar('Studio', 'home')}<main>${PS_TABS('trend')}${LOAD()}</main>${nav('profile')}`;
   const [s, l] = await Promise.all([api('api/trend/setup'), api('api/trend')]); TR.setup = s; TR.items = l.items;
   drawTrend(); trendPoll();
 }
@@ -2372,7 +2401,7 @@ function drawTrend(keep = false) {
           <label class="f">ซีรีส์<input type="text" data-trse="${it.id}" value="${esc(it.chars.length ? 'Gen X or Z · เทรนด์' : 'คลิปเทรนด์')}"></label>
           <button type="button" class="btn sm" data-trplan="${it.id}">เพิ่มเข้าแผน</button></details>`}` : ''}</article>`).join('') : '<p class="muted">ยังไม่มีคลิปเทรนด์</p>';
   const y = keep ? window.scrollY : 0;
-  app.innerHTML = `${topbar('Prompt Studio', 'home')}<main>${PS_TABS('trend')}<h2>🕺 คลิปเทรนด์</h2>${form}<h2>งานของฉัน</h2>${list}</main>${nav('profile')}`;
+  app.innerHTML = `${topbar('Studio', 'home')}<main>${PS_TABS('trend')}<h2>🕺 คลิปเทรนด์</h2>${form}<h2>งานของฉัน</h2>${list}</main>${nav('profile')}`;
   if (keep) window.scrollTo(0, y);
   const re = () => drawTrend(true);
   const sv = () => { const g = (id) => $(`#${id}`); if (g('trs')) TR.start = Math.max(0, Number(g('trs').value) || 0); if (g('tre')) TR.end = Number(g('tre').value) || 0; if (g('trtitle')) TR.title = g('trtitle').value; if (g('trprompt')) TR.prompt = g('trprompt').value; if (g('trevery')) TR.every = Number(g('trevery').value) || 4; if (g('trcuts')) TR.cuts = g('trcuts').value; };
@@ -2395,6 +2424,63 @@ function drawTrend(keep = false) {
     const body = { platforms: [...app.querySelectorAll(`[data-trpl="${id}"] [aria-pressed="true"]`)].map((x) => x.dataset.p), date: $(`[data-trd="${id}"]`).value, time: $(`[data-trt="${id}"]`).value, series: $(`[data-trse="${id}"]`).value };
     try { const r = await api(`api/trend/${id}/plan`, { method: 'POST', body }); const it = TR.items.find((x) => x.id === id); it.planned = { series: body.series, ep: it.title }; toast(`เพิ่มเข้าแผนโพสต์ ${r.n} รายการ`); re(); } catch (e) { toast(e.message); } });
 }
+// ===== 🧑 คลังตัวละคร: รายชื่อตัวละครกลาง + โปรไฟล์ (ชุดประจำตัวแบบล็อก · ของติดตัว · นิสัย · วิธีพูด · เป้าหมาย) =====
+const clFilled = (pf) => ({ outfit: !!(pf?.outfit || pf?.outfitEn), persona: !!(pf?.traits || pf?.speech || pf?.goal), props: !!pf?.props?.length });
+function clProfileLink(slug) {
+  const f = clFilled(dmProfile(slug)); const n = Object.values(f).filter(Boolean).length;
+  return `<a class="cl-link" href="#prompts?tab=char&c=${encodeURIComponent(slug)}"><span><b>โปรไฟล์ตัวละคร</b><br><span class="muted">${n === 3 ? 'ครบแล้ว: ชุด · ของติดตัว · นิสัย' : `กรอกแล้ว ${n}/3 · ชุดประจำตัวจะถูกแนบในพรอมต์ภาพช็อตอัตโนมัติ`}</span></span>${ICON.chev}</a>`;
+}
+const clMain = (c) => c?.poses?.find((p) => p.id === c.main) || c?.poses?.find((p) => p.view === 'front') || c?.poses?.[0];
+async function charLibView(q) {
+  app.innerHTML = `${topbar('Studio', 'home')}<main>${PS_TABS('char')}${LOAD()}</main>${nav('profile')}`;
+  await dmLoad(true);
+  const slug = dmSlug(q.get('c') || '');
+  if (slug) return clProfile(slug);
+  const L = Object.values(DM.chars || {}).sort((a, b) => (a.name || a.slug).localeCompare(b.name || b.slug, 'th'));
+  $('main').innerHTML = `${PS_TABS('char')}
+    <div class="cl-head"><div><h2>คลังตัวละคร</h2><span class="muted">${L.length} ตัว · ใช้ร่วมทุกเรื่อง</span></div><a class="btn ghost sm" href="#avatars?from=prompts" id="clai">สร้างภาพด้วย AI</a></div>
+    ${L.length ? `<div class="cl-grid">${L.map((c) => { const m = clMain(c), f = clFilled(c.profile);
+      return `<a class="cl-card" href="#prompts?tab=char&c=${encodeURIComponent(c.slug)}">${m ? `<img src="${m.url}" alt="" loading="lazy">` : '<span class="cl-noimg" aria-hidden="true">?</span>'}
+        <span class="cl-meta"><b>${esc(c.name || c.slug)}</b><span class="muted">${c.poses.length} ท่า</span>
+        <span class="cl-dots" aria-label="โปรไฟล์: ชุด ${f.outfit ? 'มี' : 'ยังไม่มี'} ของติดตัว ${f.props ? 'มี' : 'ยังไม่มี'} นิสัย ${f.persona ? 'มี' : 'ยังไม่มี'}"><i class="${f.outfit ? 'on' : ''}">ชุด</i><i class="${f.props ? 'on' : ''}">ของ</i><i class="${f.persona ? 'on' : ''}">นิสัย</i></span></span></a>`; }).join('')}</div>`
+      : '<div class="soon card"><h2>ยังไม่มีตัวละครในคลัง</h2><p class="muted">เพิ่มตัวละครด้านล่าง หรือตั้งชื่ออังกฤษให้ตัวละครในบทละคร แล้วเพิ่มท่า</p></div>'}
+    <details class="card"><summary><b>เพิ่มตัวละครใหม่</b></summary>
+      <div class="grid2"><label class="f">ชื่อ<input id="clnm" type="text" maxlength="40" placeholder="เช่น คำรณ"></label>
+      <label class="f">ชื่ออังกฤษ (ชื่อไฟล์)<input id="clsl" type="text" maxlength="20" placeholder="เช่น kamron" autocapitalize="off" autocomplete="off" spellcheck="false"></label></div>
+      <button type="button" class="btn" id="cladd">เพิ่มตัวละคร</button></details>`;
+  $('#cladd').onclick = async () => { const sl = dmSlug($('#clsl').value), nm = $('#clnm').value.trim(); if (!sl) return toast('ใส่ชื่ออังกฤษ (a-z, 0-9) ก่อน'); if (DM.chars?.[sl]) return go(`prompts?tab=char&c=${sl}`);
+    try { const r = await api(`api/drama/chars/${sl}/profile`, { method: 'PUT', body: { name: nm || sl } }); DM.chars[sl] = r.char; go(`prompts?tab=char&c=${sl}`); } catch (e) { toast(e.message); } };
+}
+function clProfile(slug) {
+  const c = DM.chars?.[slug] || { slug, name: '', poses: [], profile: {} }; const pf = { ...(c.profile || {}) }; pf.props = [...(pf.props || [])];
+  const m = clMain(c); const props = DM.props || [];
+  const draw = () => {
+    $('main').innerHTML = `${PS_TABS('char')}
+      <a class="cl-back" href="#prompts?tab=char">‹ คลังตัวละคร</a>
+      <section class="cl-hero">${m ? `<img src="${m.url}" alt="">` : '<span class="cl-noimg" aria-hidden="true">?</span>'}
+        <div><label class="f">ชื่อ<input id="cfnm" type="text" maxlength="40" value="${esc(c.name || '')}" placeholder="ชื่อตัวละคร"></label><span class="muted">char/${esc(slug)} · ${c.poses.length} ท่า</span></div></section>
+      ${c.poses.length > 1 ? `<div class="cl-strip">${c.poses.map((p) => `<img src="${p.url}" alt="" loading="lazy"${p.id === c.main ? ' class="main"' : ''}>`).join('')}</div>` : ''}
+      <section class="card cl-sec"><h3>ชุดประจำตัว</h3><span class="muted">ล็อกไว้ ระบบแนบประโยคนี้ในทุกพรอมต์ภาพช็อตของตัวละครนี้ ช่วยกันเสื้อผ้าเพี้ยนข้ามช็อต</span>
+        <label class="f">ภาษาไทย<textarea id="cfout" rows="2" maxlength="200" placeholder="เช่น เสื้อแขนกุดสีน้ำเงินกรมท่า ผ้าคาดเอวสีน้ำตาล กางเกงสะดอสีดำ รองเท้าแตะหนัง">${esc(pf.outfit || '')}</textarea></label>
+        <label class="f">ภาษาอังกฤษ (ใช้ในพรอมต์)<textarea id="cfen" rows="2" maxlength="300" placeholder="กดแปลอัตโนมัติ หรือพิมพ์เอง">${esc(pf.outfitEn || '')}</textarea></label>
+        <button type="button" class="btn ghost sm" id="cftr">แปลเป็นอังกฤษ</button></section>
+      <section class="card cl-sec"><h3>ของติดตัว</h3><span class="muted">เลือกได้สูงสุด 6 ชิ้นจากคลังสินค้า · AI เขียนเรื่องจะรู้ว่าตัวละครนี้มีของอะไร</span>
+        ${props.length ? `<div class="chips">${props.map((p) => `<button type="button" class="chip" data-cfp="${esc(p.slug)}" aria-pressed="${pf.props.includes(p.slug)}">${esc(p.title || p.slug)}</button>`).join('')}</div>` : '<span class="muted">ยังไม่มีของในคลัง · <a href="#prompts?tab=prop">เพิ่มที่แท็บสินค้า</a></span>'}</section>
+      <section class="card cl-sec"><h3>นิสัยและวิธีพูด</h3><span class="muted">ส่งให้ AI เขียนเรื่องและเขียนบททุกครั้ง ตัวละครจะพูดเป็นแบบเดิมทุกตอน</span>
+        <label class="f">นิสัย<textarea id="cftr2" rows="2" maxlength="300" placeholder="เช่น แข็งแกร่ง อดทน รักลูก โกรธยากแต่เด็ดขาด">${esc(pf.traits || '')}</textarea></label>
+        <label class="f">วิธีพูด<input id="cfsp" type="text" maxlength="200" value="${esc(pf.speech || '')}" placeholder="เช่น พูดสั้น ห้วน สำเนียงใต้ เรียกลูกว่า ไอ้หนู"></label>
+        <label class="f">เป้าหมาย<input id="cfgo" type="text" maxlength="200" value="${esc(pf.goal || '')}" placeholder="เช่น ปกป้องลูกชายและหมู่บ้าน"></label></section>
+      <div class="cl-save"><button type="button" class="btn" id="cfsave">บันทึกโปรไฟล์</button></div>`;
+    app.querySelectorAll('[data-cfp]').forEach((b) => b.onclick = () => { const k = b.dataset.cfp; const on = pf.props.includes(k);
+      if (!on && pf.props.length >= 6) return toast('เลือกได้สูงสุด 6 ชิ้น'); pf.props = on ? pf.props.filter((x) => x !== k) : [...pf.props, k]; b.setAttribute('aria-pressed', String(!on)); });
+    $('#cftr').onclick = async (e) => { const b = e.currentTarget; const t = $('#cfout').value.trim(); if (!t) return toast('พิมพ์ชุดภาษาไทยก่อน');
+      b.disabled = true; b.textContent = 'กำลังแปล…'; try { $('#cfen').value = (await api('api/prompts/outfit-en', { method: 'POST', body: { text: t } })).text; } catch (er) { toast(er.message); } b.disabled = false; b.textContent = 'แปลเป็นอังกฤษ'; };
+    $('#cfsave').onclick = async (e) => { const b = e.currentTarget; b.disabled = true;
+      const body = { name: $('#cfnm').value.trim(), outfit: $('#cfout').value, outfitEn: $('#cfen').value, props: pf.props, traits: $('#cftr2').value, speech: $('#cfsp').value, goal: $('#cfgo').value };
+      try { const r = await api(`api/drama/chars/${slug}/profile`, { method: 'PUT', body }); DM.chars[slug] = r.char; toast('บันทึกโปรไฟล์แล้ว'); } catch (er) { toast(er.message); } b.disabled = false; };
+  };
+  draw();
+}
 function promptsView(qs) {
   // โหลดสิทธิ์แอดมินก่อน เพื่อให้แท็บ 🖥️ ComfyUI ขึ้นตั้งแต่เปิด Prompt Studio
   if (!SCV) return scVoiceInit().then(() => promptsView(qs));
@@ -2409,11 +2495,12 @@ function promptsView(qs) {
   if (PS.tab === 'trend') return trendView().catch((e) => toast(e.message));
   if (PS.tab === 'prop') return propView(q).catch((e) => toast(e.message));
   if (PS.tab === 'script') return (q.get('id') ? scriptEdit(q.get('id'), q.get('ep'), q.get('sc'), q.get('sub')) : scriptList()).catch((e) => toast(e.message));
+  if (PS.tab === 'char' && SCV?.admin) return charLibView(q).catch((e) => toast(e.message));
   if (PS.tab === 'char') { PS_TOCHAR = true; PS.tab = 'scene'; return go('avatars?from=prompts'); }
   const r = PS.res;
   const chips = (k, opts) => `<div class="chips">${opts.map(([v, l]) => `<button type="button" class="chip" data-ps="${k}" data-v="${v}" aria-pressed="${PS[k] === v}">${l}</button>`).join('')}</div>`;
   const items = r ? psItems(r) : [];
-  app.innerHTML = `${topbar('Prompt Studio', 'home')}<main>
+  app.innerHTML = `${topbar('Studio', 'home')}<main>
     ${PS_TABS('scene')}
     <div class="grid2"><button type="button" class="card opt" data-mode="image" aria-pressed="${PS.mode === 'image'}"><b>🖼️ สร้างจากภาพอ้างอิง</b><span class="muted">อัปภาพฉาก AI แกะเป็นพรอมต์</span></button><button type="button" class="card opt" data-mode="write" aria-pressed="${PS.mode === 'write'}"><b>✍️ สร้างโดยเขียนเอง</b><span class="muted">เลือกสถานที่ บรรยากาศ แสง มุมกล้อง</span></button></div>
     ${PS.mode === 'write' ? psWriteForm() : `<label class="card refup" for="psf" style="flex-direction:row;align-items:center;gap:12px;cursor:pointer;border-style:dashed">

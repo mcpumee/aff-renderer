@@ -131,6 +131,19 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
   const isAdmin = async (uid) => !!(await q('SELECT is_admin FROM users WHERE id=$1', [uid])).rows[0]?.is_admin;
   const admin = (fn) => wrap(async (req, res) => { if (!(await isAdmin(req.uid))) return res.status(403).json({ error: 'เมนู ComfyUI เปิดให้เฉพาะแอดมิน' }); return fn(req, res); });
   const up = multer({ dest: TMP, limits: { fileSize: 200 * 1024 * 1024, files: 12 } });
+  // workflow นี้เหมาะกับหน้าที่ไหน: ดูจากชนิดโหนด + ชื่อไฟล์โมเดลใน workflow · ไม่รู้จักตระกูลโมเดล = null (แสดงทุกปุ่มที่ช่องตรง)
+  const ROLE_SIG = { lipsync: /infinite_?talk|multi_?talk/i, motion: /i2v|image_?to_?video|imagetovideo/i, sfx: /mmaudio/i, tdance: /animate/i, treplace: /animate/i, tmusic: /danc/i };
+  const wfFits = (w) => {
+    const sig = Object.values(w?.api || {}).map((n) => [n?.class_type || '', ...Object.values(n?.inputs || {}).filter((v) => typeof v === 'string' && /\.(safetensors|gguf|pth?|ckpt|bin)$/i.test(v))].join(' ')).join(' ');
+    const fam = { talk: ROLE_SIG.lipsync.test(sig), sfx: ROLE_SIG.sfx.test(sig), anim: ROLE_SIG.tdance.test(sig), dance: ROLE_SIG.tmusic.test(sig) };
+    const out = [];
+    if (fam.talk) out.push('lipsync');
+    if (fam.sfx) out.push('sfx');
+    if (fam.dance) out.push('tmusic');
+    else if (fam.anim) out.push('tdance', 'treplace');
+    if (!fam.talk && !fam.anim && !fam.dance && ROLE_SIG.motion.test(sig)) out.push('motion');
+    return out.length ? out : null;
+  };
   const wfList = () => fs.readdirSync(WF).filter((f) => f.endsWith('.json')).map((f) => readJ(path.join(WF, f))).filter(Boolean).sort((a, b) => b.at - a.at);
   const wfGet = (id) => (/^[\w-]{4,40}$/.test(id || '') ? readJ(path.join(WF, `${id}.json`)) : null);
   const jobGet = (id) => (/^[\w-]{4,40}$/.test(id || '') ? readJ(path.join(JOBS, `${id}.json`)) : null);
@@ -163,7 +176,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
 
   // ---- workflow ----
   app.get('/api/comfy/workflows', auth, admin(async (_req, res) => {
-    res.json({ items: wfList().map((w) => ({ id: w.id, name: w.name, at: w.at, inputs: w.inputs })), lipsync: cfg().lipsync || '', motion: cfg().motion || '', sfx: cfg().sfx || '' });
+    res.json({ items: wfList().map((w) => ({ id: w.id, name: w.name, at: w.at, inputs: w.inputs, fits: wfFits(w) })), lipsync: cfg().lipsync || '', motion: cfg().motion || '', sfx: cfg().sfx || '' });
   }));
   app.post('/api/comfy/workflows', auth, up.single('file'), admin(async (req, res) => {
     let txt = req.body?.json || '';

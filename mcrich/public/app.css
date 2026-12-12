@@ -694,3 +694,16 @@ details.card:not([open]) > :not(summary) { display: none; }
 .tr-ch img { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; border-radius: 8px; }
 .tr-ch small { font-size: 10px; color: var(--muted); }
 .tr-ch[aria-pressed="true"] { border-color: var(--lime); }
+
+/* ComfyUI: ช่องหน้าที่ */
+.cf-slots { display: flex; flex-direction: column; gap: 6px; background: var(--s2); border-radius: 12px; padding: 10px; }
+.cf-slot { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 10px; background: var(--s1, #fff); border: 1px dashed var(--line, #ccc); font-size: 13px; }
+.cf-slot b { display: block; font-size: 13px; }
+.cf-slot .muted { display: block; font-size: 11px; }
+.cf-slot.on { border: 1px solid var(--lime, #c8f031); }
+.cf-slot.bad { border: 1px solid #d64; background: #fff3ee; }
+.cf-si { font-size: 18px; width: 24px; text-align: center; }
+.cf-sv { font-size: 12px; text-align: right; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cf-slot:not(.on):not(.bad) .cf-sv { color: var(--muted, #888); }
+.btn.cf-on { border-color: var(--lime, #c8f031); }
+.btn.cf-bad { border-color: #d64; color: #b42; }

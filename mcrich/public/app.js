@@ -1529,6 +1529,25 @@ function drawScriptEp() {
 }
 // ---------- ComfyUI บน RunPod (แอดมิน) ----------
 let CF = { sel: '', jobs: [], test: null, t: 0 };
+// ช่องหน้าที่ของ workflow (ตั้งครั้งเดียว ระบบหยิบไปใช้เองตามงานที่สั่ง)
+const CF_SLOTS = [
+  { k: 'lipsync', i: '⭐', l: 'คลิปพูด', m: 'InfiniteTalk', use: 'ตัวละครพูด · ลิปซิงก์คลิปเทรนด์', need: (x) => cfHas(x, 'image') && cfHas(x, 'audio') },
+  { k: 'motion', i: '🌫️', l: 'ภาพเคลื่อนไหวบรรยาย', m: 'Wan 2.2 i2v', use: 'บรรทัดบรรยาย (เล่าเรื่อง)', need: (x) => cfHas(x, 'image') && cfHas(x, 'text') },
+  { k: 'sfx', i: '🔉', l: 'เสียงเฉพาะจุด', m: 'MMAudio', use: 'บรรทัดที่ใส่ 🔉', need: (x) => cfHas(x, 'video') },
+  { k: 'tdance', i: '🕺', l: 'เต้นตาม', m: 'Wan Animate 2', use: 'คลิปเทรนด์ · เต้นตาม', need: (x) => cfHas(x, 'image') && cfHas(x, 'video') },
+  { k: 'treplace', i: '🔁', l: 'แทนคนในคลิป', m: 'Wan 2.2 Animate Mix', use: 'คลิปเทรนด์ · แทนคน', need: (x) => cfHas(x, 'image') && cfHas(x, 'video') },
+  { k: 'tmusic', i: '💃', l: 'เต้นจากเพลง', m: 'Wan Dancer', use: 'คลิปเทรนด์ · เต้นจากเพลง', need: (x) => cfHas(x, 'image') && cfHas(x, 'audio') },
+];
+const cfHas = (x, k) => x.inputs.some((i) => i.kind === k || (k === 'video' && i.kind === 'file'));
+// ตรงหน้าที่ไหม: รู้จักตระกูลโมเดล (fits) → ต้องอยู่ในรายการ + ช่องครบ · ไม่รู้จัก → ดูแค่ช่อง
+const cfFits = (x, S) => S.need(x) && (!x.fits || x.fits.includes(S.k));
+const cfFitWarn = (x, c) => { const bad = CF_SLOTS.filter((S) => c[S.k] === x.id && !cfFits(x, S)); return bad.length ? `<span class="cal-warn" style="font-size:12px">⚠️ ตั้งผิดช่อง: ${bad.map((S) => S.l).join(', ')} (workflow นี้ไม่ใช่ ${bad.map((S) => S.m).join(' / ')}) · กดปุ่ม ⚠️ ด้านล่างเพื่อเอาออก</span>` : ''; };
+function cfSlotPanel(c) {
+  const ok = CF_SLOTS.filter((S) => CF.wfs.some((w) => w.id === c[S.k])).length;
+  return `<div class="cf-slots"><div class="row between" style="gap:8px"><b style="font-size:14px;white-space:nowrap">ช่องหน้าที่</b><span class="muted" style="font-size:12px">ตั้งแล้ว ${ok}/${CF_SLOTS.length} · ตั้งครั้งเดียว ระบบเลือกใช้เองตามงาน</span></div>
+    ${CF_SLOTS.map((S) => { const w = CF.wfs.find((x) => x.id === c[S.k]); const bad = w && !cfFits(w, S);
+      return `<div class="cf-slot${w ? (bad ? ' bad' : ' on') : ''}"><span class="cf-si">${S.i}</span><div style="flex:1;min-width:0"><b>${S.l}</b><span class="muted">${esc(S.use)}</span></div><span class="cf-sv">${w ? `${bad ? '⚠️ ' : ''}${esc(w.name)}` : `ว่าง · ใช้ ${S.m}`}</span></div>`; }).join('')}</div>`;
+}
 const cfKind = { image: '🖼️ ภาพ', audio: '🔊 เสียง', video: '🎞️ วิดีโอ', text: '✏️ ข้อความ', seed: '🎲 seed', number: '🔢 ตัวเลข' };
 const cfOut = (j, o) => `api/comfy/out/${j.id}/${o.f}`;
 const cfStatus = (j) => ({ waiting: '🕒 รอ pod เปิด (ส่งเองอัตโนมัติ)', queued: `⏳ รอคิว${j.queue ? ` (ลำดับ ${j.queue})` : ''}`, running: '⚙️ กำลังรัน', done: '✅ เสร็จ', error: '❌ ไม่สำเร็จ' }[j.status] || j.status);
@@ -1553,13 +1572,14 @@ function drawComfy() {
       <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><label for="cftail" style="font-size:13px;flex:1;min-width:180px">⏱ ช่วงค้างท้ายคลิปพูด (วินาที)<br><span class="muted" style="font-size:12px">เติมความเงียบหลังพูดจบ ตัวละครนิ่งค้างก่อนตัด · 0–1.5</span></label><input id="cftail" type="number" min="0" max="1.5" step="0.1" value="${c.tail ?? 0.6}" style="width:80px"><button type="button" class="btn ghost sm" id="cftails">บันทึก</button></div>
       ${CF.test ? `<span style="font-size:13px;${CF.test.ok ? '' : 'color:#c33'}">${CF.test.ok ? `✅ ต่อได้ · ${esc(CF.test.gpu || 'GPU')}${CF.test.vram ? ` ${CF.test.vram}GB (ว่าง ${CF.test.vramFree}GB)` : ''} · ComfyUI ${esc(CF.test.version || '')}${CF.test.queue ? ` · คิว: รัน ${CF.test.queue.running} รอ ${CF.test.queue.pending}` : ''}` : `❌ ${esc(CF.test.error)}`}</span>` : ''}
     </section></details>
-    <details class="cf-fold"${CF.wfs.length ? '' : ' open'}><summary><b>Workflow</b><span>${CF.wfs.length} ตัว${c.lipsync ? ' · ตั้งคลิปพูดแล้ว' : ' · ยังไม่ตั้งคลิปพูด'}${c.motion ? ' · ภาพเคลื่อนไหว ✓' : ''}${c.sfx ? ' · เสียงเฉพาะจุด ✓' : ''}</span></summary><section class="card" style="gap:8px">
+    <details class="cf-fold" id="cfwfold"${!CF.wfs.length || CF.wfOpen ? ' open' : ''}><summary><b>Workflow</b><span>${CF.wfs.length} ตัว · ช่องหน้าที่ ${CF_SLOTS.filter((S) => CF.wfs.some((w) => w.id === c[S.k])).length}/${CF_SLOTS.length}${CF_SLOTS.some((S) => { const w = CF.wfs.find((x) => x.id === c[S.k]); return w && !cfFits(w, S); }) ? ' · ⚠️ ตั้งผิดช่อง' : ''}</span></summary><section class="card" style="gap:8px">
+      ${cfSlotPanel(c)}
       <span class="muted" style="font-size:12px">ใน ComfyUI เปิด workflow ที่รันได้แล้ว → เมนู Workflow → <b>Export (API)</b> → อัปโหลดไฟล์ .json ที่นี่ ระบบหาช่องใส่ภาพ/เสียง/ข้อความให้เอง</span>
       <div style="display:flex;gap:6px"><input id="cfwn" type="text" maxlength="60" placeholder="ชื่อ เช่น InfiniteTalk พูดคนเดียว" style="flex:1;min-width:0"><label class="btn sm" for="cfwf" style="cursor:pointer">📁 เลือกไฟล์</label><input id="cfwf" type="file" accept=".json,application/json" hidden></div>
       ${CF.wfs.map((x) => `<div class="card" style="padding:10px;gap:6px;background:var(--s2)${x.id === CF.sel ? ';outline:2px solid var(--accent, #c8f031)' : ''}">
-        <div class="row between" style="gap:6px"><b style="font-size:14px">${esc(x.name)}${c.lipsync === x.id ? ' ⭐' : ''}${c.motion === x.id ? ' 🌫️' : ''}${c.sfx === x.id ? ' 🔉' : ''}</b><span class="muted" style="font-size:12px">${x.inputs.length} ช่อง</span></div>
+        <div class="row between" style="gap:6px"><b style="font-size:14px">${esc(x.name)} ${CF_SLOTS.filter((S) => c[S.k] === x.id).map((S) => S.i).join('')}</b><span class="muted" style="font-size:12px">${x.inputs.length} ช่อง</span></div>
         <span class="muted" style="font-size:12px">${[...new Set(x.inputs.map((i) => cfKind[i.kind]))].join(' · ') || 'ไม่มีช่องให้กรอก (รันตามไฟล์)'}</span>
-        <div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn sm" data-cfsel="${x.id}">▶ ใช้ส่งงาน</button><button type="button" class="btn ghost sm" data-cflip="${x.id}">${c.lipsync === x.id ? '⭐ คลิปพูด (ค่าเริ่มต้น)' : 'ตั้งเป็น workflow คลิปพูด'}</button>${x.inputs.some((i) => i.kind === 'image') && x.inputs.some((i) => i.kind === 'text') ? `<button type="button" class="btn ghost sm" data-cfrole="motion|${x.id}">${c.motion === x.id ? '🌫️ ภาพเคลื่อนไหวบรรยาย (ใช้อยู่)' : 'ตั้งเป็นภาพเคลื่อนไหว (บรรยาย)'}</button>` : ''}${x.inputs.some((i) => i.kind === 'image') && x.inputs.some((i) => i.kind === 'video' || i.kind === 'file') ? [['tdance', '🕺 เต้นตาม (Wan Animate 2)'], ['treplace', '🔁 แทนคนในคลิป (Animate Mix)']].map(([k, l]) => `<button type="button" class="btn ghost sm" data-cfrole="${k}|${x.id}">${c[k] === x.id ? `${l} ✓` : `ตั้งเป็น ${l}`}</button>`).join('') : ''}${x.inputs.some((i) => i.kind === 'image') && x.inputs.some((i) => i.kind === 'audio') ? `<button type="button" class="btn ghost sm" data-cfrole="tmusic|${x.id}">${c.tmusic === x.id ? '💃 เต้นจากเพลง (Wan Dancer) ✓' : 'ตั้งเป็น 💃 เต้นจากเพลง (Wan Dancer)'}</button>` : ''}${x.inputs.some((i) => i.kind === 'video' || i.kind === 'file') ? `<button type="button" class="btn ghost sm" data-cfrole="sfx|${x.id}">${c.sfx === x.id ? '🔉 เสียงเฉพาะจุด (ใช้อยู่)' : 'ตั้งเป็นเสียงเฉพาะจุด (MMAudio)'}</button>` : ''}<button type="button" class="btn ghost sm" data-cfdel="${x.id}">ลบ</button></div></div>`).join('')}
+        ${cfFitWarn(x, c)}<div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn sm" data-cfsel="${x.id}">▶ ใช้ส่งงาน</button>${CF_SLOTS.filter((S) => c[S.k] === x.id || cfFits(x, S)).map((S) => { const on = c[S.k] === x.id; const bad = on && !cfFits(x, S); return `<button type="button" class="btn ${on ? (bad ? 'ghost cf-bad' : 'ghost cf-on') : 'ghost'} sm" data-cfrole="${S.k}|${x.id}">${on ? (bad ? `⚠️ ${S.i} ${S.l} · กดเอาออก` : `${S.i} ${S.l} ✓`) : `ตั้งเป็น ${S.i} ${S.l}`}</button>`; }).join('')}<button type="button" class="btn ghost sm" data-cfdel="${x.id}">ลบ</button></div></div>`).join('')}
     </section></details>
     ${W ? `<details class="cf-fold"><summary><b>ส่งงานเองจาก workflow</b><span>${esc(W.name)}</span></summary><section class="card" style="gap:8px" id="cfform">
       ${W.inputs.map((i, k) => `<label class="f" style="font-size:13px">${cfKind[i.kind]} · ${esc(i.title)} <span class="muted">(${esc(i.input)})</span>
@@ -1597,9 +1617,10 @@ function CF_REST(W, c, sure) {
   $('#cftest').onclick = async (e) => { e.currentTarget.disabled = true; e.currentTarget.textContent = 'กำลังทดสอบ…'; try { CF.test = await api('api/comfy/test'); } catch (x) { CF.test = { ok: false, error: x.message }; } drawComfy(); };
   $('#cfwf').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; const fd = new FormData(); fd.append('file', f); fd.append('name', $('#cfwn').value || f.name.replace(/\.json$/i, ''));
     try { const x = await api('api/comfy/workflows', { method: 'POST', body: fd }); toast(`เพิ่ม workflow แล้ว · พบ ${x.inputs.length} ช่อง`); CF.sel = x.id; await comfyView(); } catch (x) { toast(x.message); } };
+  const wfold = $('#cfwfold'); if (wfold) wfold.ontoggle = () => { CF.wfOpen = wfold.open; };
   app.querySelectorAll('[data-cfsel]').forEach((b) => b.onclick = () => { CF.sel = b.dataset.cfsel; drawComfy(); setTimeout(() => $('#cfform')?.scrollIntoView({ behavior: 'smooth' }), 50); });
   app.querySelectorAll('[data-cfrole]').forEach((b) => b.onclick = async () => { const [k, id0] = b.dataset.cfrole.split('|'); const id = c[k] === id0 ? '' : id0;
-    try { await api('api/comfy/config', { method: 'PUT', body: { [k]: id } }); c[k] = id; drawComfy(); toast(id ? ({ motion: 'ตั้งเป็นภาพเคลื่อนไหวของบรรทัดบรรยายแล้ว (โหมดเล่าเรื่อง)', sfx: 'ตั้งเป็นเสียงเฉพาะจุดแล้ว (ใช้กับบรรทัดที่ใส่ 🔉)' }[k] || 'ตั้งแล้ว · ใช้ในแท็บ 🕺 คลิปเทรนด์') : 'ยกเลิกแล้ว'); } catch (e) { toast(e.message); } });
+    try { await api('api/comfy/config', { method: 'PUT', body: { [k]: id } }); c[k] = id; drawComfy(); toast(id ? ({ lipsync: 'ตั้งเป็นคลิปพูดแล้ว (ใช้กับปุ่ม 🎬 และลิปซิงก์คลิปเทรนด์)', motion: 'ตั้งเป็นภาพเคลื่อนไหวของบรรทัดบรรยายแล้ว (โหมดเล่าเรื่อง)', sfx: 'ตั้งเป็นเสียงเฉพาะจุดแล้ว (ใช้กับบรรทัดที่ใส่ 🔉)' }[k] || 'ตั้งแล้ว · ใช้ในแท็บ 🕺 คลิปเทรนด์') : 'ยกเลิกแล้ว'); } catch (e) { toast(e.message); } });
   app.querySelectorAll('[data-cflip]').forEach((b) => b.onclick = async () => { const id = c.lipsync === b.dataset.cflip ? '' : b.dataset.cflip; try { await api('api/comfy/config', { method: 'PUT', body: { lipsync: id } }); c.lipsync = id; drawComfy(); toast(id ? 'ตั้งเป็น workflow คลิปพูดแล้ว (ใช้กับปุ่ม 🎬 ในบทละคร)' : 'ยกเลิกแล้ว'); } catch (e) { toast(e.message); } });
   app.querySelectorAll('[data-cfdel]').forEach((b) => b.onclick = async () => { if (!sure(b, 'แตะอีกครั้งเพื่อลบ')) return; try { await api(`api/comfy/workflows/${b.dataset.cfdel}`, { method: 'DELETE' }); await comfyView(); } catch (e) { toast(e.message); } });
   const run = $('#cfrun'); if (run) run.onclick = async () => {

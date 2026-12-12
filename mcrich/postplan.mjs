@@ -49,6 +49,15 @@ export function registerPostPlan(app, { q, auth, wrap, log, push = async () => 0
     const month = monthStart();
     res.json({ items: rows.map(view), prod: await prodList(req.uid, rows), platforms: PP_PLATFORMS, status: PP_STATUS, stages: PP_STAGE, month, missions: await missions(req.uid, month), now: new Date() });
   }));
+  // ช่วงวัน (ปฏิทิน): รายการที่นัดโพสต์ หรือโพสต์จริง อยู่ในช่วง from..to (เวลาไทย) · ไม่เกิน 62 วัน
+  app.get('/api/postplan/range', auth, wrap(async (req, res) => {
+    const ok = (x) => /^\d{4}-\d{2}-\d{2}$/.test(x || '');
+    if (!ok(req.query.from) || !ok(req.query.to)) return res.status(400).json({ error: 'ช่วงวันไม่ถูกต้อง' });
+    const from = new Date(`${req.query.from}T00:00:00+07:00`); const to = new Date(new Date(`${req.query.to}T00:00:00+07:00`).getTime() + 864e5);
+    if (!(to > from) || to - from > 62 * 864e5) return res.status(400).json({ error: 'ช่วงวันยาวเกินไป' });
+    const { rows } = await q(`SELECT * FROM post_plan WHERE user_id=$1 AND ((plan_at >= $2 AND plan_at < $3) OR (posted_at >= $2 AND posted_at < $3)) ORDER BY plan_at NULLS LAST, id LIMIT 3000`, [req.uid, from, to]);
+    res.json({ items: rows.map(view) });
+  }));
   app.get('/api/postplan/has', auth, wrap(async (req, res) => {
     res.json({ n: (await q('SELECT count(*)::int n FROM post_plan WHERE user_id=$1', [req.uid])).rows[0].n });
   }));

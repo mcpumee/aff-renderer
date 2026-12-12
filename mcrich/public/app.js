@@ -4551,7 +4551,7 @@ async function ensurePush(ask) {
   return 'on';
 }
 let PP_HAS = null;
-const PLAN_TABS = (cur) => `<nav class="ps-nav" aria-label="เมนูแผนโพสต์">${[['today', 'วันนี้', '#plan?tab=today'], ['goal', 'เป้าหมาย', '#plan?tab=goal'], ['ep', 'แผน EP', '#plan?tab=ep'], ['mission', 'ภารกิจ', '#plan?tab=mission'], ['sched', 'ผลงานที่ตั้งเวลา', '#plan?tab=sched']]
+const PLAN_TABS = (cur) => `<nav class="ps-nav" aria-label="เมนูแผนโพสต์">${[['today', 'ปฏิทิน', '#plan?tab=today'], ['goal', 'เป้าหมาย', '#plan?tab=goal'], ['ep', 'แผน EP', '#plan?tab=ep'], ['mission', 'ภารกิจ', '#plan?tab=mission'], ['sched', 'ผลงานที่ตั้งเวลา', '#plan?tab=sched']]
   .map(([k, l, h]) => `<a href="${h}"${cur === k ? ' aria-current="page"' : ''}>${l}</a>`).join('')}</nav>`;
 // ===== 🎯 แผนโพสต์ › เป้าหมาย: แผน 12 สัปดาห์ · โพสต์จริงเทียบเป้า (นับจากแผน EP) · ตัวเลขรายสัปดาห์ · เส้นชัย · คำแนะนำ =====
 let GR = null, GR_W = null;
@@ -4703,37 +4703,135 @@ async function ppHomeCard(el) {
     <div class="row" style="gap:8px"><a class="btn sm" href="#plan?tab=today" style="flex:1">✅ งานวันนี้</a><a class="btn dark sm" href="#plan?tab=goal" style="flex:1">🏁 เป้าหมาย</a><a class="btn dark sm" href="#plan?tab=mission" style="flex:1">🎯 ภารกิจ</a></div></section>`;
 }
 
-// ---------- วันนี้: ต้องผลิต / ต้องโพสต์ / ภารกิจ ----------
+// ===== 📅 ปฏิทินงานโพสต์ (แท็บแรกของแผนโพสต์): รายวัน / รายสัปดาห์ / รายเดือน · แยกแพลตฟอร์ม · เป้าต่อวัน (+/−) พร้อมเตือนเมื่อต่ำกว่าเงื่อนไข =====
+const CAL = { mode: 'day', sel: null };
+const cYmd = (d) => { const x = new Date(d); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
+const cAdd = (ymd, n) => { const x = new Date(`${ymd}T12:00:00`); x.setDate(x.getDate() + n); return cYmd(x); };
+const cMon = (ymd) => { const x = new Date(`${ymd}T12:00:00`); const w = (x.getDay() + 6) % 7; return cAdd(ymd, -w); };
+// แพลตฟอร์มของแผนโพสต์ → แพลตฟอร์มของแผนเป้าหมาย (growth)
+const C_MAP = { shopee: 'shopee', tiktok: 'tiktok', yts: 'youtube', fb: 'facebook', ig: 'ig', thaimart: 'thaimart' };
+const C_BACK = { shopee: 'shopee', tiktok: 'tiktok', youtube: 'yts', facebook: 'fb', ig: 'ig', thaimart: 'thaimart' };
+// เงื่อนไขของแต่ละเจ้า: ขั้นต่ำต่อวันที่ไม่ควรต่ำกว่า + เหตุผล (เกณฑ์ ธ.ค. 2569)
+const C_RULE = {
+  shopee: { min: 1, why: 'Shopee Creator Level นับ "จำนวนวันที่โพสต์" ต่อเดือน (เลเวล 2 ต้อง ≥10 วัน) · เว้นวันจะไม่ถึงเลเวล', info: 'ภารกิจรายเดือนดูในแอป Shopee › Affiliate › ภารกิจ' },
+  youtube: { min: 1, why: 'YouTube ต้องมีคลิปสาธารณะ ≥3 คลิปใน 90 วัน และวิว Shorts 90 วันมาจากการลงสม่ำเสมอ', info: 'ปักสินค้า: 500 ผู้ติดตาม + 3 ล้านวิว Shorts/90 วัน · โฆษณา: 1,000 + 10 ล้านวิว (1 ก.พ. 70 เป็น 20 ล้าน)' },
+  tiktok: { min: 0, why: '', info: 'ปักตะกร้า: ผู้ติดตาม 1,000 (อายุ 18+) · Creator Rewards: 10,000 + 100,000 วิว/30 วัน (เช็กว่าเปิดในไทย)' },
+  facebook: { min: 0, why: '', info: 'ดาว: ผู้ติดตาม 500 ต่อเนื่อง 30 วัน · โปรแกรมสร้างรายได้: แบบรับเชิญ' },
+  ig: { min: 0, why: '', info: '' },
+  thaimart: { min: 0, why: '', info: 'Affiliate ค่าคอมตามสินค้า · ภารกิจดูในแอป Thaimart' },
+};
 async function todayView() {
   PP_HAS = true;
-  app.innerHTML = `${topbar('งานวันนี้', 'works')}<main>${PLAN_TABS('today')}${LOAD()}</main>${nav('works')}`;
-  const d = await api('api/postplan');
-  const t0 = new Date(); t0.setHours(0, 0, 0, 0); const t1 = new Date(t0.getTime() + 864e5), t2 = new Date(t0.getTime() + 2 * 864e5);
-  const make = d.prod.filter((p) => p.stage !== 'ready' && p.open && p.due && new Date(p.due) < t2).sort((a, b) => new Date(a.due) - new Date(b.due));
-  const noDate = d.prod.filter((p) => p.stage !== 'ready' && p.open && !p.due).length;
-  const post = d.items.filter((x) => !['posted', 'skip'].includes(x.status) && x.planAt && new Date(x.planAt) < t1).sort((a, b) => new Date(a.planAt) - new Date(b.planAt));
-  const tmr = d.items.filter((x) => !['posted', 'skip'].includes(x.status) && x.planAt && new Date(x.planAt) >= t1 && new Date(x.planAt) < t2).length;
-  const ms = d.missions.filter((m) => !m.ok);
-  const doneToday = d.items.filter((x) => x.status === 'posted' && x.postedAt && new Date(x.postedAt) >= t0).length;
-  const all = make.length + post.length;
-  $('main').innerHTML = `${PLAN_TABS('today')}
-    <section class="card"><div class="row between"><b>${new Date().toLocaleDateString('th-TH', { weekday: 'long', day: 'numeric', month: 'long' })}</b><span class="muted">โพสต์แล้ววันนี้ ${doneToday}</span></div>
-      <span class="muted">${all ? `เหลือ ${make.length ? `ผลิต ${make.length} EP · ` : ''}โพสต์ ${post.length} รายการ` : 'วันนี้เคลียร์ครบแล้ว 🎉'}${tmr ? ` · พรุ่งนี้โพสต์ ${tmr}` : ''}</span></section>
-    <h2>🎬 ต้องผลิตให้เสร็จ</h2>
-    ${make.length ? make.map((p) => { const late = new Date(p.due) < t0; const lab = `${p.series} ${p.ep}`; return `<section class="card"><div class="row between" style="gap:8px"><b>${esc(lab)}</b><span class="badge ${late ? 'b-warn' : 'b-lime'}">${late ? '🔴 เลยกำหนด' : new Date(p.due) < t1 ? '🟠 วันนี้' : '🟡 พรุ่งนี้'}</span></div>
-      <span class="muted" style="font-size:13px">ต้องเสร็จ ${ppDay(p.due)}${p.firstPost ? ` · โพสต์แรก ${ppDay(p.firstPost)} ${ppTime(p.firstPost)}` : ''}</span>
-      <div class="pp-ctl">${ppStageSel(p, d.stages, lab)}${ppDueIn(p, lab)}</div></section>`; }).join('') : '<p class="muted">ไม่มีงานผลิตที่ต้องเสร็จวันนี้/พรุ่งนี้</p>'}
-    ${noDate ? `<p class="muted" style="font-size:13px">มี ${noDate} EP ที่ยังไม่มีวันโพสต์ ไปตั้งวันที่แท็บ "แผน EP" เพื่อให้ระบบคำนวณวันผลิต</p>` : ''}
-    <h2>📣 ต้องโพสต์วันนี้</h2>
-    ${post.length ? `<div class="list">${post.map((x) => { const f = ppFlag(x); return `<div style="flex-direction:column;align-items:stretch;gap:8px">
-      <div class="row between" style="gap:8px"><span><b>${ppTime(x.planAt)} · ${esc(x.platformLabel)}</b><br><span class="muted">${esc(x.series)} ${esc(x.ep)}${new Date(x.planAt) < t0 ? ` · นัดไว้ ${ppDay(x.planAt)}` : ''}</span></span><span class="badge ${f[1]}">${f[0]} ${f[2]}</span></div>
-      <div class="pp-ctl"><select data-st="${x.id}" aria-label="สถานะ ${esc(x.platformLabel)} ${esc(x.ep)}">${Object.entries(d.status).map(([v, l]) => `<option value="${v}"${x.status === v ? ' selected' : ''}>${l}</option>`).join('')}</select>
-        <button type="button" class="btn sm" data-posted="${x.id}">✅ โพสต์แล้ว</button></div></div>`; }).join('')}</div>` : '<p class="muted">ไม่มีโพสต์ค้างวันนี้</p>'}
-    <h2>🎯 ภารกิจเดือนนี้</h2>
-    ${ms.length ? `<div class="list">${ms.map((m) => `<a href="#plan?tab=mission" style="flex-direction:column;align-items:stretch;gap:6px"><span class="row between"><b>${esc(m.title)}</b><span class="muted">${num(m.done)}/${num(m.target)}</span></span>
-      <span class="pp-bar"><i style="width:${Math.min(100, (m.done / m.target) * 100)}%"></i></span><span class="muted" style="font-size:13px">ต้องทำ ~${m.perDay} ${esc(m.unit)}/วัน · รางวัล ${num(m.reward)} บาท</span></a>`).join('')}</div>`
-      : d.missions.length ? '<p class="muted">ทำภารกิจครบทุกข้อแล้ว 🎉</p>' : '<p class="muted">ยังไม่มีภารกิจเดือนนี้ <a href="#plan?tab=mission">ตั้งภารกิจ ›</a></p>'}`;
-  ppBind(d, () => todayView().catch((e) => toast(e.message)));
+  if (!CAL.sel) CAL.sel = cYmd(new Date());
+  app.innerHTML = `${topbar('ปฏิทินงาน', 'works')}<main>${PLAN_TABS('today')}${LOAD()}</main>${nav('works')}`;
+  const sel = CAL.sel, today = cYmd(new Date());
+  const m0 = `${sel.slice(0, 8)}01`; const gridFrom = cMon(m0);
+  const mEnd = cAdd(`${cAdd(m0, 32).slice(0, 8)}01`, -1); const gridTo = cAdd(cMon(mEnd), 6);
+  const wFrom = cMon(sel), wTo = cAdd(wFrom, 6);
+  const from = [gridFrom, wFrom, cAdd(today, -7)].sort()[0], to = [gridTo, wTo, today].sort().pop();
+  const [d, gr, rg] = await Promise.all([api('api/postplan'), api('api/growth').catch(() => null), api(`api/postplan/range?from=${from}&to=${to}`)]);
+  if (!location.hash.startsWith('#plan') || (new URLSearchParams(location.hash.split('?')[1] || '').get('tab') || 'today') !== 'today') return;
+  const items = rg.items;
+  const P = gr?.platforms || [['shopee', 'Shopee Video'], ['tiktok', 'TikTok'], ['youtube', 'YouTube Shorts'], ['facebook', 'Facebook Reels'], ['ig', 'IG Reels'], ['thaimart', 'Thaimart']];
+  const pName = Object.fromEntries(P);
+  // เป้าต่อวันของวันที่ ymd จากแผน 12 สัปดาห์
+  const phaseOf = (ymd) => { if (!gr) return null; const w = Math.floor((new Date(`${ymd}T12:00:00`) - new Date(`${gr.start}T12:00:00`)) / (7 * 864e5)) + 1; if (w < 1) return null; return gr.phases.find((p) => w >= p.weeks[0] && w <= p.weeks[1]) || gr.phases[gr.phases.length - 1]; };
+  const tgtOf = (ymd, k) => phaseOf(ymd)?.day?.[k] || 0;
+  const dOf = (x) => cYmd(x);
+  const done = {}, plan = {};
+  for (const x of items) {
+    const k = C_MAP[x.platform] || 'other';
+    if (x.status === 'posted' && x.postedAt) { const y = dOf(x.postedAt); ((done[y] ||= {})[k] = (done[y][k] || 0) + 1); }
+    if (x.planAt) { const y = dOf(x.planAt); ((plan[y] ||= {})[k] ||= []).push(x); }
+  }
+  const sumDay = (ymd) => { let t = 0, n = 0; for (const [k] of P) { const tg = tgtOf(ymd, k); t += tg; n += Math.min(done[ymd]?.[k] || 0, tg); } return { t, n }; };
+  const stOf = (ymd) => { const { t, n } = sumDay(ymd); const pl = Object.values(plan[ymd] || {}).flat().filter((x) => !['posted', 'skip'].includes(x.status)).length;
+    if (!t) return { c: pl ? 'plan' : 'none', t, n, pl };
+    if (ymd > today) return { c: 'future', t, n, pl };
+    if (n >= t) return { c: 'ok', t, n, pl };
+    return { c: ymd === today ? 'now' : n ? 'part' : 'miss', t, n, pl }; };
+  // เงื่อนไข: ภารกิจนับคลิปที่ยังไม่ครบ → ต้องลงต่อวันเท่าไหร่
+  const need = (k) => { const r = C_RULE[k] || { min: 0, why: '' }; let min = r.min, why = r.why;
+    for (const m of d.missions.filter((x) => !x.ok && x.kind === 'clips' && C_MAP[x.platform] === k)) { const n = Math.ceil(m.perDay); if (n > min) { min = n; why = `ภารกิจ "${m.title}" ต้อง ~${m.perDay}/วัน (เหลือ ${m.left} ใน ${m.daysLeft} วัน)`; } }
+    return { min, why }; };
+  // KPI
+  const tToday = sumDay(today);
+  const past = items.filter((x) => x.planAt && new Date(x.planAt) < new Date() && new Date(x.planAt) > new Date(Date.now() - 7 * 864e5) && x.status !== 'skip');
+  const onTime = past.filter((x) => x.status === 'posted' && x.postedAt && new Date(x.postedAt) - new Date(x.planAt) <= 3 * 3600e3).length;
+  const mOk = d.missions.filter((m) => m.ok).length;
+  const kpi = `<div class="cal-kpi">
+    <section class="card"><span class="muted">โพสต์วันนี้</span><b class="cal-big">${tToday.n}<small>/${tToday.t || '–'}</small></b><span class="badge ${tToday.t && tToday.n >= tToday.t ? 'b-ok' : 'b-lime'}">${tToday.t ? `${Math.round((tToday.n / tToday.t) * 100)}%` : gr && gr.daysToStart > 0 ? `เริ่มอีก ${gr.daysToStart} วัน` : 'ยังไม่มีเป้า'}</span></section>
+    <section class="card"><span class="muted">ตรงเวลา 7 วัน</span><b class="cal-big">${past.length ? Math.round((onTime / past.length) * 100) : '–'}<small>${past.length ? '%' : ''}</small></b><span class="muted" style="font-size:12px">${onTime}/${past.length} โพสต์ภายใน 3 ชม.</span></section>
+    <a class="card" href="#plan?tab=mission"><span class="muted">ภารกิจเดือนนี้</span><b class="cal-big">${mOk}<small>/${d.missions.length}</small></b><span class="muted" style="font-size:12px">ดูภารกิจ ›</span></a></div>`;
+  // ตัวเลือกมุมมอง
+  const label = CAL.mode === 'month' ? new Date(`${sel}T12:00:00`).toLocaleDateString('th-TH', { month: 'long', year: 'numeric' })
+    : CAL.mode === 'week' ? `${new Date(`${wFrom}T12:00:00`).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' })} – ${new Date(`${wTo}T12:00:00`).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' })}`
+    : new Date(`${sel}T12:00:00`).toLocaleDateString('th-TH', { weekday: 'long', day: 'numeric', month: 'long' });
+  const bar = `<section class="card cal-bar"><div class="chips" role="group" aria-label="มุมมอง">${[['day', 'วัน'], ['week', 'สัปดาห์'], ['month', 'เดือน']].map(([k, l]) => `<button type="button" class="chip" data-cm="${k}" aria-pressed="${CAL.mode === k}">${l}</button>`).join('')}</div>
+    <div class="row between" style="gap:8px"><button type="button" class="btn dark sm" data-cnav="-1" aria-label="ก่อนหน้า">‹</button><b style="text-align:center">${label}</b><button type="button" class="btn dark sm" data-cnav="1" aria-label="ถัดไป">›</button></div>
+    ${sel !== today ? '<button type="button" class="linkbtn" data-ctoday style="align-self:center">กลับไปวันนี้</button>' : ''}</section>`;
+  const TH = ['จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส', 'อา'];
+  const icon = (s) => (s.c === 'ok' ? '✓' : s.c === 'miss' ? '✕' : s.c === 'part' || s.c === 'now' ? `${s.n}/${s.t}` : s.c === 'future' || s.c === 'plan' ? (s.pl || '') : '');
+  let view = '';
+  if (CAL.mode === 'month') {
+    const cells = []; for (let y = gridFrom; y <= gridTo; y = cAdd(y, 1)) cells.push(y);
+    view = `<section class="card"><div class="cal-grid">${TH.map((t) => `<span class="cal-h">${t}</span>`).join('')}${cells.map((y) => { const s = stOf(y); const out = y.slice(0, 7) !== sel.slice(0, 7);
+      return `<button type="button" class="cal-d ${s.c}${y === sel ? ' sel' : ''}${y === today ? ' td' : ''}${out ? ' out' : ''}" data-cd="${y}" aria-label="${y} ${s.t ? `โพสต์ ${s.n} จาก ${s.t}` : ''}${s.pl ? ` นัดไว้ ${s.pl}` : ''}"><small>${Number(y.slice(8))}</small><i>${icon(s)}</i></button>`; }).join('')}</div>
+      <div class="cal-leg"><span><i class="cal-dot ok"></i>ครบเป้า</span><span><i class="cal-dot part"></i>ยังไม่ครบ</span><span><i class="cal-dot miss"></i>ไม่ได้โพสต์</span><span><i class="cal-dot future"></i>ตัวเลข = นัดไว้</span></div></section>`;
+  }
+  if (CAL.mode === 'week') {
+    const days = Array.from({ length: 7 }, (_, i) => cAdd(wFrom, i));
+    view = `<section class="card cal-wk"><div class="cal-wrow cal-whead"><span></span>${days.map((y, i) => `<button type="button" data-cd="${y}" class="${y === sel ? 'sel' : ''}${y === today ? ' td' : ''}">${TH[i]}<br><b>${Number(y.slice(8))}</b></button>`).join('')}</div>
+      ${P.map(([k, l]) => `<div class="cal-wrow"><span class="cal-wp">${esc(l.replace(' Video', '').replace(' Reels', '').replace(' Shorts', ''))}</span>${days.map((y) => { const t = tgtOf(y, k), n = done[y]?.[k] || 0, pl = (plan[y]?.[k] || []).filter((x) => !['posted', 'skip'].includes(x.status)).length;
+        const c = !t ? (n ? 'ok' : '') : y > today ? 'future' : n >= t ? 'ok' : y === today ? 'now' : n ? 'part' : 'miss';
+        return `<span class="cal-wc ${c}" title="${l} ${y}">${t ? `${n}/${t}` : n || (pl ? `·${pl}` : '')}</span>`; }).join('')}</div>`).join('')}
+      <span class="muted" style="font-size:12px">ช่อง = โพสต์แล้ว/เป้า · ·n = นัดไว้ · แตะวันที่ด้านบนเพื่อดูรายละเอียด</span></section>`;
+  }
+  if (CAL.mode === 'day') {
+    const days = Array.from({ length: 7 }, (_, i) => cAdd(wFrom, i));
+    view = `<section class="card"><div class="cal-grid">${days.map((y, i) => { const s = stOf(y); return `<button type="button" class="cal-d ${s.c}${y === sel ? ' sel' : ''}${y === today ? ' td' : ''}" data-cd="${y}" aria-label="${y}"><small>${TH[i]} ${Number(y.slice(8))}</small><i>${icon(s)}</i></button>`; }).join('')}</div></section>`;
+  }
+  // รายละเอียดวันที่เลือก: แยกแพลตฟอร์ม
+  const isPast = sel < today;
+  const prep = (d.prod || []).filter((p) => p.stage !== 'ready' && p.open && p.due && (dOf(p.due) === sel || (sel === today && dOf(p.due) < today)));
+  const card = ([k, l]) => {
+    const t = tgtOf(sel, k), n = done[sel]?.[k] || 0, xs = plan[sel]?.[k] || [], nd = need(k), r = C_RULE[k] || {};
+    const low = phaseOf(sel) && t < nd.min;
+    const ms = (gr?.milestones || []).filter((m) => m.p === k && !m.done)[0];
+    const msTxt = ms ? (() => { const p = ms.parts.filter(([, v]) => v.have < v.need)[0]; return `${ms.name}${p ? ` · ${p[0]} ${num(p[1].have)}/${num(p[1].need)}` : ''}`; })() : r.info;
+    if (!t && !n && !xs.length && !low) return '';
+    return `<section class="card cal-pf${low ? ' warn' : ''}">
+      <div class="row between" style="gap:8px"><b>${esc(l)}</b>
+        ${phaseOf(sel) && !isPast ? `<span class="cal-step"><button type="button" class="btn dark sm" data-ct="${k}" data-v="${t - 1}" aria-label="ลดเป้า ${esc(l)}"${t <= 0 ? ' disabled' : ''}>−</button><b>${n}/${t}</b><button type="button" class="btn dark sm" data-ct="${k}" data-v="${t + 1}" aria-label="เพิ่มเป้า ${esc(l)}">+</button></span>` : `<b>${n}${t ? `/${t}` : ''}</b>`}</div>
+      ${t ? `<div class="pp-bar" aria-hidden="true"><i style="width:${Math.min(100, (n / t) * 100)}%"></i></div>` : ''}
+      ${low ? `<span class="cal-warn">⚠️ เป้า ${t}/วัน ต่ำกว่าเงื่อนไข (ขั้นต่ำ ${nd.min}): ${esc(nd.why)}</span>` : nd.min && t ? `<span class="muted" style="font-size:12px">เงื่อนไข: ขั้นต่ำ ${nd.min}/วัน · ${esc(nd.why)}</span>` : ''}
+      ${msTxt ? `<span class="muted" style="font-size:12px">🏆 ${esc(msTxt)}</span>` : ''}
+      ${xs.map((x) => `<div class="cal-it"><span><b>${ppTime(x.planAt)}</b> ${esc(x.series)} ${esc(x.ep)}${x.channel ? ` · ${esc(x.channel)}` : ''}</span>
+        ${x.status === 'posted' ? '<span class="badge b-ok">✅ โพสต์แล้ว</span>' : `<span class="row" style="gap:6px"><select data-st="${x.id}" aria-label="สถานะ ${esc(x.ep)}">${Object.entries(d.status).map(([v, lb]) => `<option value="${v}"${x.status === v ? ' selected' : ''}>${lb}</option>`).join('')}</select><button type="button" class="btn sm" data-posted="${x.id}" aria-label="โพสต์แล้ว ${esc(x.ep)}">✅</button></span>`}</div>`).join('')}
+      ${t && xs.filter((x) => x.status !== 'skip').length < t && !isPast ? `<span class="muted" style="font-size:12px">ยังไม่ได้นัดคลิปอีก ${t - xs.filter((x) => x.status !== 'skip').length} ช่อง · <a href="#plan?tab=ep">เพิ่มในแผน EP</a></span>` : ''}</section>`;
+  };
+  const other = Object.entries(plan[sel] || {}).filter(([k]) => k === 'other').flatMap(([, xs]) => xs);
+  const dayPanel = `<h2>${new Date(`${sel}T12:00:00`).toLocaleDateString('th-TH', { weekday: 'long', day: 'numeric', month: 'short' })}${sel === today ? ' · วันนี้' : ''}</h2>
+    ${!phaseOf(sel) && gr ? `<p class="muted" style="font-size:13px">${sel < gr.start ? `ยังไม่เริ่มแผน 12 สัปดาห์ (เริ่ม ${grDate(gr.start)}) · วันนี้ไม่มีเป้าต่อวัน` : ''}</p>` : ''}
+    ${prep.length ? `<section class="card"><b>🎬 ต้องเตรียม (${prep.length})</b>${prep.map((p) => `<div class="row between" style="gap:8px;font-size:14px"><span>${esc(p.series)} ${esc(p.ep)}</span><span class="muted">ตอนนี้: ${esc(p.stageLabel)}</span></div>`).join('')}</section>` : ''}
+    ${P.map(card).join('') || ''}
+    ${other.length ? `<section class="card"><b>อื่น ๆ</b>${other.map((x) => `<div class="cal-it"><span><b>${ppTime(x.planAt)}</b> ${esc(x.series)} ${esc(x.ep)} → ${esc(x.platformLabel)}${x.channel ? ` · ${esc(x.channel)}` : ''}</span>${x.status === 'posted' ? '<span class="badge b-ok">✅</span>' : `<button type="button" class="btn sm" data-posted="${x.id}">✅</button>`}</div>`).join('')}</section>` : ''}
+    ${!P.some(([k]) => tgtOf(sel, k) || done[sel]?.[k] || plan[sel]?.[k]) && !other.length && !prep.length ? '<p class="muted">ไม่มีงานวันนี้</p>' : ''}`;
+  $('main').innerHTML = `${PLAN_TABS('today')}${kpi}${bar}${view}${dayPanel}`;
+  const re = () => todayView().catch((e) => toast(e.message));
+  ppBind(d, re);
+  app.querySelectorAll('[data-cm]').forEach((b) => b.onclick = () => { CAL.mode = b.dataset.cm; re(); });
+  app.querySelectorAll('[data-cd]').forEach((b) => b.onclick = () => { CAL.sel = b.dataset.cd; re(); });
+  app.querySelectorAll('[data-cnav]').forEach((b) => b.onclick = () => { const n = Number(b.dataset.cnav);
+    if (CAL.mode === 'month') { const x = new Date(`${CAL.sel.slice(0, 8)}01T12:00:00`); x.setMonth(x.getMonth() + n); CAL.sel = cYmd(x); } else CAL.sel = cAdd(CAL.sel, CAL.mode === 'week' ? 7 * n : n); re(); });
+  const bt = $('[data-ctoday]'); if (bt) bt.onclick = () => { CAL.sel = today; re(); };
+  // ปรับเป้าต่อวัน (ช่วงของแผน 12 สัปดาห์ที่วันนั้นอยู่) · ต่ำกว่าเงื่อนไข → ถามยืนยัน
+  app.querySelectorAll('[data-ct]').forEach((b) => b.onclick = async () => {
+    const k = b.dataset.ct, v = Math.max(0, Math.min(20, Number(b.dataset.v))), nd = need(k), ph = phaseOf(sel); if (!ph) return;
+    if (v < nd.min && !confirm(`⚠️ ลด ${pName[k]} เหลือ ${v}/วัน ต่ำกว่าเงื่อนไข (ขั้นต่ำ ${nd.min}/วัน)\n\n${nd.why}\n\nยืนยันจะลดไหม?`)) return;
+    const i = gr.phases.indexOf(ph); const phases = gr.phases.map(() => ({ day: {} })); phases[i].day[k] = v;
+    try { await api('api/growth/settings', { method: 'PUT', body: { phases } }); toast(`${pName[k]}: เป้า ${v}/วัน (ช่วง "${ph.name}" สัปดาห์ ${ph.weeks[0]}–${ph.weeks[1]})`); re(); } catch (e) { toast(e.message); }
+  });
 }
 
 async function ppView() {

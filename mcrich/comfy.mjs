@@ -138,7 +138,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
 
   // ---- ตั้งค่า / ทดสอบ ----
   app.get('/api/comfy/config', auth, admin(async (_req, res) => {
-    const c = cfg(); res.json({ base: c.base || '', url: base(), user: c.user || '', hasPass: !!process.env.COMFYUI_PASSWORD, lipsync: c.lipsync || '', motion: c.motion || '', sfx: c.sfx || '', tail: c.tail === undefined ? TAIL_DEF : tailSec(c.tail) });
+    const c = cfg(); res.json({ base: c.base || '', url: base(), user: c.user || '', hasPass: !!process.env.COMFYUI_PASSWORD, lipsync: c.lipsync || '', motion: c.motion || '', sfx: c.sfx || '', tdance: c.tdance || '', treplace: c.treplace || '', tmusic: c.tmusic || '', tail: c.tail === undefined ? TAIL_DEF : tailSec(c.tail) });
   }));
   app.put('/api/comfy/config', auth, admin(async (req, res) => {
     const b = req.body || {}; const c = cfg();
@@ -146,6 +146,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
     if (b.user !== undefined) c.user = clean(b.user, 40);
     if (b.lipsync !== undefined) c.lipsync = wfGet(b.lipsync) ? b.lipsync : '';
     if (b.motion !== undefined) c.motion = wfGet(b.motion) ? b.motion : '';   // ภาพเคลื่อนไหวบรรทัดบรรยาย (Wan i2v: ภาพ + ข้อความ)
+    for (const k of ['tdance', 'treplace', 'tmusic']) if (b[k] !== undefined) c[k] = wfGet(b[k]) ? b[k] : ''; // 🕺 คลิปเทรนด์: เต้นตาม (Wan Animate 2) · แทนคนในคลิป (Wan 2.2 Animate Mix) · เต้นจากเพลง (Wan Dancer)
     if (b.sfx !== undefined) c.sfx = wfGet(b.sfx) ? b.sfx : '';               // เสียงเฉพาะจุดจากวิดีโอ (MMAudio: วิดีโอ + ข้อความ)
     if (b.tail !== undefined) c.tail = tailSec(b.tail);
     writeJ(CFG, c); res.json({ ok: true, url: base() });
@@ -183,7 +184,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
   }));
   app.delete('/api/comfy/workflows/:id', auth, admin(async (req, res) => {
     const w = wfGet(req.params.id); if (w) fs.rmSync(path.join(WF, `${w.id}.json`), { force: true });
-    const c = cfg(); let ch = false; for (const k of ['lipsync', 'motion', 'sfx']) if (c[k] === req.params.id) { c[k] = ''; ch = true; } if (ch) writeJ(CFG, c);
+    const c = cfg(); let ch = false; for (const k of ['lipsync', 'motion', 'sfx', 'tdance', 'treplace', 'tmusic']) if (c[k] === req.params.id) { c[k] = ''; ch = true; } if (ch) writeJ(CFG, c);
     res.json({ ok: true });
   }));
 
@@ -619,5 +620,5 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
   // ลบงานเก่าเกิน 30 วัน
   const sweep = () => { const cut = Date.now() - KEEP_DAYS * 864e5; for (const f of fs.readdirSync(JOBS)) { const j = readJ(path.join(JOBS, f)); if (j && j.at < cut) { fs.rmSync(path.join(OUT, j.id), { recursive: true, force: true }); fs.rmSync(path.join(JOBS, f), { force: true }); } } };
   setTimeout(sweep, 90e3); setInterval(sweep, 6 * 3600e3).unref?.();
-  return { submitOrWait, jobGet, wfGet, wfList, jobView, outFile: (j, f) => path.join(OUT, j.id, f), onDone: (fn) => HOOKS.push(fn), isAdmin };
+  return { submitOrWait, jobGet, wfGet, wfList, jobView, outFile: (j, f) => path.join(OUT, j.id, f), onDone: (fn) => HOOKS.push(fn), isAdmin, role: (k) => wfGet(cfg()[k]) };
 }

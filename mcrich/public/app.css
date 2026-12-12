@@ -687,3 +687,10 @@ details.card:not([open]) > :not(summary) { display: none; }
 .cal-warn { font-size: 13px; color: #e5484d; font-weight: 600; }
 .cal-it { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 14px; padding-top: 8px; border-top: 1px solid var(--line2, var(--line)); }
 .cal-it select { padding: 6px 8px; font-size: 13px; max-width: 130px; }
+
+/* 🕺 คลิปเทรนด์ */
+.tr-chars { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.tr-ch { display: flex; flex-direction: column; align-items: center; gap: 4px; background: var(--s2); border: 2px solid transparent; border-radius: 12px; padding: 6px; color: inherit; font: inherit; font-size: 13px; cursor: pointer; }
+.tr-ch img { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; border-radius: 8px; }
+.tr-ch small { font-size: 10px; color: var(--muted); }
+.tr-ch[aria-pressed="true"] { border-color: var(--lime); }

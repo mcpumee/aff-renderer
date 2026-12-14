@@ -688,10 +688,10 @@ function stCheck(D, B) {
   c.loc = !!stLocImg(B); if (!c.loc) miss.push({ k: 'loc', t: B.loc ? 'ภาพฉากที่เลือกหายจากคลัง' : 'ยังไม่เลือกภาพฉาก' });
   const used = stSubProps(B); const noP = used.filter((x) => !prMain(stProp(x)));
   c.prop = used.length ? !noP.length : null; if (noP.length) miss.push({ k: 'prop', t: `สินค้าไม่มีภาพ: ${noP.map(stPropName).join(', ')}` });
-  const noVoice = cast.filter((x) => spk.some((L) => L.c === x.id) && !x.voiceId); if (noVoice.length) miss.push({ k: 'voice', t: `ยังไม่เลือกเสียงให้: ${noVoice.map((x) => x.name).join(', ')}` });
+  const noVoice = cast.filter((x) => spk.some((L) => L.c === x.id) && !scCastVoice(x).voiceId); if (noVoice.length) miss.push({ k: 'voice', t: `ยังไม่เลือกเสียงให้: ${noVoice.map((x) => x.name).join(', ')}` });
   if (tell && lines.some(stIsNar) && !D.narrator?.voiceId) miss.push({ k: 'voice', t: 'ยังไม่เลือกเสียงผู้บรรยาย' });
   const aOk = lines.filter((L) => L.audio && !L.stale); const stale = lines.filter((L) => L.audio && L.stale).length;
-  const wrong = lines.filter((L) => { const k = D.cast?.find((x) => x.id === L.c); return L.audio?.v && k?.voiceId && L.audio.v !== k.voiceId; }).length;
+  const wrong = lines.filter((L) => { const k = D.cast?.find((x) => x.id === L.c); const v = k && scCastVoice(k).voiceId; return L.audio?.v && v && L.audio.v !== v; }).length;
   c.voice = [aOk.length - wrong, lines.length];
   if (aOk.length < lines.length) miss.push({ k: 'voice', t: `ยังไม่มีเสียง ${lines.length - aOk.length} บรรทัด${stale ? ` (แก้บทหลังสร้าง ${stale})` : ''}` });
   if (wrong) miss.push({ k: 'voice', t: `เสียงไม่ตรงตัวละคร ${wrong} บรรทัด (เปลี่ยนเสียงหลังสร้าง)` });
@@ -978,6 +978,9 @@ const DM_ACTS = [['stand', 'ยืน'], ['talk', 'พูด'], ['walk', 'เด
 let DM = { chars: null, status: null, add: null };
 // โปรไฟล์ตัวละครจากคลังกลาง (ชุดประจำตัว · ของติดตัว · นิสัย · วิธีพูด · เป้าหมาย)
 const dmProfile = (slug) => DM.chars?.[dmSlug(slug)]?.profile || null;
+// เสียงของตัวละครในบท: ถ้าผูกกับคลังตัวละคร → ใช้เสียงประจำตัวจากคลัง (ตั้งที่เดียว ใช้ทุกเรื่อง) · ไม่ผูก → เสียงที่ตั้งในบทนี้
+const dmLinked = (c) => !!(c?.slug && DM.chars?.[dmSlug(c.slug)]);
+const scCastVoice = (c) => { const pf = dmLinked(c) ? dmProfile(c.slug) : null; return pf?.voiceId ? { voiceId: pf.voiceId, voice: pf.voiceName || c.voice || '', lib: true } : { voiceId: c?.voiceId || '', voice: c?.voice || '', lib: false }; };
 // รายละเอียดตัวละครที่ส่งให้ AI เขียนเรื่อง/บท = คำบรรยายในบท + โปรไฟล์จากคลัง
 function dmDetailOf(c) {
   const pf = dmProfile(c?.slug); const base = String(c?.detail || '').trim();
@@ -1181,7 +1184,7 @@ function scVoiceChanged(D, cid, voiceId) {
 async function scGen(lines, redraw) {
   const D = SC.data;
   const who = (L) => (L.c === '_nar' ? 'ผู้บรรยาย' : D.cast.find((x) => x.id === L.c)?.name || 'ไม่ระบุผู้พูด');
-  const vc = (L) => (L.c === '_nar' ? D.narrator : D.cast.find((x) => x.id === L.c));
+  const vc = (L) => { if (L.c === '_nar') return D.narrator; const c = D.cast.find((x) => x.id === L.c); return c ? { ...c, voiceId: scCastVoice(c).voiceId } : null; };
   // ทำใหม่ด้วย: บรรทัดที่เสียงเดิมไม่ตรงกับเสียงที่ตั้งให้ตัวละครตอนนี้ (เปลี่ยนเสียงหลังสร้าง)
   const todo = lines.filter((L) => L.ok && L.text && L.text.trim() && (!L.audio || L.stale || (L.audio.v && vc(L)?.voiceId && L.audio.v !== vc(L).voiceId)));
   if (!todo.length) return toast('ไม่มีบรรทัดที่อนุมัติแล้วและยังไม่มีเสียง');
@@ -1283,9 +1286,10 @@ function drawScriptHome() {
     <section class="card" style="gap:8px"><div class="row between"><b>🧑 ตัวละคร & เสียงพากย์ (${D.cast.length})</b><button type="button" class="btn dark sm" id="ccadd">+ เพิ่ม</button></div>
       ${D.cast.length ? '' : '<span class="muted" style="font-size:13px">เพิ่มตัวละครก่อน แล้วใส่ชื่อเสียง ElevenLabs กับนิสัย (AI ใช้นิสัยนี้ช่วยเขียนบท)</span>'}
       ${D.cast.map((c, i) => `<details class="card" data-cco="${c.id}" ${SC.open[c.id] ? 'open' : ''} style="padding:10px;gap:6px;background:var(--s2)">
-        <summary style="cursor:pointer;display:flex;justify-content:space-between;gap:6px"><span><b data-ccn="${i}">${esc(c.name || 'ตัวละครใหม่')}</b> <span class="muted" style="font-size:12px" data-ccv="${i}">🎙️ ${esc(c.voice || 'ยังไม่ใส่เสียง')}</span></span><span aria-hidden="true">▾</span></summary>
+        <summary style="cursor:pointer;display:flex;justify-content:space-between;gap:6px"><span><b data-ccn="${i}">${esc(c.name || 'ตัวละครใหม่')}</b> <span class="muted" style="font-size:12px" data-ccv="${i}">🎙️ ${esc(scCastVoice(c).voice || 'ยังไม่ใส่เสียง')}${scCastVoice(c).lib ? ' · คลัง' : ''}</span></span><span aria-hidden="true">▾</span></summary>
         <input type="text" maxlength="40" data-cc="${i}" data-k="name" value="${esc(c.name)}" placeholder="ชื่อตัวละคร เช่น Ann">
-        ${SCV?.enabled && SCV.voices?.length ? `<div style="display:flex;gap:6px"><select data-ccvs="${i}" style="flex:1;min-width:0"><option value="">— เลือกเสียง —</option>${scVoiceList(c.voiceId).map((v) => `<option value="${v.id}"${c.voiceId === v.id ? ' selected' : ''}>${esc(scVName(v))}</option>`).join('')}</select></div>
+        ${SCV?.enabled && SCV.voices?.length ? `<div style="display:flex;gap:6px"><select data-ccvs="${i}" style="flex:1;min-width:0"><option value="">— เลือกเสียง —</option>${scVoiceList(scCastVoice(c).voiceId).map((v) => `<option value="${v.id}"${scCastVoice(c).voiceId === v.id ? ' selected' : ''}>${esc(scVName(v))}</option>`).join('')}</select></div>
+        <span class="muted" style="font-size:12px">${dmLinked(c) ? `🔗 เสียงประจำตัวละคร "${esc(DM.chars[dmSlug(c.slug)].name || c.slug)}" ในคลัง · เปลี่ยนที่นี่ = เปลี่ยนทุกบท ทุกเรื่อง` : 'ตัวละครนี้ยังไม่ผูกคลังตัวละคร · เสียงใช้เฉพาะบทนี้'}</span>
         <div class="grid2"><button type="button" class="btn ghost sm" data-vpre="${i}">▶ ฟังตัวอย่าง</button><button type="button" class="btn ghost sm" data-vth="${i}">▶ ลองเสียงไทย</button></div>` : `<input type="text" maxlength="80" data-cc="${i}" data-k="voice" value="${esc(c.voice || '')}" placeholder="ชื่อเสียงใน ElevenLabs">`}
         ${SCV?.admin ? dmPoses(c, i) : ''}
         ${SCV?.enabled ? `<label class="f" style="font-size:13px">⏩ ความเร็วเสียง${spSel(`data-ccsp="${i}"`, c.speed, 'ตามทั้งเรื่อง')}</label>` : ''}
@@ -1348,10 +1352,18 @@ function drawScriptHome() {
   app.querySelectorAll('[data-ccup]').forEach((b) => b.onclick = () => { scMove(D.cast, Number(b.dataset.ccup)); ch(); redraw(); });
   app.querySelectorAll('[data-ccdel]').forEach((b) => b.onclick = () => { const c = D.cast[Number(b.dataset.ccdel)]; const used = D.eps.some((e) => e.scenes.some((s) => s.subs.some((x) => x.lines.some((l) => l.c === c.id)))); if (!scSure(b, used ? 'มีบทใช้อยู่ แตะอีกครั้ง' : 'แตะอีกครั้งเพื่อลบ')) return; D.cast.splice(Number(b.dataset.ccdel), 1); if (SC.filter === c.id) SC.filter = ''; ch(); redraw(); });
   $('#epadd').onclick = () => { D.eps.push(scNewEp(D.eps.length + 1)); ch(); go(`prompts?tab=script&id=${SC.id}&ep=${D.eps.length - 1}`); };
-  app.querySelectorAll('[data-ccvs]').forEach((e) => e.onchange = () => { const c = D.cast[Number(e.dataset.ccvs)]; c.voiceId = e.value; scVoiceChanged(D, c.id, e.value); c.voice = e.value ? e.selectedOptions[0].textContent.replace(/ \((โคลน|ออกแบบเอง|ค่าเริ่มต้น)\)$/, '') : ''; ch(); const t = app.querySelector(`[data-ccv="${e.dataset.ccvs}"]`); if (t) t.textContent = `🎙️ ${c.voice || 'ยังไม่ใส่เสียง'}`; });
+  app.querySelectorAll('[data-ccvs]').forEach((e) => e.onchange = async () => { const c = D.cast[Number(e.dataset.ccvs)];
+    const nm = e.value ? e.selectedOptions[0].textContent.replace(/ \((โคลน|ออกแบบเอง|ค่าเริ่มต้น)\)$/, '') : '';
+    if (dmLinked(c)) { // ตั้งที่คลังตัวละคร: ทุกบทที่ใช้ตัวละครนี้เปลี่ยนตาม
+      const sl = dmSlug(c.slug);
+      try { const r = await api(`api/drama/chars/${sl}/profile`, { method: 'PUT', body: { voiceId: e.value, voiceName: nm } }); DM.chars[sl] = r.char; } catch (er) { return toast(er.message); }
+      for (const x of D.cast) if (x.slug && dmSlug(x.slug) === sl) { x.voiceId = e.value; x.voice = nm; scVoiceChanged(D, x.id, e.value); }
+      if (e.value) toast(`บันทึกเป็นเสียงประจำตัวละคร ${DM.chars[sl].name || sl} แล้ว · ใช้กับทุกเรื่อง`);
+    }
+    c.voiceId = e.value; scVoiceChanged(D, c.id, e.value); c.voice = e.value ? e.selectedOptions[0].textContent.replace(/ \((โคลน|ออกแบบเอง|ค่าเริ่มต้น)\)$/, '') : ''; ch(); const t = app.querySelector(`[data-ccv="${e.dataset.ccvs}"]`); if (t) t.textContent = `🎙️ ${c.voice || 'ยังไม่ใส่เสียง'}`; });
   // ฟังตัวอย่างเสียง: เสียงตัวอย่างของ ElevenLabs (ฟรี) / ประโยคไทยสั้นๆ (สร้างครั้งเดียวต่อเสียง)
   const play = (u) => { try { SC.player?.pause(); } catch {} SC.player = new Audio(u); SC.player.play().catch(() => toast('เล่นเสียงไม่ได้')); };
-  const vOf = (i) => D.cast[Number(i)]?.voiceId;
+  const vOf = (i) => scCastVoice(D.cast[Number(i)]).voiceId;
   app.querySelectorAll('[data-vpre]').forEach((b) => b.onclick = () => { const id = vOf(b.dataset.vpre); if (!id) return toast('เลือกเสียงในดรอปดาวน์ก่อน'); const v = SCV.voices.find((x) => x.id === id); if (!v?.preview) return toast('เสียงนี้ไม่มีตัวอย่าง ลองกด "ลองเสียงไทย"'); play(v.preview); });
   app.querySelectorAll('[data-vth]').forEach((b) => b.onclick = async () => { const id = vOf(b.dataset.vth); if (!id) return toast('เลือกเสียงในดรอปดาวน์ก่อน'); b.disabled = true; const t = b.textContent; b.textContent = '…';
     try { const x = await api('api/script-voice/sample', { method: 'POST', body: { voiceId: id } }); play(x.url); } catch (e) { toast(e.message); } b.disabled = false; b.textContent = t; });
@@ -2473,13 +2485,20 @@ function clProfile(slug) {
         <label class="f">นิสัย<textarea id="cftr2" rows="2" maxlength="300" placeholder="เช่น แข็งแกร่ง อดทน รักลูก โกรธยากแต่เด็ดขาด">${esc(pf.traits || '')}</textarea></label>
         <label class="f">วิธีพูด<input id="cfsp" type="text" maxlength="200" value="${esc(pf.speech || '')}" placeholder="เช่น พูดสั้น ห้วน สำเนียงใต้ เรียกลูกว่า ไอ้หนู"></label>
         <label class="f">เป้าหมาย<input id="cfgo" type="text" maxlength="200" value="${esc(pf.goal || '')}" placeholder="เช่น ปกป้องลูกชายและหมู่บ้าน"></label></section>
+      ${SCV?.enabled ? `<section class="card cl-sec"><h3>🎙️ เสียงประจำตัว</h3><span class="muted">ตั้งที่เดียว ใช้กับทุกบท ทุกเรื่องที่มีตัวละครนี้ · เปลี่ยนภายหลังได้ บรรทัดที่ใช้เสียงเก่าจะขึ้นให้สร้างใหม่ (กด 🔊 สร้างเสียง ทั้ง EP ทีเดียว)</span>
+        <select id="cfvo"><option value="">— ยังไม่เลือกเสียง —</option>${scVoiceList(pf.voiceId).map((v) => `<option value="${v.id}"${pf.voiceId === v.id ? ' selected' : ''}>${esc(scVName(v))}</option>`).join('')}</select>
+        ${pf.voiceId && !(SCV.voices || []).some((v) => v.id === pf.voiceId) ? `<span style="font-size:13px;color:#c80">เสียงที่ตั้งไว้ (${esc(pf.voiceName || pf.voiceId)}) ไม่อยู่ในบัญชีแล้ว · เลือกใหม่</span>` : ''}
+        <button type="button" class="btn ghost sm" id="cfvt">▶ ลองเสียงไทย</button></section>` : ''}
       <div class="cl-save"><button type="button" class="btn" id="cfsave">บันทึกโปรไฟล์</button></div>`;
     app.querySelectorAll('[data-cfp]').forEach((b) => b.onclick = () => { const k = b.dataset.cfp; const on = pf.props.includes(k);
       if (!on && pf.props.length >= 6) return toast('เลือกได้สูงสุด 6 ชิ้น'); pf.props = on ? pf.props.filter((x) => x !== k) : [...pf.props, k]; b.setAttribute('aria-pressed', String(!on)); });
+    const vt = $('#cfvt'); if (vt) vt.onclick = async () => { const id = $('#cfvo').value; if (!id) return toast('เลือกเสียงก่อน'); vt.disabled = true; vt.textContent = '…';
+      try { const x = await api('api/script-voice/sample', { method: 'POST', body: { voiceId: id } }); new Audio(x.url).play().catch(() => toast('เล่นเสียงไม่ได้')); } catch (er) { toast(er.message); } vt.disabled = false; vt.textContent = '▶ ลองเสียงไทย'; };
     $('#cftr').onclick = async (e) => { const b = e.currentTarget; const t = $('#cfout').value.trim(); if (!t) return toast('พิมพ์ชุดภาษาไทยก่อน');
       b.disabled = true; b.textContent = 'กำลังแปล…'; try { $('#cfen').value = (await api('api/prompts/outfit-en', { method: 'POST', body: { text: t } })).text; } catch (er) { toast(er.message); } b.disabled = false; b.textContent = 'แปลเป็นอังกฤษ'; };
     $('#cfsave').onclick = async (e) => { const b = e.currentTarget; b.disabled = true;
-      const body = { name: $('#cfnm').value.trim(), outfit: $('#cfout').value, outfitEn: $('#cfen').value, props: pf.props, traits: $('#cftr2').value, speech: $('#cfsp').value, goal: $('#cfgo').value };
+      const vo = $('#cfvo'); const vbody = vo ? { voiceId: vo.value, voiceName: vo.value ? vo.selectedOptions[0].textContent.replace(/ \((โคลน|ออกแบบเอง|ค่าเริ่มต้น)\)$/, '') : '' } : {};
+      const body = { name: $('#cfnm').value.trim(), outfit: $('#cfout').value, outfitEn: $('#cfen').value, props: pf.props, traits: $('#cftr2').value, speech: $('#cfsp').value, goal: $('#cfgo').value, ...vbody };
       try { const r = await api(`api/drama/chars/${slug}/profile`, { method: 'PUT', body }); DM.chars[slug] = r.char; toast('บันทึกโปรไฟล์แล้ว'); } catch (er) { toast(er.message); } b.disabled = false; };
   };
   draw();

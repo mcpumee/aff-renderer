@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { makeZip } from './zip.mjs';
 import { storyCode, castSlug, lineCode, subDir, seasonNo } from './drama.mjs';
-import { isThaiVoice, refreshElVoices } from './video.mjs';
+import { isThaiVoice, refreshElVoices, elTts } from './video.mjs';
 
 // ปรับความเร็วเสียงด้วย ffmpeg (atempo: เร็ว/ช้าลงโดยเสียงไม่แหลมไม่ทุ้ม) · ไม่เรียก ElevenLabs ซ้ำ ไม่เสียเครดิต
 export const normSpeed = (v) => { const n = Math.round((Number(v) || 1) * 100) / 100; return n >= 0.5 && n <= 2 ? n : 1; };
@@ -154,9 +154,9 @@ export function registerScriptVoice(app, { q, auth, wrap, log, DATA_DIR }) {
     if (!/^[\w-]{6,60}$/.test(id)) return res.status(400).json({ error: 'เลือกเสียงก่อน' });
     const f = sampleFile(id);
     if (!fs.existsSync(f)) {
-      const r = await el(`/v1/text-to-speech/${encodeURIComponent(id)}?output_format=mp3_44100_128`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'audio/mpeg' }, timeout: 120000, body: JSON.stringify({ text: SAMPLE, model_id: MODEL(), language_code: 'th' }) });
-      if (!r.ok) return res.status(502).json({ error: `ElevenLabs ${r.status}` });
-      const buf = Buffer.from(await r.arrayBuffer());
+      const o = await elTts(id, SAMPLE, { base: MODEL() });
+      if (!o.res.ok) return res.status(502).json({ error: `ElevenLabs ${o.res.status}${o.msg ? `: ${String(o.msg).slice(0, 120)}` : ''}` });
+      const buf = Buffer.from(await o.res.arrayBuffer());
       if (buf.length < 500) return res.status(502).json({ error: 'ElevenLabs ส่งเสียงว่างกลับมา' });
       fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, buf);
     }
@@ -179,12 +179,9 @@ export function registerScriptVoice(app, { q, auth, wrap, log, DATA_DIR }) {
     const lineId = clean(b.lineId, 20).replace(/[^\w-]/g, '') || 'x';
     const tags = toneTags(b.tone);
     const input = tags ? `${tags} ${text}` : text;
-    const r = await el(`/v1/text-to-speech/${encodeURIComponent(voiceId)}?output_format=mp3_44100_128`, {
-      method: 'POST', headers: { 'content-type': 'application/json', accept: 'audio/mpeg' }, timeout: 120000,
-      body: JSON.stringify({ text: input, model_id: MODEL(), language_code: 'th' }),
-    });
+    const o = await elTts(voiceId, input, { base: MODEL() }); const r = o.res;
     if (!r.ok) {
-      const j = await r.json().catch(() => ({}));
+      const j = o.json || {};
       if (/library voices/i.test(JSON.stringify(j))) return res.status(402).json({ error: 'เสียงนี้มาจาก Voice Library ใช้ผ่าน API ได้เฉพาะแพ็กเกจเสียเงิน (Starter ขึ้นไป) · เปลี่ยนเป็นเสียง Default หรือเสียงที่โคลนเอง' });
       const m = j.detail?.message || j.detail?.status || (typeof j.detail === 'string' ? j.detail : '') || '';
       log('script tts fail', r.status, String(m).slice(0, 160));

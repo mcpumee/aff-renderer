@@ -1168,13 +1168,23 @@ async function scZip(qs, label) {
     toast(miss ? `ดาวน์โหลดแล้ว · ยังไม่มีเสียงอีก ${miss} บรรทัด` : 'ดาวน์โหลดแล้ว');
   } catch (e) { toast(e.message); }
 }
+// เปลี่ยนเสียงตัวละคร → บรรทัดที่มีเสียงเก่าของตัวละครนี้: ตั้งเป็น "ต้องสร้างใหม่" + ยกเลิกติ๊กเสียงผ่าน (ไฟล์เก่ายังฟังได้จนกว่าจะสร้างใหม่)
+function scVoiceChanged(D, cid, voiceId) {
+  if (!voiceId) return;
+  let n = 0;
+  for (const E of D.eps || []) for (const S of E.scenes || []) for (const B of S.subs || []) for (const L of B.lines || []) {
+    if (L.c === cid && L.audio?.v && L.audio.v !== voiceId) { L.stale = true; L.done = false; n++; }
+  }
+  if (n) toast(`เปลี่ยนเสียงแล้ว · ${n} บรรทัดใช้เสียงเก่าอยู่ → เข้า EP แล้วกด 🔊 สร้างเสียง เพื่อทำใหม่ด้วยเสียงนี้`);
+}
 // สร้างเสียงทีละบรรทัดตามลำดับ (เฉพาะที่อนุมัติแล้ว และยังไม่มีเสียง/บทถูกแก้หลังสร้าง)
 async function scGen(lines, redraw) {
   const D = SC.data;
-  const todo = lines.filter((L) => L.ok && L.text && L.text.trim() && (!L.audio || L.stale));
-  if (!todo.length) return toast('ไม่มีบรรทัดที่อนุมัติแล้วและยังไม่มีเสียง');
   const who = (L) => (L.c === '_nar' ? 'ผู้บรรยาย' : D.cast.find((x) => x.id === L.c)?.name || 'ไม่ระบุผู้พูด');
   const vc = (L) => (L.c === '_nar' ? D.narrator : D.cast.find((x) => x.id === L.c));
+  // ทำใหม่ด้วย: บรรทัดที่เสียงเดิมไม่ตรงกับเสียงที่ตั้งให้ตัวละครตอนนี้ (เปลี่ยนเสียงหลังสร้าง)
+  const todo = lines.filter((L) => L.ok && L.text && L.text.trim() && (!L.audio || L.stale || (L.audio.v && vc(L)?.voiceId && L.audio.v !== vc(L).voiceId)));
+  if (!todo.length) return toast('ไม่มีบรรทัดที่อนุมัติแล้วและยังไม่มีเสียง');
   // บรรทัดที่ตัวละครยังไม่เลือกเสียง: ข้ามไป ทำบรรทัดอื่นต่อ แล้วบอกชื่อตัวละครที่ต้องตั้งเสียง
   const noVoice = todo.filter((L) => !vc(L)?.voiceId);
   noVoice.forEach((L) => { L.err = `${who(L)} ยังไม่ได้เลือกเสียง ElevenLabs (ตั้งที่หน้าแรกของบท)`; });
@@ -1338,7 +1348,7 @@ function drawScriptHome() {
   app.querySelectorAll('[data-ccup]').forEach((b) => b.onclick = () => { scMove(D.cast, Number(b.dataset.ccup)); ch(); redraw(); });
   app.querySelectorAll('[data-ccdel]').forEach((b) => b.onclick = () => { const c = D.cast[Number(b.dataset.ccdel)]; const used = D.eps.some((e) => e.scenes.some((s) => s.subs.some((x) => x.lines.some((l) => l.c === c.id)))); if (!scSure(b, used ? 'มีบทใช้อยู่ แตะอีกครั้ง' : 'แตะอีกครั้งเพื่อลบ')) return; D.cast.splice(Number(b.dataset.ccdel), 1); if (SC.filter === c.id) SC.filter = ''; ch(); redraw(); });
   $('#epadd').onclick = () => { D.eps.push(scNewEp(D.eps.length + 1)); ch(); go(`prompts?tab=script&id=${SC.id}&ep=${D.eps.length - 1}`); };
-  app.querySelectorAll('[data-ccvs]').forEach((e) => e.onchange = () => { const c = D.cast[Number(e.dataset.ccvs)]; c.voiceId = e.value; c.voice = e.value ? e.selectedOptions[0].textContent.replace(/ \((โคลน|ออกแบบเอง|ค่าเริ่มต้น)\)$/, '') : ''; ch(); const t = app.querySelector(`[data-ccv="${e.dataset.ccvs}"]`); if (t) t.textContent = `🎙️ ${c.voice || 'ยังไม่ใส่เสียง'}`; });
+  app.querySelectorAll('[data-ccvs]').forEach((e) => e.onchange = () => { const c = D.cast[Number(e.dataset.ccvs)]; c.voiceId = e.value; scVoiceChanged(D, c.id, e.value); c.voice = e.value ? e.selectedOptions[0].textContent.replace(/ \((โคลน|ออกแบบเอง|ค่าเริ่มต้น)\)$/, '') : ''; ch(); const t = app.querySelector(`[data-ccv="${e.dataset.ccvs}"]`); if (t) t.textContent = `🎙️ ${c.voice || 'ยังไม่ใส่เสียง'}`; });
   // ฟังตัวอย่างเสียง: เสียงตัวอย่างของ ElevenLabs (ฟรี) / ประโยคไทยสั้นๆ (สร้างครั้งเดียวต่อเสียง)
   const play = (u) => { try { SC.player?.pause(); } catch {} SC.player = new Audio(u); SC.player.play().catch(() => toast('เล่นเสียงไม่ได้')); };
   const vOf = (i) => D.cast[Number(i)]?.voiceId;
@@ -1376,7 +1386,7 @@ function drawScriptHome() {
   app.querySelectorAll('[data-ccsp]').forEach((e) => e.onchange = () => { D.cast[Number(e.dataset.ccsp)].speed = e.value ? Number(e.value) : undefined; ch(); });
   const nm = $('#narmode'); if (nm) nm.onclick = () => { if (D.mode === 'narrate') delete D.mode; else D.mode = 'narrate'; ch(); redraw(); };
   const nsp = $('#narsp'); if (nsp) nsp.onchange = () => { D.narrator.speed = nsp.value ? Number(nsp.value) : undefined; ch(); };
-  const nv = $('#narv'); if (nv) nv.onchange = () => { D.narrator = nv.value ? { voiceId: nv.value, voice: nv.selectedOptions[0].textContent, speed: D.narrator?.speed } : null; ch(); redraw(); };
+  const nv = $('#narv'); if (nv) nv.onchange = () => { D.narrator = nv.value ? { voiceId: nv.value, voice: nv.selectedOptions[0].textContent, speed: D.narrator?.speed } : null; scVoiceChanged(D, '_nar', nv.value); ch(); redraw(); };
   const za = $('#zipall'); if (za) za.onclick = () => scZip('', '');
   SC.pl = SC.pl || { eps: 1, scenes: 0, len: 'medium', narrator: false, mode: D.mode === 'narrate' ? 'narrate' : 'drama', pov: D.pov || 'first' };
   $('#pldet').ontoggle = (e) => { SC.planOpen = e.target.open; };

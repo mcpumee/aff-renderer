@@ -1171,6 +1171,16 @@ async function scZip(qs, label) {
     toast(miss ? `ดาวน์โหลดแล้ว · ยังไม่มีเสียงอีก ${miss} บรรทัด` : 'ดาวน์โหลดแล้ว');
   } catch (e) { toast(e.message); }
 }
+// บรรทัดทั้งเรื่องที่ต้องสร้างเสียงใหม่: อนุมัติแล้ว + (เสียงไม่ตรงกับเสียงที่ตั้งตอนนี้ หรือแก้บทหลังสร้าง)
+function scVoiceRedo(D) {
+  const out = [];
+  for (const E of D.eps || []) for (const S of E.scenes || []) for (const B of S.subs || []) for (const L of B.lines || []) {
+    if (!L.ok || !L.audio || !String(L.text || '').trim()) continue;
+    const v = L.c === '_nar' ? D.narrator?.voiceId : scCastVoice((D.cast || []).find((x) => x.id === L.c)).voiceId;
+    if (L.stale || (v && L.audio.v && L.audio.v !== v)) out.push(L);
+  }
+  return out;
+}
 // เปลี่ยนเสียงตัวละคร → บรรทัดที่มีเสียงเก่าของตัวละครนี้: ตั้งเป็น "ต้องสร้างใหม่" + ยกเลิกติ๊กเสียงผ่าน (ไฟล์เก่ายังฟังได้จนกว่าจะสร้างใหม่)
 function scVoiceChanged(D, cid, voiceId) {
   if (!voiceId) return;
@@ -1178,7 +1188,7 @@ function scVoiceChanged(D, cid, voiceId) {
   for (const E of D.eps || []) for (const S of E.scenes || []) for (const B of S.subs || []) for (const L of B.lines || []) {
     if (L.c === cid && L.audio?.v && L.audio.v !== voiceId) { L.stale = true; L.done = false; n++; }
   }
-  if (n) toast(`เปลี่ยนเสียงแล้ว · ${n} บรรทัดใช้เสียงเก่าอยู่ → เข้า EP แล้วกด 🔊 สร้างเสียง เพื่อทำใหม่ด้วยเสียงนี้`);
+  if (n) toast(`เปลี่ยนเสียงแล้ว · ${n} บรรทัดใช้เสียงเก่า → กดปุ่ม 🔁 สร้างเสียงใหม่ทั้งเรื่อง ด้านบน`);
 }
 // สร้างเสียงทีละบรรทัดตามลำดับ (เฉพาะที่อนุมัติแล้ว และยังไม่มีเสียง/บทถูกแก้หลังสร้าง)
 async function scGen(lines, redraw) {
@@ -1301,6 +1311,7 @@ function drawScriptHome() {
       ${SCV.sub ? `<span class="muted" style="font-size:13px">เครดิตใช้ไป ${Number(SCV.sub.used).toLocaleString()} / ${Number(SCV.sub.limit).toLocaleString()} ตัวอักษร</span>` : ''}
       <div class="row between" style="gap:6px;flex-wrap:wrap"><span style="font-size:13px">⏩ ความเร็วเสียงทั้งเรื่อง</span><div class="chips">${SP_OPTS.map((v) => `<button type="button" class="chip" data-stsp="${v}" aria-pressed="${Number(D.speed || 1) === v}">${v}x</button>`).join('')}</div></div>
       <span class="muted" style="font-size:12px">ปรับความเร็วได้ไม่จำกัด ไม่เสียเครดิต · ตั้งแยกต่อตัวละคร/ต่อบรรทัดได้</span>
+      ${SCV?.enabled && scVoiceRedo(D).length ? `<button type="button" class="btn" id="vredo">🔁 สร้างเสียงใหม่ทั้งเรื่อง ${scVoiceRedo(D).length} บรรทัด (เสียงเก่า/แก้บท · ~${scVoiceRedo(D).reduce((a, L) => a + [...L.text].length, 0)} เครดิต)</button>` : ''}
       <label class="f" for="narv" style="font-size:13px">เสียงผู้บรรยาย<select id="narv"><option value="">— ไม่มี —</option>${scVoiceList(D.narrator?.voiceId).map((v) => `<option value="${v.id}"${D.narrator?.voiceId === v.id ? ' selected' : ''}>${esc(v.name)}</option>`).join('')}</select></label>
       ${scFree() ? '<span style="font-size:13px;color:#c80">แพ็กเกจฟรี: ใช้ได้เฉพาะเสียงไทยที่ออกแบบเอง/โคลนเอง · ห้ามใช้เชิงพาณิชย์</span>'
         : (SCV.voices || []).length ? '' : '<span style="font-size:13px;color:#c80">ยังไม่มีเสียงไทยในบัญชี · เพิ่มจาก "คลังเสียงไทย" หรือออกแบบเองด้านล่าง</span>'}
@@ -1343,6 +1354,7 @@ function drawScriptHome() {
   </main>${nav('profile')}`;
   window.scrollTo(0, y); scBindHead();
   const redraw = () => drawScriptHome(); const ch = () => scSave();
+  const vr = $('#vredo'); if (vr) vr.onclick = () => { if (vr.dataset.sure !== '1') { vr.dataset.sure = '1'; vr.textContent = 'แตะอีกครั้งเพื่อยืนยัน (ใช้เครดิต ElevenLabs)'; return; } vr.disabled = true; scGen(scVoiceRedo(D), redraw); };
   dmBindCard(D, ch, redraw); dmBindPoses(D, redraw);
   app.querySelectorAll('[data-cco]').forEach((d) => d.ontoggle = () => { SC.open[d.dataset.cco] = d.open; });
   app.querySelectorAll('[data-cc]').forEach((e) => e.oninput = () => { const i = e.dataset.cc; D.cast[Number(i)][e.dataset.k] = e.value; ch();

@@ -12,7 +12,7 @@ const TEXT_MODEL = process.env.MCRICH_TEXT_MODEL || 'gemini-flash-latest';
 const TTS_MODELS = (process.env.MCRICH_TTS_MODEL || 'gemini-3.8-flash-tts,gemini-2.5-flash-preview-tts').split(',').map((s) => s.trim()).filter(Boolean);
 const EL_KEY = () => process.env.ELEVENLABS_API_KEY || '';
 const EL_URL = () => (process.env.ELEVENLABS_URL || 'https://api.elevenlabs.io').replace(/\/+$/, '');
-const EL_MODEL = process.env.ELEVENLABS_MODEL || 'eleven_multilingual_v2';
+const EL_MODEL = process.env.ELEVENLABS_MODEL || 'eleven_v3'; // ภาษาไทยต้องใช้ v3 (multilingual v2 ไม่รองรับไทย)
 const RENDERER = () => (process.env.RENDERER_URL || 'http://aff-renderer:3000').replace(/\/+$/, '');
 const RENDER_OUT = process.env.RENDER_OUT || '/data/out';
 
@@ -138,15 +138,38 @@ async function fxPcm(pcm, rate, fx) {
   } catch (e) { console.log(new Date().toISOString(), 'voice fx fail', fx, e.message.slice(0, 120)); return pcm; }
   finally { fs.rm(`${base}.raw`, { force: true }, () => {}); fs.rm(`${base}.out`, { force: true }, () => {}); }
 }
-// เสียงพรีเมียม ElevenLabs (ต้องมี key แพ็กเสียเงิน)
-export const EL_VOICES = [
-  { id: 'cgSgspJ2msm6clMCkdW9', label: 'พรีเมียม · หญิงสาว สดใส', gender: 'female' },
-  { id: 'XrExE9yKIg1WjnnlVkGX', label: 'พรีเมียม · หญิง อบอุ่น', gender: 'female' },
-  { id: 'bIHbv24MWmeRgasZH58o', label: 'พรีเมียม · ชายหนุ่ม เป็นกันเอง', gender: 'male' },
-  { id: 'nPczCjzI2devNBz1zQrb', label: 'พรีเมียม · ชาย เสียงทุ้ม', gender: 'male' },
-];
-try { EL_VOICES.push(...JSON.parse(process.env.EL_VOICES_EXTRA || '[]')); } catch { /* ไม่สนใจ */ }
-export const premiumReady = () => !!EL_KEY();
+// เสียงพรีเมียม ElevenLabs = เสียงภาษาไทยใน "เสียงของฉัน" ของบัญชี (เพิ่มจากคลังเสียงไทย / ออกแบบเอง / โคลนเอง ที่หน้าบทละคร)
+// ไม่ใช้เสียงค่าเริ่มต้นภาษาอังกฤษแล้ว · ดึงจาก API ทุก 10 นาที (หรือทันทีหลังเพิ่ม/ลบเสียง)
+export const EL_VOICES = [];
+export function isThaiVoice(v) {
+  if (!v) return false;
+  if (v.category === 'premade') return false;
+  return v.category === 'cloned' || v.labels?.language === 'th' || (v.verified_languages || []).some((l) => l?.language === 'th')
+    || /[\u0E00-\u0E7F]/.test(`${v.name} ${v.description || ''}`) || /thai/i.test(`${v.labels?.accent || ''} ${v.labels?.language || ''} ${v.name} ${v.description || ''}`);
+}
+let elAt = 0; let elBusy = null;
+export function refreshElVoices(force = false) {
+  if (!EL_KEY()) { EL_VOICES.length = 0; return Promise.resolve(EL_VOICES); }
+  if (!force && Date.now() - elAt < 10 * 60e3) return Promise.resolve(EL_VOICES);
+  if (elBusy) return elBusy;
+  elBusy = (async () => {
+    try {
+      let r = await fetch(`${EL_URL()}/v2/voices?page_size=100&include_total_count=false`, { headers: { 'xi-api-key': EL_KEY() }, signal: AbortSignal.timeout(20000) });
+      if (!r.ok) r = await fetch(`${EL_URL()}/v1/voices`, { headers: { 'xi-api-key': EL_KEY() }, signal: AbortSignal.timeout(20000) });
+      if (!r.ok) throw new Error(`elevenlabs voices ${r.status}`);
+      const list = ((await r.json()).voices || []).filter(isThaiVoice).map((v) => ({ id: v.voice_id, label: `พรีเมียม · ${String(v.name || 'เสียงไทย').slice(0, 40)}`, gender: v.labels?.gender === 'male' ? 'male' : 'female' }))
+        .sort((a, b) => a.label.localeCompare(b.label, 'th'));
+      let extra = []; try { extra = JSON.parse(process.env.EL_VOICES_EXTRA || '[]'); } catch { /* ไม่สนใจ */ }
+      EL_VOICES.splice(0, EL_VOICES.length, ...list, ...extra.filter((x) => x?.id && !list.some((y) => y.id === x.id)));
+      elAt = Date.now();
+    } catch (e) { console.log(new Date().toISOString(), 'el voices fail', String(e.message).slice(0, 120)); elAt = Date.now() - 9 * 60e3; } // ล้ม → ลองใหม่ใน 1 นาที
+    finally { elBusy = null; }
+    return EL_VOICES;
+  })();
+  return elBusy;
+}
+setTimeout(() => refreshElVoices(), 5000).unref?.(); setInterval(() => refreshElVoices(), 10 * 60e3).unref?.();
+export const premiumReady = () => !!EL_KEY() && EL_VOICES.length > 0;
 /** เสียงคู่สนทนา: เพศตรงข้ามกับเสียงหลัก */
 export function partnerVoice(id) {
   const v = VOICES.find((x) => x.id === id) || VOICES[0];
@@ -382,7 +405,7 @@ export async function voiceGemini(lines, voice, tone, speakers = [], voiceB = ''
 export async function voiceEleven(lines, voiceId) {
   const r = await fetch(`${EL_URL()}/v1/text-to-speech/${encodeURIComponent(voiceId)}/with-timestamps?output_format=mp3_44100_128`, {
     method: 'POST', headers: { 'content-type': 'application/json', 'xi-api-key': EL_KEY() },
-    body: JSON.stringify({ text: lines.join(' '), model_id: EL_MODEL, language_code: 'th', voice_settings: { stability: 0.4, similarity_boost: 0.8, style: 0.35, speed: 1.08 } }),
+    body: JSON.stringify({ text: lines.join(' '), model_id: EL_MODEL, language_code: 'th', ...(/v3/.test(EL_MODEL) ? {} : { voice_settings: { stability: 0.4, similarity_boost: 0.8, style: 0.35, speed: 1.08 } }) }),
     signal: AbortSignal.timeout(120000),
   });
   const j = await r.json().catch(() => ({}));

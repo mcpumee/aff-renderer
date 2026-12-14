@@ -96,7 +96,7 @@ export function registerAvatarReview(app, { q, auth, wrap, log, DATA_DIR, comfy,
   const save = (m) => writeJ(metaF(m.id), m);
   const admin = (fn) => wrap(async (req, res) => { if (!(await comfy.isAdmin(req.uid))) return res.status(403).json({ error: 'เฉพาะแอดมิน' }); return fn(req, res); });
   const up = multer({ dest: TMP, limits: { fileSize: 200 * 1024 * 1024, files: 3 } });
-  const vids = new Set(V.EL_VOICES.map((v) => v.id));
+  const vids = { has: (id) => V.EL_VOICES.some((v) => v.id === id) }; // เสียงไทยในบัญชี (อัปเดตเอง)
   const list = () => fs.readdirSync(ROOT).filter((d) => /^[a-f0-9]{10}$/.test(d)).map(get).filter(Boolean).sort((a, b) => b.at - a.at);
 
   // สถานะรวม (คำนวณจากงานบน ComfyUI ทุกครั้ง)
@@ -111,6 +111,7 @@ export function registerAvatarReview(app, { q, auth, wrap, log, DATA_DIR, comfy,
 
   // ---------- 1) สร้างงาน ----------
   app.get('/api/avr', auth, admin(async (_req, res) => {
+    await V.refreshElVoices();
     const wfs = comfy.wfList().map((w) => ({ id: w.id, name: w.name, ...wfSlots(w) }));
     res.json({ items: list().map(view), wfs, wf: cfg().wf || '', voices: V.premiumReady() ? V.EL_VOICES.map((v) => ({ id: v.id, label: v.label })) : [], chunk: CHUNK, fps: FPS, maxSec: MAX_SEC, defPrompt: DEF_PROMPT });
   }));

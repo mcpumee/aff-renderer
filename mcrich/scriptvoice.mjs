@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { makeZip } from './zip.mjs';
 import { storyCode, castSlug, lineCode, subDir, seasonNo } from './drama.mjs';
+import { isThaiVoice, refreshElVoices } from './video.mjs';
 
 // ปรับความเร็วเสียงด้วย ffmpeg (atempo: เร็ว/ช้าลงโดยเสียงไม่แหลมไม่ทุ้ม) · ไม่เรียก ElevenLabs ซ้ำ ไม่เสียเครดิต
 export const normSpeed = (v) => { const n = Math.round((Number(v) || 1) * 100) / 100; return n >= 0.5 && n <= 2 ? n : 1; };
@@ -79,10 +80,11 @@ export function registerScriptVoice(app, { q, auth, wrap, log, DATA_DIR }) {
     else { r = await el('/v1/voices'); if (!r.ok) return res.status(502).json({ error: `ElevenLabs ${r.status}` }); voices = (await r.json()).voices || []; }
     let sub = null;
     try { const s = await el('/v1/user/subscription'); if (s.ok) { const j = await s.json(); sub = { used: j.character_count, limit: j.character_limit, reset: j.next_character_count_reset_unix, tier: j.tier || '' }; } } catch {}
-    res.json({ voices: voices.map((v) => ({ id: v.voice_id, name: v.name, category: v.category || '', lang: v.labels?.language || '', preview: /^https:\/\//.test(v.preview_url || '') ? v.preview_url : '',
-      // แพ็กเกจฟรีใช้ผ่าน API ได้เฉพาะเสียงค่าเริ่มต้น / เสียงที่ออกแบบเอง / เสียงที่โคลนเอง (ไม่ใช่จากคลัง)
-      usable: v.category === 'premade' || v.category === 'generated' || (v.category === 'cloned' && v.is_owner !== false && !v.sharing?.original_voice_id),
-      th: v.category === 'cloned' || v.labels?.language === 'th' || (v.verified_languages || []).some((l) => l?.language === 'th') || /[\u0E00-\u0E7F]/.test(`${v.name} ${v.description || ''}`) || /thai/i.test(`${v.labels?.accent || ''} ${v.name}`) })).sort((a, b) => a.name.localeCompare(b.name)), sub });
+    const paid = !!sub && sub.tier && sub.tier !== 'free';
+    // แสดงเฉพาะเสียงภาษาไทย · แพ็กเสียเงินใช้ได้ทุกเสียง (รวมเสียงจากคลัง) · แพ็กฟรีใช้ได้เฉพาะเสียงที่ออกแบบเอง/โคลนเอง
+    res.json({ voices: voices.filter(isThaiVoice).map((v) => ({ id: v.voice_id, name: v.name, category: v.category || '', lang: v.labels?.language || '', gender: v.labels?.gender || '', preview: /^https:\/\//.test(v.preview_url || '') ? v.preview_url : '',
+      usable: paid || v.category === 'generated' || (v.category === 'cloned' && v.is_owner !== false && !v.sharing?.original_voice_id),
+      th: true })).sort((a, b) => a.name.localeCompare(b.name, 'th')), sub });
   }));
   // คลังเสียงไทย (Voice Library): ค้นเสียงภาษาไทย แล้วเพิ่มเข้า "เสียงของฉัน" เพื่อใช้กับตัวละคร
   app.get('/api/script-voice/library', auth, admin(async (req, res) => {
@@ -98,9 +100,10 @@ export function registerScriptVoice(app, { q, auth, wrap, log, DATA_DIR }) {
     const b = req.body || {};
     const owner = clean(b.owner, 100), id = clean(b.id, 60), name = clean(b.name, 60) || 'Thai voice';
     if (!/^[\w-]{6,100}$/.test(owner) || !/^[\w-]{6,60}$/.test(id)) return res.status(400).json({ error: 'ข้อมูลเสียงไม่ถูกต้อง' });
-    const r = await el(`/v1/voices/add/${encodeURIComponent(owner)}/${encodeURIComponent(id)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ new_name: name }) });
+    const r = await el(`/v1/voices/add/${encodeURIComponent(owner)}/${encodeURIComponent(id)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ new_name: /[\u0E00-\u0E7F]|thai/i.test(name) ? name : `${name} (ไทย)`.slice(0, 60) }) }); // ให้รู้ว่าเป็นเสียงไทยเสมอ
     const j = await r.json().catch(() => ({}));
     if (!r.ok) { const m = j.detail?.message || j.detail?.status || ''; return res.status(502).json({ error: `เพิ่มเสียงไม่สำเร็จ (ElevenLabs ${r.status}${m ? `: ${String(m).slice(0, 120)}` : ''})` }); }
+    refreshElVoices(true); // เสียงพรีเมียมในหน้าสร้างคลิป/รีวิวอวตารอัปเดตทันที
     res.json({ voiceId: j.voice_id || id });
   }));
   // ออกแบบเสียงไทยเอง (Voice Design · ใช้ได้กับแพ็กเกจฟรี): คำอธิบาย → ตัวอย่าง 2–3 เสียง → เลือกบันทึกเป็นเสียงของฉัน
@@ -140,6 +143,7 @@ export function registerScriptVoice(app, { q, auth, wrap, log, DATA_DIR }) {
     const j = await r.json().catch(() => ({}));
     if (!r.ok) { const m = j.detail?.message || j.detail?.status || ''; return res.status(502).json({ error: `บันทึกเสียงไม่สำเร็จ (ElevenLabs ${r.status}${m ? `: ${String(m).slice(0, 120)}` : ''})` }); }
     fs.rm(path.join(DES, `${gid}.mp3`), { force: true }, () => {});
+    refreshElVoices(true);
     res.json({ voiceId: j.voice_id });
   }));
   // ลองเสียงไทย: สร้างประโยคตัวอย่างสั้นๆ ครั้งเดียวต่อเสียง แล้วเก็บไว้ฟังซ้ำ (ไม่เสียเครดิตซ้ำ)

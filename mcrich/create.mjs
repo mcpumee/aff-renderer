@@ -564,6 +564,7 @@ export function registerCreate(app, { q, pool, auth, wrap, log, DATA_DIR, me, ra
   }
 
   app.get('/api/create/catalog', auth, wrap(async (req, res) => {
+    await V.refreshElVoices(); // เสียงไทยพรีเมียมจากบัญชี ElevenLabs (แคช 10 นาที)
     const m = await me(req.uid);
     res.json({
       ready: ready(), goals: GOALS, agentTypes: AGENT_TYPES.map(({ id, label }) => ({ id, label })), ratios: RATIOS, tones: TONES, concepts: CONCEPTS, modelLooks: MODEL_LOOKS, modelWho: MODEL_WHO,

@@ -170,6 +170,31 @@ export function refreshElVoices(force = false) {
 }
 setTimeout(() => refreshElVoices(), 5000).unref?.(); setInterval(() => refreshElVoices(), 10 * 60e3).unref?.();
 export const premiumReady = () => !!EL_KEY() && EL_VOICES.length > 0;
+// เสียงจากคลังบางเสียงเป็น Professional Voice Clone ที่ฝึก (fine-tune) ไว้แค่บางรุ่น → ใช้กับ v3 ไม่ได้
+// ("Voice ... is not fine-tuned and cannot be used") → ลองรุ่นถัดไปที่พูดไทยได้ แล้วจำรุ่นที่ใช้ได้ต่อเสียง
+const EL_ALT = () => (process.env.ELEVENLABS_THAI_FALLBACK || 'eleven_v4,eleven_flash_v2_5,eleven_turbo_v2_5,eleven_multilingual_v2').split(',').map((x) => x.trim()).filter(Boolean);
+const elModelOk = new Map(); // voiceId → model ที่ใช้ได้
+const elTags = (m) => /v3|v4/.test(m);           // รุ่นที่รองรับแท็กอารมณ์ [whispers]
+const elLang = (m) => !/multilingual_v2|monolingual/.test(m); // รุ่นที่รับ language_code
+const elRetry = (status, msg) => [400, 404, 422].includes(status) && /fine-?tun|model|not (supported|available)|language|cannot be used/i.test(msg || '');
+/** เรียก ElevenLabs TTS พร้อมสลับรุ่นอัตโนมัติ · path = '' (mp3) หรือ '/with-timestamps' · คืน { res, json?, model } */
+export async function elTts(voiceId, text, { base, withTs = false, settings = null, timeout = 120000 } = {}) {
+  const first = base || EL_MODEL;
+  const order = [...new Set([elModelOk.get(voiceId) || first, first, ...EL_ALT()])];
+  let last = null;
+  for (const m of order) {
+    const t = elTags(m) ? text : String(text).replace(/\[[a-z][a-z \-']{1,30}\]\s*/gi, '').trim();
+    const body = { text: t, model_id: m, ...(elLang(m) ? { language_code: 'th' } : {}), ...(settings && !/v3/.test(m) ? { voice_settings: settings } : {}) };
+    const r = await fetch(`${EL_URL()}/v1/text-to-speech/${encodeURIComponent(voiceId)}${withTs ? '/with-timestamps' : ''}?output_format=mp3_44100_128`, {
+      method: 'POST', headers: { 'content-type': 'application/json', 'xi-api-key': EL_KEY(), ...(withTs ? {} : { accept: 'audio/mpeg' }) }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeout) });
+    if (r.ok) { elModelOk.set(voiceId, m); return { res: r, model: m }; }
+    const j = await r.json().catch(() => ({}));
+    const msg = j.detail?.message || j.detail?.status || (typeof j.detail === 'string' ? j.detail : '') || '';
+    last = { res: r, json: j, msg, model: m };
+    if (!elRetry(r.status, msg)) break;
+  }
+  return last;
+}
 /** เสียงคู่สนทนา: เพศตรงข้ามกับเสียงหลัก */
 export function partnerVoice(id) {
   const v = VOICES.find((x) => x.id === id) || VOICES[0];
@@ -403,13 +428,9 @@ export async function voiceGemini(lines, voice, tone, speakers = [], voiceB = ''
   return { audio_base64: wav(Buffer.concat(chunks), rate).toString('base64'), format: 'wav', alignment: { characters, character_start_times_seconds: st, character_end_times_seconds: en } };
 }
 export async function voiceEleven(lines, voiceId) {
-  const r = await fetch(`${EL_URL()}/v1/text-to-speech/${encodeURIComponent(voiceId)}/with-timestamps?output_format=mp3_44100_128`, {
-    method: 'POST', headers: { 'content-type': 'application/json', 'xi-api-key': EL_KEY() },
-    body: JSON.stringify({ text: lines.join(' '), model_id: EL_MODEL, language_code: 'th', ...(/v3/.test(EL_MODEL) ? {} : { voice_settings: { stability: 0.4, similarity_boost: 0.8, style: 0.35, speed: 1.08 } }) }),
-    signal: AbortSignal.timeout(120000),
-  });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok || !j.audio_base64) throw new Error(`elevenlabs ${r.status} ${j.detail?.message || j.detail?.status || ''}`.trim());
+  const out = await elTts(voiceId, lines.join(' '), { withTs: true, settings: { stability: 0.4, similarity_boost: 0.8, style: 0.35, speed: 1.08 } });
+  const j = out.json || (await out.res.json().catch(() => ({})));
+  if (!out.res.ok || !j.audio_base64) throw new Error(`elevenlabs ${out.res.status} ${out.msg || j.detail?.message || j.detail?.status || ''}`.trim());
   return { audio_base64: j.audio_base64, format: 'mp3', alignment: j.alignment, normalized_alignment: j.normalized_alignment };
 }
 

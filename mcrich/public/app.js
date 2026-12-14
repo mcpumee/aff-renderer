@@ -1186,7 +1186,7 @@ function scVoiceChanged(D, cid, voiceId) {
   if (!voiceId) return;
   let n = 0;
   for (const E of D.eps || []) for (const S of E.scenes || []) for (const B of S.subs || []) for (const L of B.lines || []) {
-    if (L.c === cid && L.audio?.v && L.audio.v !== voiceId) { L.stale = true; L.done = false; n++; }
+    if (L.c === cid && L.audio && L.audio.v !== voiceId) { L.stale = true; L.done = false; n++; } // ไม่มี v = เสียงรุ่นแรก ไม่รู้ว่าเสียงไหน → ทำใหม่ด้วย
   }
   if (n) toast(`เปลี่ยนเสียงแล้ว · ${n} บรรทัดใช้เสียงเก่า → กดปุ่ม 🔁 สร้างเสียงใหม่ทั้งเรื่อง ด้านบน`);
 }
@@ -1300,6 +1300,7 @@ function drawScriptHome() {
         <input type="text" maxlength="40" data-cc="${i}" data-k="name" value="${esc(c.name)}" placeholder="ชื่อตัวละคร เช่น Ann">
         ${SCV?.enabled && SCV.voices?.length ? `<div style="display:flex;gap:6px"><select data-ccvs="${i}" style="flex:1;min-width:0"><option value="">— เลือกเสียง —</option>${scVoiceList(scCastVoice(c).voiceId).map((v) => `<option value="${v.id}"${scCastVoice(c).voiceId === v.id ? ' selected' : ''}>${esc(scVName(v))}</option>`).join('')}</select></div>
         <span class="muted" style="font-size:12px">${dmLinked(c) ? `🔗 เสียงประจำตัวละคร "${esc(DM.chars[dmSlug(c.slug)].name || c.slug)}" ในคลัง · เปลี่ยนที่นี่ = เปลี่ยนทุกบท ทุกเรื่อง` : 'ตัวละครนี้ยังไม่ผูกคลังตัวละคร · เสียงใช้เฉพาะบทนี้'}</span>
+        ${scCastVoice(c).voiceId ? `<button type="button" class="btn ghost sm" data-vrc="${i}">🔁 ทำเสียง ${esc(c.name || 'ตัวละครนี้')} ใหม่ทุกบรรทัดในเรื่องนี้</button>` : ''}
         <div class="grid2"><button type="button" class="btn ghost sm" data-vpre="${i}">▶ ฟังตัวอย่าง</button><button type="button" class="btn ghost sm" data-vth="${i}">▶ ลองเสียงไทย</button></div>` : `<input type="text" maxlength="80" data-cc="${i}" data-k="voice" value="${esc(c.voice || '')}" placeholder="ชื่อเสียงใน ElevenLabs">`}
         ${SCV?.admin ? dmPoses(c, i) : ''}
         ${SCV?.enabled ? `<label class="f" style="font-size:13px">⏩ ความเร็วเสียง${spSel(`data-ccsp="${i}"`, c.speed, 'ตามทั้งเรื่อง')}</label>` : ''}
@@ -1354,6 +1355,14 @@ function drawScriptHome() {
   </main>${nav('profile')}`;
   window.scrollTo(0, y); scBindHead();
   const redraw = () => drawScriptHome(); const ch = () => scSave();
+  // ทำเสียงตัวละครนี้ใหม่ทั้งเรื่อง (ใช้เมื่อเสียงเก่าตรวจไม่เจอ เช่น เสียงที่สร้างก่อนระบบจำชื่อเสียง)
+  app.querySelectorAll('[data-vrc]').forEach((b) => b.onclick = () => {
+    const c = D.cast[Number(b.dataset.vrc)]; const ids = new Set(D.cast.filter((x) => x.id === c.id || (c.slug && x.slug && dmSlug(x.slug) === dmSlug(c.slug))).map((x) => x.id));
+    const ls = []; for (const E of D.eps || []) for (const S of E.scenes || []) for (const B of S.subs || []) for (const L of B.lines || []) if (ids.has(L.c) && L.ok && String(L.text || '').trim()) ls.push(L);
+    if (!ls.length) return toast('ตัวละครนี้ยังไม่มีบรรทัดที่อนุมัติแล้ว');
+    if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = `แตะอีกครั้ง: ทำใหม่ ${ls.length} บรรทัด (~${ls.reduce((a, L) => a + [...L.text].length, 0)} เครดิต)`; return; }
+    b.disabled = true; ls.forEach((L) => { if (L.audio) L.stale = true; L.done = false; }); scGen(ls, redraw);
+  });
   const vr = $('#vredo'); if (vr) vr.onclick = () => { if (vr.dataset.sure !== '1') { vr.dataset.sure = '1'; vr.textContent = 'แตะอีกครั้งเพื่อยืนยัน (ใช้เครดิต ElevenLabs)'; return; } vr.disabled = true; scGen(scVoiceRedo(D), redraw); };
   dmBindCard(D, ch, redraw); dmBindPoses(D, redraw);
   app.querySelectorAll('[data-cco]').forEach((d) => d.ontoggle = () => { SC.open[d.dataset.cco] = d.open; });

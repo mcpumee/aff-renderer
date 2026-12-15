@@ -661,6 +661,31 @@ function stShotRefs(D, B, L) {
     return [{ t: 'prop', slug: x, url: m.url, use, title: p.title, sz: prSize(p) }, ...(hand ? [{ t: 'prop', slug: x, id: hand.id, url: hand.url, hand: true, title: p.title }] : [])]; });
   return [...refs, ...ps].filter(Boolean).slice(0, 4);
 }
+// 🎥 มุมกล้องต่อตัวละคร (ยังเข้าฉากทีละคน): คนพูดคนแรกของฉากย่อย = มุม A ฝั่งซ้ายมองขวา · คนที่สอง = มุมกลับ (reverse) ฝั่งขวามองซ้าย เห็นอีกด้านของห้อง · คนที่สาม = มุมข้างจากหัวโต๊ะ
+// ทุกบรรทัดของคนเดิมใช้มุมเดิม (ไม่สลับยืนจุดเดียวกัน) · ตรึงขนาดคนกับระดับสายตาให้เท่ากัน
+function stAngle(B, L) {
+  const order = [...new Set(stTalk(B).map((x) => x.c))]; const k = order.indexOf(L.c);
+  if (k < 0 || order.length < 2) return null;
+  const scale = 'Eye-level camera at seated head height, natural real-life body proportions relative to the table, chairs and room; the person is not standing in the same spot as the other speaker.';
+  if (k === 0) return { loc: 'Keep the same location, decor, materials and lighting as image2.', line: `Camera angle A (this character's fixed angle for the whole scene): the person is on the LEFT side of the shared table or space (sitting or standing as the action says), body turned three-quarters to the right, looking toward frame right at their conversation partner just off-camera; the camera is slightly to the right of the partner's position. ${scale}` };
+  if (k === 1) return { loc: 'Use the same location as image2 seen from the opposite direction (reverse angle): same decor, materials and lighting, but showing the other side of the room behind this person.', line: `Camera angle B (reverse shot, this character's fixed angle for the whole scene): the person is on the RIGHT side of the shared table or space, opposite the first speaker (sitting or standing as the action says), body turned three-quarters to the left, looking toward frame left at their conversation partner just off-camera. ${scale}` };
+  return { loc: 'Use the same location as image2 seen from the side, from the end of the table: same decor, materials and lighting.', line: `Camera angle ${String.fromCharCode(65 + Math.min(k, 6))} (side angle, this character's fixed angle for the whole scene): profile three-quarter view from the end of the table, the person looks toward the other people off-camera. ${scale}` };
+}
+// ใส่/เปลี่ยนมุมกล้องในพรอมต์เดิม (ไม่ต้องใช้ AI) · ลบบรรทัดมุมเดิมก่อน
+function stApplyAngle(B, L, text) {
+  const a = stAngle(B, L); let ls = String(text || '').split('\n').filter((x) => !/^Camera angle [A-Z]\b/.test(x));
+  ls = ls.map((x) => x.replace(' Keep the room, furniture and lighting exactly as in image2.', '').replace(/ Use the same location as image2 seen from[^.]*\./, '').replace(' Keep the same location, decor, materials and lighting as image2.', ''));
+  if (!a) return ls.join('\n');
+  // ทิศซ้าย/ขวาที่ AI เขียนในท่าทาง ขัดกับมุมที่ตรึงไว้ → ให้มุมกล้องเป็นตัวกำหนดทิศเพียงที่เดียว
+  ls = ls.map((x, n) => (n === 0 || /^(Only one person|The .+ from image\d)/.test(x) ? x : x
+    .replace(/\b(off[- ]?(?:screen|camera))\s+(?:to the\s+)?(?:left|right)\b/gi, '$1')
+    .replace(/\b(facing|turned|turning|looking|looks|glancing|glances|gazing|gazes)\s+(?:to(?:ward)?\s+)?(?:the\s+)?(?:frame\s+)?(?:left|right)\b/gi, '$1 toward the conversation partner')));
+  const i = ls.findIndex((x) => /inside the location from image2/.test(x));
+  if (i >= 0) ls[i] = `${ls[i]} ${a.loc}`;
+  const j = ls.findIndex((x) => /^Only one person in the frame/.test(x));
+  ls.splice(j >= 0 ? j : Math.min(ls.length, 2), 0, a.line);
+  return ls.join('\n');
+}
 function stShotPrompt(D, B, L, action) {
   const refs = stShotRefs(D, B, L); const hasLoc = refs.some((r) => r.t === 'loc');
   if (stIsNar(L)) {
@@ -673,7 +698,7 @@ function stShotPrompt(D, B, L, action) {
   const base = hasLoc ? 'The person from image1, keeping the exact face, hair and outfit from image1, inside the location from image2. Keep the room, furniture and lighting exactly as in image2.' : 'The person from image1, keeping the exact face, hair and outfit from image1.';
   const extra = refs.map((r, i) => (r.t !== 'prop' ? '' : r.hand ? `image${i + 1} shows the true size of the ${r.title} in a person's hand; keep exactly that scale.` : `${r.use === 'place' ? `The ${r.title} from image${i + 1} is ${prUseText('place', i + 1).replace(/^with the product from image\d+ /, '')}.` : `The person is ${/^with /.test(prUseText(r.use, i + 1)) ? "shown " : ""}${prUseText(r.use, i + 1)}.`}${r.sz ? ` ${r.sz}` : ''}`)).filter(Boolean);
   const pose = refs.find((r) => r.t === 'pose');
-  return [base, pose && dmOutfit(pose.slug, 'The person'), (action || 'Medium shot from the waist up, talking naturally to someone off-camera.').trim(), 'Only one person in the frame. Photorealistic, vertical 9:16.', ...extra, (B.style || '').trim()].filter(Boolean).join('\n');
+  return stApplyAngle(B, L, [base, pose && dmOutfit(pose.slug, 'The person'), (action || 'Medium shot from the waist up, talking naturally to someone off-camera.').trim(), 'Only one person in the frame. Photorealistic, vertical 9:16.', ...extra, (B.style || '').trim()].filter(Boolean).join('\n'));
 }
 function stCheck(D, B) {
   const lines = (B.lines || []).filter((L) => String(L.text || '').trim()); const talk = stVis(D, B); const spk = stTalk(B); const tell = D?.mode === 'narrate'; const miss = [];
@@ -858,7 +883,8 @@ function stShotsHtml(D, B, r, open) {
         <span style="font-size:13px"><b>${n}. ${esc(stIsNar(L) ? '🎙️ บรรยาย' : D.cast?.find((c) => c.id === L.c)?.name || '')}</b> ${esc(L.text || '')}</span>
         <textarea rows="5" class="ig-ta" data-stsp="${B.id}|${L.id}" style="font-size:12px">${esc(sh.lines?.[L.id] || '')}</textarea>
         ${stIsNar(L) ? `<label class="f" style="font-size:12px">🔉 เสียงเฉพาะจุด (อังกฤษ · MMAudio ทำให้ตรงภาพ)<input type="text" maxlength="160" data-stsfx="${B.id}|${L.id}" value="${esc(L.sfx || '')}" placeholder="เช่น old wooden door creaks open slowly (เว้นว่าง = ไม่มี)"></label>` : ''}</div>`; }).join('') : ''}
-    <div class="bd-acts"><button type="button" class="btn ghost sm" data-stwr="${B.id}" ${can && !ST.planBusy ? '' : `disabled title="${can ? '' : 'ต้องมีเหตุการณ์ที่อนุมัติและภาพตัวละครก่อน'}"`}>${sh ? 'เขียนพรอมต์ใหม่ (AI)' : 'เขียนพรอมต์ช็อต (AI)'}</button>${sh && !sh.ok ? `<button type="button" class="btn ghost sm" data-stsok="${B.id}">อนุมัติพรอมต์</button>` : ''}</div></details>`;
+    <div class="bd-acts"><button type="button" class="btn ghost sm" data-stwr="${B.id}" ${can && !ST.planBusy ? '' : `disabled title="${can ? '' : 'ต้องมีเหตุการณ์ที่อนุมัติและภาพตัวละครก่อน'}"`}>${sh ? 'เขียนพรอมต์ใหม่ (AI)' : 'เขียนพรอมต์ช็อต (AI)'}</button>${sh && !sh.ok ? `<button type="button" class="btn ghost sm" data-stsok="${B.id}">อนุมัติพรอมต์</button>` : ''}${sh && new Set(stTalk(B).map((x) => x.c)).size > 1 ? `<button type="button" class="btn ghost sm" data-stang="${B.id}">🎥 จัดมุมกล้องแยกตามตัวละคร</button>` : ''}</div>
+    ${sh && new Set(stTalk(B).map((x) => x.c)).size > 1 ? '<span class="bd-hint">🎥 คนพูดคนแรก = ฝั่งซ้ายมองขวา · คนที่สอง = มุมกลับ ฝั่งขวามองซ้าย เห็นอีกด้านของห้อง · คนเดิมใช้มุมเดิมทุกบรรทัด · ไม่ใช้ AI · กดแล้วต้องอนุมัติใหม่</span>' : ''}</details>`;
 }
 function stDramaBind(keep = () => {}) {
   const redraw = () => { keep(); boardDraw(); };
@@ -910,6 +936,9 @@ function stDramaBind(keep = () => {}) {
   });
   app.querySelectorAll('[data-stsp]').forEach((t) => t.onchange = async () => { const [bid, lid] = t.dataset.stsp.split('|'); const x = find(bid); if (!x?.B.shots) return;
     const lines = { ...x.B.shots.lines, [lid]: t.value }; try { await saveShots(bid, { ok: false, lines }); toast('บันทึกพรอมต์แล้ว · ต้องกดอนุมัติใหม่'); } catch (e) { toast(e.message); } redraw(); });
+  app.querySelectorAll('[data-stang]').forEach((b) => b.onclick = async () => { const x = find(b.dataset.stang); if (!x?.B.shots) return;
+    const lines = Object.fromEntries(Object.entries(x.B.shots.lines || {}).map(([lid, t]) => { const L = (x.B.lines || []).find((l) => l.id === lid); return [lid, L && !stIsNar(L) ? stApplyAngle(x.B, L, t) : t]; }));
+    try { await saveShots(x.B.id, { ok: false, lines }); ST.sec = { ...(ST.sec || {}), [`${x.B.id}|shot`]: true }; toast('จัดมุมกล้องแล้ว · ตรวจพรอมต์แล้วกดอนุมัติ'); } catch (e) { toast(e.message); } redraw(); });
   app.querySelectorAll('[data-stsok]').forEach((b) => b.onclick = async () => { const x = find(b.dataset.stsok); if (!x?.B.shots) return;
     const lines = { ...x.B.shots.lines }; for (const t of app.querySelectorAll(`[data-stsp^="${x.B.id}|"]`)) lines[t.dataset.stsp.split('|')[1]] = t.value;
     try { await saveShots(x.B.id, { ok: true, lines }); toast('อนุมัติพรอมต์แล้ว'); } catch (e) { toast(e.message); } redraw(); });

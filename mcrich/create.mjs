@@ -1497,7 +1497,7 @@ ${subs.map((x) => `[${x.key}] ${x.scene ? `${x.scene} › ` : ''}${x.title}${x.l
       scenes: (Array.isArray(e?.scenes) ? e.scenes : []).slice(0, 20).map((sc) => ({ title: clean(sc?.title, 120),
         subs: (Array.isArray(sc?.subs) ? sc.subs : []).slice(0, 20).map((x) => { const key = clean(x?.key, 40); if (key) keys.add(key); return { key, title: clean(x?.title, 120), plan: clean(x?.plan, 300), lines: (Array.isArray(x?.lines) ? x.lines : []).slice(0, 6).map((l) => clean(l, 120)).filter(Boolean) }; }).filter((x) => x.key) })) }));
     if (!keys.size) return res.status(400).json({ error: 'บทนี้ยังไม่มีฉากย่อย' });
-    const existing = (Array.isArray(b.existing) ? b.existing : []).slice(0, 60).map((x) => ({ slug: clean(x?.slug, 40), name: clean(x?.name, 60) })).filter((x) => /^[a-z0-9][a-z0-9-]{0,39}$/.test(x.slug));
+    const existing = (Array.isArray(b.existing) ? b.existing : []).slice(0, 120).map((x) => ({ slug: clean(x?.slug, 40), name: clean(x?.name, 60) })).filter((x) => /^[a-z0-9][a-z0-9-]{0,39}$/.test(x.slug));
     const day = thaiToday(), u = STORY_USE.get(req.uid), used = u && u.day === day ? u.n : 0;
     const LIM = Number(process.env.STORY_PER_DAY) || 30;
     if (used >= LIM) return res.status(429).json({ error: `วันนี้ใช้ AI เขียนเรื่องครบ ${LIM} ครั้งแล้ว พรุ่งนี้ใช้ต่อได้` });
@@ -1511,11 +1511,11 @@ How to plan (follow exactly):
 3. "uses": the sub-scene keys (the [..] codes) that happen in that place/angle. Every sub-scene key must appear in at least one item. A sub-scene that is a phone call or happens in two places goes to the place where the camera is.
 4. Infer time of day, mood and set dressing from the dialogue and titles (e.g. a lonely regular customer → half-finished drink at a corner table; a tense phone call at night → cramped room, cold window light). Setting is modern-day Thailand (Bangkok style city) unless the script says otherwise.
 5. "prompt_en": ONE English paragraph, 40–80 words: shot size + the place + time of day + 4–6 concrete set-dressing details tied to the story + lighting + mood. Describe an EMPTY place: never people, faces, hands, crowds, silhouettes or text. Do not add style words (the system appends its own style line).
-6. If an existing library location clearly is the same place, set "reuse" to its slug and leave prompt_en empty.
-7. "slug": lowercase a-z 0-9 and "-" only, at most 20 characters, start with "${code}-" (e.g. ${code}-pub-corner). "name": short Thai name with the angle (e.g. ร้านกึ่งผับ · โต๊ะมุมในสุด).
+6. The library is shared by ALL stories. If an existing library location (from any story) fits the same kind of place and angle well enough (e.g. any night bar, hospital room, condo lobby, office), set "reuse" to its slug and leave prompt_en empty: reuse saves time and money, prefer it.
+7. "slug": lowercase a-z 0-9 and "-" only, at most 20 characters. A common place other stories could also use gets a generic slug without the story code (e.g. pub-night-wide, hospital-room). Only a place unique to this story (a character's own room or house) starts with "${code}-" (e.g. ${code}-rin-room). "name": short Thai name with the angle (e.g. ร้านกึ่งผับ · โต๊ะมุมในสุด).
 
 Example item:
-{"slug":"${code}-pub-corner","name":"ร้านกึ่งผับ · โต๊ะมุมในสุด","uses":["B1","B3"],"reuse":"","prompt_en":"Medium shot of the quiet corner table at the far end of a Thai semi-pub restaurant at night, a small wooden table for two against a brick wall, a half-finished glass of beer and an ice bucket on the table, a dim warm wall lamp, the busy bar softly out of focus in the background, lonely calm mood."}
+{"slug":"pub-corner","name":"ร้านกึ่งผับ · โต๊ะมุมในสุด","uses":["B1","B3"],"reuse":"","prompt_en":"Medium shot of the quiet corner table at the far end of a Thai semi-pub restaurant at night, a small wooden table for two against a brick wall, a half-finished glass of beer and an ice bucket on the table, a dim warm wall lamp, the busy bar softly out of focus in the background, lonely calm mood."}
 
 Existing library locations (slug — name): ${existing.length ? existing.map((x) => `${x.slug} — ${x.name || '-'}`).join('; ') : 'none'}
 Story title: ${clean(b.title, 80) || '-'}

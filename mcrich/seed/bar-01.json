@@ -1,0 +1,248 @@
+{
+ "id": "bar-01",
+ "name": "ร้านเหล้า-บาร์ ชุด 1",
+ "folder": "ร้านเหล้า-บาร์",
+ "at": "2026-12-15",
+ "note": "อุปกรณ์ร้านเหล้า/บาร์ 10 อย่าง รีวิว 4.7–5.0 ดาว · ลิงก์ Affiliate ติด Sub_id mcrichbar · ไม่มีตัวเครื่องดื่มแอลกอฮอล์หรือโลโก้ยี่ห้อเหล้าเบียร์",
+ "items": [
+  {
+   "slug": "bar-shaker-set",
+   "title": "ชุดเชคเกอร์ค็อกเทล 10 ชิ้น",
+   "pitch": "ชุดเชคเกอร์สแตนเลส 350/550/750 มล. พร้อมอุปกรณ์บาร์ครบชุด ใช้เขย่าเครื่องดื่ม ชานม ม็อกเทล",
+   "uses": [
+    "hold",
+    "use"
+   ],
+   "price": 229,
+   "rate": 7,
+   "sold": 8000,
+   "star": 4.8,
+   "link": "https://s.shopee.co.th/5qAXYqpFCt",
+   "url": "https://shopee.co.th/product/525956162/12209629990",
+   "shopId": "525956162",
+   "itemId": "12209629990",
+   "imgs": [
+    "https://down-th.img.susercontent.com/file/d4088e838565a5b86fbedfde61f9bfd3",
+    "https://down-th.img.susercontent.com/file/5ef97832963e5606e473622cc84279ea",
+    "https://down-th.img.susercontent.com/file/b03b20a6009727c58bfeb0be0d43310c",
+    "https://down-th.img.susercontent.com/file/93995eab9a1db071c699aad4e20b901f",
+    "https://down-th.img.susercontent.com/file/f7abf5026ce8ad2d0392736a2c952233"
+   ]
+  },
+  {
+   "slug": "bar-opener-2in1",
+   "title": "ที่เปิดขวด 2in1 อเนกประสงค์",
+   "pitch": "เปิดและปิดฝาขวดได้ในอันเดียว ใช้กับขวดน้ำอัดลม ขวดโซดา และกระป๋อง พกง่าย",
+   "uses": [
+    "hold",
+    "use"
+   ],
+   "price": 40,
+   "rate": 12,
+   "sold": 8000,
+   "star": 4.8,
+   "link": "https://s.shopee.co.th/60Txl9obrw",
+   "url": "https://shopee.co.th/product/1623580308/44554214812",
+   "shopId": "1623580308",
+   "itemId": "44554214812",
+   "imgs": [
+    "https://down-th.img.susercontent.com/file/sg-11134201-825zx-mj5hat4ouy2od1",
+    "https://down-th.img.susercontent.com/file/sg-11134201-8260g-mj5hatyyyg3qc0",
+    "https://down-th.img.susercontent.com/file/sg-11134201-8260n-mj5haug7mfpee9",
+    "https://down-th.img.susercontent.com/file/sg-11134201-8260z-mj5hav4heiv4de",
+    "https://down-th.img.susercontent.com/file/sg-11134201-82602-mj5havsfmqrk28"
+   ]
+  },
+  {
+   "slug": "bar-beer-glass",
+   "title": "แก้วใสทรงสูง เกรด A",
+   "pitch": "แก้วใสเกรด A ใส่เครื่องดื่มเย็น น้ำ กาแฟ ใช้ได้ทั้งร้านและที่บ้าน ขายดีกว่า 30,000 ชิ้น",
+   "uses": [
+    "hold",
+    "place"
+   ],
+   "price": 45,
+   "rate": 6,
+   "sold": 30000,
+   "star": 4.9,
+   "link": "https://s.shopee.co.th/6AnNxSnyWz",
+   "url": "https://shopee.co.th/product/170357294/19600108327",
+   "shopId": "170357294",
+   "itemId": "19600108327",
+   "imgs": [
+    "https://down-th.img.susercontent.com/file/th-11134207-81ztf-mhkg1s2fzimc4a",
+    "https://down-th.img.susercontent.com/file/th-11134207-81ztd-mhkg25nazci0a5",
+    "https://down-th.img.susercontent.com/file/3850a1673114f7025bd5b3690b07ee57",
+    "https://down-th.img.susercontent.com/file/83dc3af0edc45bb33b49d84a963baa12",
+    "https://down-th.img.susercontent.com/file/8142573e706f6f0f3798bcca42545e62"
+   ]
+  },
+  {
+   "slug": "bar-shot-glass",
+   "title": "แก้วช็อต Lucky Glass แพ็ก 12 ใบ",
+   "pitch": "แก้วช็อตแก้วเป๊ก Lucky Glass แพ็ก 12 ใบ ใช้เสิร์ฟ ตวงส่วนผสม หรือทำเทียนหอม",
+   "uses": [
+    "hold",
+    "place"
+   ],
+   "price": 290,
+   "rate": 8,
+   "sold": 20000,
+   "star": 4.9,
+   "link": "https://s.shopee.co.th/6L6o9lnLC2",
+   "url": "https://shopee.co.th/product/41066711/3052577881",
+   "shopId": "41066711",
+   "itemId": "3052577881",
+   "imgs": [
+    "https://down-th.img.susercontent.com/file/th-11134207-81ztg-mq33m4ikjwni1b",
+    "https://down-th.img.susercontent.com/file/th-11134207-81zth-mq33m4iklb7y45",
+    "https://down-th.img.susercontent.com/file/th-11134207-81ztk-mq33m4iilo9800",
+    "https://down-th.img.susercontent.com/file/th-11134207-81ztg-mq33m4iin2to47",
+    "https://down-th.img.susercontent.com/file/th-11134207-81ztn-mq33m4iqd79d5e"
+   ]
+  },
+  {
+   "slug": "bar-tower-pump",
+   "title": "ทาวเวอร์จ่ายเครื่องดื่ม ทรงหัวจ่ายน้ำมัน",
+   "pitch": "ทาวเวอร์ปั๊มจ่ายเครื่องดื่มดีไซน์หัวจ่ายน้ำมัน เป็นจุดเด่นบนโต๊ะปาร์ตี้ กดรินเองได้",
+   "uses": [
+    "place",
+    "use"
+   ],
+   "price": 549,
+   "rate": 9,
+   "sold": 900,
+   "star": 4.7,
+   "link": "https://s.shopee.co.th/6VQEM4mhr5",
+   "url": "https://shopee.co.th/product/137978118/11949077572",
+   "shopId": "137978118",
+   "itemId": "11949077572",
+   "imgs": [
+    "https://down-th.img.susercontent.com/file/e4c6a358cc64c909c3a39c4932deb73c",
+    "https://down-th.img.susercontent.com/file/7055fa59c514a3359e9eae68066f6223",
+    "https://down-th.img.susercontent.com/file/1cd01aad98a427170b5eb23d9a16ca1e",
+    "https://down-th.img.susercontent.com/file/18d8114b80d8ec03644b66ee7ee0353a",
+    "https://down-th.img.susercontent.com/file/4ef22e8f3bcd6d12154f37671a06fbc7"
+   ]
+  },
+  {
+   "slug": "bar-tower-3l-led",
+   "title": "ทาวเวอร์เครื่องดื่ม 3 ลิตร ไฟ LED",
+   "pitch": "ทาวเวอร์พลาสติกจุ 3 ลิตร มีไฟ LED เปลี่ยนสี และก๊อกจ่าย ตั้งกลางโต๊ะปาร์ตี้ได้สวย",
+   "uses": [
+    "place",
+    "use"
+   ],
+   "price": 812,
+   "rate": 8,
+   "sold": 301,
+   "star": 4.7,
+   "link": "https://s.shopee.co.th/AUwN7SpRF2",
+   "url": "https://shopee.co.th/product/15034803/40857291788",
+   "shopId": "15034803",
+   "itemId": "40857291788",
+   "imgs": [
+    "https://down-th.img.susercontent.com/file/cn-11134207-820l4-mswl3tca69l180",
+    "https://down-th.img.susercontent.com/file/cn-11134207-820l4-mq47gt7761ho77",
+    "https://down-th.img.susercontent.com/file/cn-11134211-820l4-mfxnwak1uuq7e1",
+    "https://down-th.img.susercontent.com/file/cn-11134207-820l4-mggc695tn7rc1b",
+    "https://down-th.img.susercontent.com/file/cn-11134207-820l4-mfwe778wdh59c8"
+   ]
+  },
+  {
+   "slug": "bar-wine-bucket",
+   "title": "ถังแช่ขวดสแตนเลส",
+   "pitch": "ถังน้ำแข็งสแตนเลสแท้สำหรับแช่ขวดให้เย็น ดีไซน์เรียบหรู วางบนโต๊ะเสิร์ฟได้เลย",
+   "uses": [
+    "place",
+    "hold"
+   ],
+   "price": 199,
+   "rate": 7,
+   "sold": 786,
+   "star": 4.8,
+   "link": "https://s.shopee.co.th/AKcwv9q4a1",
+   "url": "https://shopee.co.th/product/472417418/29176548701",
+   "shopId": "472417418",
+   "itemId": "29176548701",
+   "imgs": [
+    "https://down-th.img.susercontent.com/file/th-11134207-81zte-mpuk6pq0tw5of6",
+    "https://down-th.img.susercontent.com/file/th-11134211-81zth-me9x45eqhdds63",
+    "https://down-th.img.susercontent.com/file/sg-11134201-7rcem-m6dpwkzb21av9d",
+    "https://down-th.img.susercontent.com/file/sg-11134201-7rcbs-m6dpwjsaq5i07e",
+    "https://down-th.img.susercontent.com/file/sg-11134201-7rcfa-m6dpwk02equsaf"
+   ]
+  },
+  {
+   "slug": "bar-ice-bucket",
+   "title": "ถังน้ำแข็งสแตนเลส มีที่จับ",
+   "pitch": "ถังใส่น้ำแข็งสแตนเลส มีหูจับและแผ่นกั้นน้ำ น้ำแข็งไม่แช่น้ำ ใช้ในร้านหรือปาร์ตี้",
+   "uses": [
+    "place",
+    "hold"
+   ],
+   "price": 94,
+   "rate": 10,
+   "sold": 608,
+   "star": 5.0,
+   "link": "https://s.shopee.co.th/AAJWiqqhv0",
+   "url": "https://shopee.co.th/product/1259470639/41560317770",
+   "shopId": "1259470639",
+   "itemId": "41560317770",
+   "imgs": [
+    "https://down-th.img.susercontent.com/file/th-11134207-7ra0m-mcluhm59stwma8",
+    "https://down-th.img.susercontent.com/file/th-11134207-7ra0s-mcluhook38tie0",
+    "https://down-th.img.susercontent.com/file/th-11134207-7ra0s-mclui2rhherk54",
+    "https://down-th.img.susercontent.com/file/th-11134207-7ra0p-mcluhzuvqhra31",
+    "https://down-th.img.susercontent.com/file/th-11134207-7ra0j-mcluhs4v1c9yab"
+   ]
+  },
+  {
+   "slug": "bar-ice-ball-mold",
+   "title": "แม่พิมพ์น้ำแข็งก้อนกลม ซิลิโคน",
+   "pitch": "แม่พิมพ์ซิลิโคนทำน้ำแข็งก้อนกลมเอง ละลายช้า เครื่องดื่มดูพรีเมียม ใส่ช่องฟรีซได้",
+   "uses": [
+    "hold",
+    "use"
+   ],
+   "price": 31,
+   "rate": 9,
+   "sold": 7000,
+   "star": 4.8,
+   "link": "https://s.shopee.co.th/A006WXrLFz",
+   "url": "https://shopee.co.th/product/1547760382/28637567370",
+   "shopId": "1547760382",
+   "itemId": "28637567370",
+   "imgs": [
+    "https://down-th.img.susercontent.com/file/sg-11134201-7ravp-mayzxtmgaxux55",
+    "https://down-th.img.susercontent.com/file/sg-11134201-7raum-mayzxuvyezjq94",
+    "https://down-th.img.susercontent.com/file/sg-11134201-7raue-mayzxvjjgfo01c",
+    "https://down-th.img.susercontent.com/file/sg-11134201-7rasw-mayzxw5qjzp265",
+    "https://down-th.img.susercontent.com/file/sg-11134201-7rat4-mayzxwtljo2872"
+   ]
+  },
+  {
+   "slug": "bar-open-sign",
+   "title": "ป้ายไฟ LED Open แบบ USB",
+   "pitch": "ป้ายไฟ LED คำว่า Open ใช้ USB หรือแบตเตอรี่ แขวนหน้าร้าน ร้านกาแฟ หรือมุมบาร์",
+   "uses": [
+    "place"
+   ],
+   "price": 249,
+   "rate": 7,
+   "sold": 383,
+   "star": 4.8,
+   "link": "https://s.shopee.co.th/9pggKEryay",
+   "url": "https://shopee.co.th/product/91777924/19277767888",
+   "shopId": "91777924",
+   "itemId": "19277767888",
+   "imgs": [
+    "https://down-th.img.susercontent.com/file/cn-11134207-7qukw-lh00fcaguy8va1",
+    "https://down-th.img.susercontent.com/file/sg-11134201-7qve4-lf6jk2gq8tl83c",
+    "https://down-th.img.susercontent.com/file/sg-11134201-8259k-mqpnhi7bsg77c6",
+    "https://down-th.img.susercontent.com/file/sg-11134201-7qvfp-lf6jjy8ydige43",
+    "https://down-th.img.susercontent.com/file/476743eabdfaac22bf76da9e3ac7ba9b"
+   ]
+  }
+ ]
+}

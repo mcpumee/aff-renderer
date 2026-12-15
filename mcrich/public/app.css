@@ -800,3 +800,18 @@ details.bd-sec > summary b::before { content: '▸ '; color: var(--muted); }
 details.bd-sec[open] > summary b::before { content: '▾ '; }
 details.bd-sec[open] { padding-bottom: 10px; }
 textarea.bd-ta-s { min-height: 0; height: auto; font-size: 13px; resize: vertical; }
+/* 📦 ราคา/ค่าคอมสินค้า Affiliate · 📥 นำเข้า · เลือกจากคลังในหน้าสร้าง */
+.pr-price { font-size: 13px; color: var(--muted, #666); }
+.pr-price b { color: var(--lime-text, inherit); font-weight: 700; }
+.pr-aff { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; padding: 8px 10px; border-radius: 12px; background: var(--s2); border: 1px solid var(--line); }
+.pi-bar { height: 8px; border-radius: 999px; background: var(--s3); overflow: hidden; }
+.pi-bar i { display: block; height: 100%; background: var(--lime-text, #3a8); transition: width .3s; }
+.pi-pack { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 14px; background: var(--s2); border: 1px solid var(--line); }
+.pi-items { display: flex; flex-wrap: wrap; gap: 4px; }
+.pi-items span { font-size: 12px; padding: 3px 8px; border-radius: 999px; background: var(--s3); }
+.lp summary { cursor: pointer; list-style: none; }
+.lp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; margin-top: 8px; }
+.lp-it { display: flex; flex-direction: column; gap: 4px; padding: 6px; border-radius: 12px; border: 1px solid var(--line); background: var(--s2); text-align: start; font: inherit; color: inherit; min-width: 0; min-height: 44px; }
+.lp-it img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 8px; background: #fff; }
+.lp-it span { font-size: 12px; overflow-wrap: anywhere; }
+.lp-it[aria-pressed="true"] { outline: 2px solid var(--lime-text, #3a8); }

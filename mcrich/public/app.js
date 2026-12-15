@@ -2084,13 +2084,14 @@ async function propView(q) {
   if (!SCV?.admin) { app.innerHTML = `${topbar('Studio', 'home')}<main>${PS_TABS('prop')}<section class="card"><b>เฉพาะแอดมิน</b></section></main>${nav('profile')}`; return; }
   await prLoad();
   const id = q?.get('id'); const isNew = q?.get('new') === '1';
+  if (q?.get('imp') === '1') { PR.edit = null; return drawPropImport(); }
   if (id) { const p = PR.items.find((x) => String(x.itemId) === String(id)); const it = p ? null : await api(`api/plib/items/${encodeURIComponent(id)}`).catch(() => null);
-    PR.edit = p ? prDraft(p) : it ? prDraft({ itemId: it.id, title: it.title, slug: it.data?.slug || '', links: it.data?.links || {}, pitch: it.data?.pitch || '', uses: it.data?.uses || [], folderId: it.folder_id, imgs: [] }) : null; }
+    PR.edit = p ? prDraft(p) : it ? prDraft({ itemId: it.id, title: it.title, slug: it.data?.slug || '', links: it.data?.links || {}, pitch: it.data?.pitch || '', uses: it.data?.uses || [], folderId: it.folder_id, aff: it.data?.aff || null, imgs: [] }) : null; }
   else if (isNew) PR.edit = prDraft({});
   else PR.edit = null;
   PR.edit ? drawPropEdit() : drawPropList();
 }
-const prDraft = (p) => ({ itemId: p.itemId || null, title: p.title || '', slug: p.slug || '', links: { ...Object.fromEntries(PR_LINKS.map(([k]) => [k, ''])), ...(p.links || {}) }, pitch: p.pitch || '', uses: p.uses?.length ? [...p.uses] : ['hold'], folderId: p.folderId ? String(p.folderId) : String(PR.folders[0]?.id || ''), folderName: '', imgs: p.imgs || [], main: p.main || '', assets: p.assets || {}, size: { w: p.size?.w || '', h: p.size?.h || '', d: p.size?.d || '' }, src: p.src === 'online' ? 'online' : 'own', files: [] });
+const prDraft = (p) => ({ itemId: p.itemId || null, title: p.title || '', slug: p.slug || '', links: { ...Object.fromEntries(PR_LINKS.map(([k]) => [k, ''])), ...(p.links || {}) }, pitch: p.pitch || '', uses: p.uses?.length ? [...p.uses] : ['hold'], folderId: p.folderId ? String(p.folderId) : String(PR.folders[0]?.id || ''), folderName: '', imgs: p.imgs || [], main: p.main || '', assets: p.assets || {}, size: { w: p.size?.w || '', h: p.size?.h || '', d: p.size?.d || '' }, src: p.src === 'online' ? 'online' : 'own', aff: p.aff || null, files: [] });
 // ขนาดจริงของสินค้า → ประโยคบอก AI (ไม่มีขนาด = ไม่ใส่)
 const prSize = (p) => { const z = p?.size || {}; const v = ['w', 'h', 'd'].map((k) => Number(z[k]) || 0); if (!v.some(Boolean)) return '';
   const parts = [['wide', v[0]], ['tall', v[1]], ['deep', v[2]]].filter(([, n]) => n).map(([l, n]) => `${n} cm ${l}`); return `Real size of the ${p.title || 'product'}: about ${parts.join(', ')}; keep this scale relative to people and furniture.`; };
@@ -2170,15 +2171,63 @@ async function pr3dBind(E, keep) {
     re();
   };
 }
+// ราคา · ค่าคอม (สินค้า Affiliate)
+const prAffLine = (p) => { const a = p?.aff; if (!a?.price) return ''; return `<span class="pr-price">฿${Number(a.price).toLocaleString()}${a.rate ? ` · คอม ${a.rate}% <b>≈฿${(Math.round(a.price * a.rate) / 100).toLocaleString()}</b>` : ''}</span>`; };
+// ===== 📥 นำเข้าสินค้า Affiliate: ชุดพร้อมใช้ (กดครั้งเดียว) หรือวางแถวจาก Google Sheet =====
+let PI = { packs: [], job: null, poll: 0, paste: '', folder: '' };
+async function drawPropImport() {
+  try { const x = await api('api/drama/products/packs'); PI.packs = x.packs; PI.job = x.job; } catch (e) { toast(e.message); }
+  const J = PI.job; const run = J?.running;
+  app.innerHTML = `${topbar('นำเข้าสินค้า Affiliate', 'prompts?tab=prop')}<main class="ig">${PS_TABS('prop')}
+    <p class="bd-hint">ระบบโหลดภาพจากร้านให้เอง สร้างสินค้าในหมวด ตั้งภาพแรกเป็น ⭐ ใส่ลิงก์ Affiliate ราคา และค่าคอม แล้วขึ้น Drive <code>prop/</code> อัตโนมัติ · นำเข้าซ้ำได้ สินค้าเดิมแค่อัปเดตราคา/ค่าคอม ไม่สร้างซ้ำ</p>
+    ${J ? `<section class="card" id="pijob"><b>${run ? 'กำลังนำเข้า…' : 'นำเข้าเสร็จแล้ว'} · 📁 ${esc(J.folder)}</b>
+      <div class="pi-bar"><i style="width:${J.total ? Math.round(J.done / J.total * 100) : 0}%"></i></div>
+      <span class="muted">${J.done}/${J.total} สินค้า · ใหม่ ${J.made} · อัปเดต ${J.updated} · ภาพ ${J.imgs}</span>
+      ${J.fails?.length ? `<details><summary>ไม่สำเร็จ ${J.fails.length} รายการ</summary><ul>${J.fails.map((f) => `<li>${esc(f)}</li>`).join('')}</ul></details>` : ''}
+      ${!run ? '<a class="btn ghost sm" href="#prompts?tab=prop" style="text-decoration:none">ดูคลังสินค้า</a>' : ''}</section>` : ''}
+    <section class="ig-step"><h2><span class="ig-no">1</span>ชุดสินค้าพร้อมนำเข้า</h2>
+      ${PI.packs.length ? PI.packs.map((p) => `<article class="pi-pack"><div class="row between"><b>${esc(p.name)}</b><span class="muted">📁 ${esc(p.folder)}</span></div>
+        ${p.note ? `<span class="muted" style="font-size:13px">${esc(p.note)}</span>` : ''}
+        <div class="pi-items">${p.items.map((x) => `<span>${esc(x.title)} <b>฿${Number(x.price).toLocaleString()}</b>${x.rate ? ` · ${x.rate}%` : ''}</span>`).join('')}</div>
+        <div class="row between"><span class="muted">${p.have ? `อยู่ในคลังแล้ว ${p.have}/${p.count}` : `${p.count} สินค้า`}</span><button type="button" class="btn sm" data-pipack="${esc(p.id)}" ${run ? 'disabled' : ''}>${p.have >= p.count ? '🔄 อัปเดตราคา/ภาพ' : p.have ? '📥 นำเข้าที่เหลือ' : '📥 นำเข้าทั้งชุด'}</button></div></article>`).join('')
+        : '<span class="muted">ยังไม่มีชุดสินค้าพร้อมนำเข้า</span>'}</section>
+    <section class="ig-step"><h2><span class="ig-no">2</span>วางจาก Google Sheet <span class="muted">ไม่บังคับ</span></h2>
+      <span class="bd-hint">คัดลอกแถวจากชีตสินค้า (รวมแถวหัวตาราง) มาวาง · ต้องมีคอลัมน์ <b>สินค้า</b> และ <b>ลิงก์ Affiliate</b> · ใช้ได้ด้วย: ราคา, ค่าคอม, ชื่อเต็มบน Shopee, ลิงก์สินค้า, ภาพ 1–5</span>
+      <label class="f" for="pifold">หมวด (โฟลเดอร์)<input id="pifold" type="text" maxlength="60" value="${esc(PI.folder)}" placeholder="เช่น ร้านเหล้า-บาร์"></label>
+      <label class="f" for="pipaste">แถวจากชีต<textarea id="pipaste" class="ig-ta" rows="5" placeholder="วางตรงนี้">${esc(PI.paste)}</textarea></label>
+      <span class="muted" id="piinfo"></span>
+      <button type="button" class="btn" id="pigo" ${run ? 'disabled' : ''}>📥 นำเข้าจากที่วาง</button></section>
+  </main>${nav('profile')}`;
+  const start = async (body) => { try { const x = await api('api/drama/products/import', { method: 'POST', body }); LIBP = null; ST_PROPS = null; toast(`เริ่มนำเข้า ${x.total} สินค้า`); PI.job = { running: true }; drawPropImport(); } catch (e) { toast(e.message); } };
+  app.querySelectorAll('[data-pipack]').forEach((b) => b.onclick = () => start({ pack: b.dataset.pipack }));
+  const parse = () => { PI.paste = $('#pipaste').value; PI.folder = $('#pifold').value; return piParse(PI.paste); };
+  const info = () => { const it = parse(); $('#piinfo').textContent = PI.paste.trim() ? (it.length ? `อ่านได้ ${it.length} สินค้า` : 'ยังอ่านไม่ได้: ต้องมีแถวหัวตาราง มีคอลัมน์ สินค้า และ ลิงก์ Affiliate') : ''; };
+  $('#pipaste').oninput = info; $('#pifold').oninput = () => { PI.folder = $('#pifold').value; }; info();
+  $('#pigo').onclick = () => { const it = parse(); if (!PI.folder.trim()) return toast('ตั้งชื่อหมวดก่อน'); if (!it.length) return toast('ยังไม่มีสินค้าที่อ่านได้'); start({ folder: PI.folder.trim(), items: it }); };
+  clearTimeout(PI.poll);
+  if (run) PI.poll = setTimeout(() => { if (location.hash.includes('imp=1')) drawPropImport(); }, 2500);
+}
+// แถวจากชีต (คั่นด้วย Tab) → รายการนำเข้า · หาคอลัมน์จากหัวตาราง
+function piParse(text) {
+  const rows = String(text || '').split(/\r?\n/).map((l) => l.split('\t').map((c) => c.trim())).filter((r) => r.some(Boolean));
+  const hi = rows.findIndex((r) => r.some((c) => /ลิงก์\s*affiliate/i.test(c))); if (hi < 0) return [];
+  const H = rows[hi]; const col = (re) => H.findIndex((c) => re.test(c));
+  const c = { t: col(/^สินค้า$|^ชื่อสินค้า$/), full: col(/ชื่อเต็ม/), link: col(/ลิงก์\s*affiliate/i), url: col(/^ลิงก์สินค้า/), price: col(/^ราคา/), rate: col(/^ค่าคอม/), sold: col(/ขายแล้ว/), star: col(/^ดาว/), imgs: H.map((h, i) => (/^ภาพ\s*\d/.test(h) ? i : -1)).filter((i) => i >= 0) };
+  const num = (v) => Number(String(v || '').replace(/[^\d.]/g, '')) || 0;
+  return rows.slice(hi + 1).map((r) => { const url = r[c.url] || ''; const m = url.match(/product\/(\d+)\/(\d+)|i\.(\d+)\.(\d+)/);
+    return { title: r[c.t] || r[c.full] || '', pitch: c.full >= 0 && c.t >= 0 ? r[c.full] : '', link: r[c.link] || '', url, price: num(r[c.price]), rate: num(r[c.rate]), sold: num(r[c.sold]), star: num(r[c.star]),
+      shopId: m ? m[1] || m[3] : '', itemId: m ? m[2] || m[4] : '', imgs: c.imgs.map((i) => r[i]).filter((u) => /^https:\/\//.test(u || '')) }; })
+    .filter((x) => x.title && /^https:\/\//.test(x.link));
+}
 function drawPropList() {
   const folders = [...new Set(PR.items.map((p) => p.folder).filter(Boolean))];
   const list = PR.items.filter((p) => !PR.fid || p.folder === PR.fid);
   app.innerHTML = `${topbar('Studio', 'home')}<main class="ig">${PS_TABS('prop')}
     <p class="bd-hint">ภาพจริงของสินค้าคือภาพต้นแบบ ลายและโลโก้จะตรงตามสินค้า · ใส่ให้ตัวละครใช้ได้ในบทละคร</p>
-    <a class="btn" href="#prompts?tab=prop&new=1" style="text-decoration:none">+ เพิ่มสินค้า</a>
+    <div class="grid2"><a class="btn" href="#prompts?tab=prop&new=1" style="text-decoration:none">+ เพิ่มสินค้า</a><a class="btn dark" href="#prompts?tab=prop&imp=1" style="text-decoration:none">📥 นำเข้าสินค้า Affiliate</a></div>
     ${folders.length > 1 ? `<div class="chips"><button type="button" class="chip" data-pf="" aria-pressed="${!PR.fid}">ทั้งหมด</button>${folders.map((f) => `<button type="button" class="chip" data-pf="${esc(f)}" aria-pressed="${PR.fid === f}">📁 ${esc(f)}</button>`).join('')}</div>` : ''}
     ${list.length ? `<div class="pr-grid">${list.map((p) => { const m = prMain(p); return `<article class="pr-card"><a href="#prompts?tab=prop&id=${p.itemId}" class="pr-img" aria-label="แก้ไข ${esc(p.title)}">${m ? `<img src="${m.url}" alt="" loading="lazy">` : '<span>ยังไม่มีภาพ</span>'}</a>
-        <b>${esc(p.title)}</b><span class="muted" style="font-size:12px">prop/${esc(p.slug)} · ${p.imgs.length} ภาพ${p.folder ? ` · 📁 ${esc(p.folder)}` : ''}</span>
+        <b>${esc(p.title)}</b>${prAffLine(p)}<span class="muted" style="font-size:12px">prop/${esc(p.slug)} · ${p.imgs.length} ภาพ${p.folder ? ` · 📁 ${esc(p.folder)}` : ''}</span>
         <div class="pr-badges">${PR_LINKS.filter(([k]) => p.links[k]).map(([, l]) => `<span>${l}</span>`).join('') || '<span class="muted" style="background:none;padding:0">ยังไม่มีลิงก์</span>'}</div>
         <div class="grid2"><a class="btn ghost sm" href="#prompts?tab=prop&id=${p.itemId}" style="text-decoration:none">แก้ไข</a><button type="button" class="btn dark sm" data-prmulti="${p.itemId}" ${m ? '' : 'disabled'}>🎨 หลายมุม</button></div></article>`; }).join('')}</div>`
       : '<section class="card"><b>ยังไม่มีสินค้า</b><span class="muted">กด + เพิ่มสินค้า แล้วแนบภาพจริงของสินค้า 1–5 ภาพ</span></section>'}
@@ -2196,6 +2245,7 @@ function drawPropEdit() {
         <label class="pr-add" for="prup">＋<span>เพิ่มภาพ</span></label><input id="prup" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden></div>
       ${E.files.length ? `<span class="muted">${E.files.length} ภาพใหม่ จะอัปตอนกดบันทึก</span>` : ''}</section>
     <section class="ig-step"><h2><span class="ig-no">2</span>ข้อมูลสินค้า</h2>
+      ${E.aff ? `<div class="pr-aff">${prAffLine(E)}${E.aff.url ? `<a href="${esc(E.aff.url)}" target="_blank" rel="noopener">เปิดหน้าสินค้า</a>` : ''}<span class="muted" style="font-size:12px">อัปเดตราคา/ค่าคอมได้ด้วยการนำเข้าชุดเดิมซ้ำ</span></div>` : ''}
       <label class="f" for="prt">ชื่อสินค้า<input id="prt" type="text" maxlength="120" value="${esc(E.title)}" placeholder="เช่น ผ้าขาวม้าทอมือ ลายตาราง"></label>
       <label class="f" for="prs">ชื่ออังกฤษ (ใช้ตั้งชื่อไฟล์ · a-z 0-9 -)${saved ? ' <span class="muted">· แก้ไม่ได้หลังบันทึก</span>' : ''}<input id="prs" type="text" maxlength="20" value="${esc(E.slug)}" placeholder="เช่น pakaoma" autocapitalize="off" autocomplete="off" spellcheck="false" ${saved ? 'readonly' : ''}></label>
       <label class="f" for="prp">จุดขายสั้นๆ (ใช้ตอนเขียนเรื่อง/แคปชัน)<textarea id="prp" class="ig-ta" rows="3" maxlength="400" placeholder="เช่น ผ้าฝ้ายทอมือ ซับน้ำดี ใช้ได้ทั้งเช็ดตัว คลุมไหล่ ปูนั่ง">${esc(E.pitch)}</textarea></label>
@@ -2234,7 +2284,7 @@ function drawPropEdit() {
     if (!E.imgs.length && !E.files.length) return toast('แนบภาพจริงของสินค้าอย่างน้อย 1 ภาพ');
     PR.busy = true; drawPropEdit();
     try {
-      const data = { slug, links: E.links, pitch: E.pitch.trim(), uses: E.uses, src: E.src, size: Object.fromEntries(['w', 'h', 'd'].map((k) => [k, Math.max(0, Number(E.size[k]) || 0)])) };
+      const data = { slug, links: E.links, pitch: E.pitch.trim(), uses: E.uses, src: E.src, size: Object.fromEntries(['w', 'h', 'd'].map((k) => [k, Math.max(0, Number(E.size[k]) || 0)])), ...(E.aff ? { aff: E.aff } : {}) };
       if (saved) await api(`api/plib/items/${E.itemId}`, { method: 'PATCH', body: { title: E.title.trim(), data } });
       else { const x = await api('api/plib/items', { method: 'POST', body: { kind: 'prop', title: E.title.trim(), data, ...(E.folderId ? { folderId: Number(E.folderId) } : { folderName: E.folderName.trim() }) } }); E.itemId = x.item?.id || x.id; E.slug = slug; }
       for (const [i, x] of E.files.entries()) { const fd = new FormData(); fd.append('img', x.f, x.f.name); if (i === 0 && !E.imgs.length) fd.append('main', '1'); const r = await api(`api/drama/props/${slug}/imgs`, { method: 'POST', body: fd }); E.imgs = r.item.imgs; E.main = r.item.main; URL.revokeObjectURL(x.url); }
@@ -3636,6 +3686,33 @@ const linkCard = () => {
     ${LINKIMG ? `<label class="row between" for="lkimg"><span>ใช้รูปนี้เป็นรูปสินค้า</span><input id="lkimg" type="checkbox" class="sw-in" ${D.useLinkImg !== false ? 'checked' : ''}></label>` : ''}
   </section>`;
 };
+// 📦 เลือกสินค้าจากคลัง (แอดมิน): ใส่ลิงก์ Affiliate ชื่อ ราคา จุดเด่น + ภาพสินค้าในคลังเป็นรูปสินค้า โดยไม่ต้องหา/โหลดเอง
+let LIBP = null, LIBF = '';
+async function libPickDraw() {
+  const box = $('#lkpick'); if (!box) return;
+  if (!LIBP) { try { LIBP = (await api('api/drama/products')).items.filter((p) => p.imgs.length && Object.values(p.links || {}).some(Boolean)); } catch { LIBP = []; } }
+  if (!$('#lkpick') || !LIBP.length) return;
+  const folders = [...new Set(LIBP.map((p) => p.folder).filter(Boolean))]; if (LIBF && !folders.includes(LIBF)) LIBF = '';
+  const list = LIBP.filter((p) => !LIBF || p.folder === LIBF);
+  $('#lkpick').innerHTML = `<details class="card lp" ${D.libProp ? '' : 'open'}><summary><b>📦 เลือกจากคลังสินค้า</b> <span class="muted">${LIBP.length} สินค้า${D.libProp ? ' · เลือกแล้ว' : ''}</span></summary>
+    ${folders.length > 1 ? `<div class="chips"><button type="button" class="chip" data-lpf="" aria-pressed="${!LIBF}">ทั้งหมด</button>${folders.map((f) => `<button type="button" class="chip" data-lpf="${esc(f)}" aria-pressed="${LIBF === f}">📁 ${esc(f)}</button>`).join('')}</div>` : ''}
+    <div class="lp-grid">${list.map((p) => { const m = prMain(p); return `<button type="button" class="lp-it" data-lp="${esc(p.slug)}" aria-pressed="${D.libProp === p.slug}"><img src="${m.url}" alt="" loading="lazy"><span>${esc(p.title)}</span>${prAffLine(p)}</button>`; }).join('')}</div></details>`;
+  app.querySelectorAll('[data-lpf]').forEach((b) => b.onclick = () => { LIBF = b.dataset.lpf; libPickDraw(); });
+  app.querySelectorAll('[data-lp]').forEach((b) => b.onclick = () => libPick(LIBP.find((p) => p.slug === b.dataset.lp)));
+}
+async function libPick(p) {
+  if (!p) return; readInputs(['link']);
+  const link = p.links.shopee || PR_LINKS.map(([k]) => p.links[k]).find(Boolean) || '';
+  D.link = link; D.libLink = link; D.libProp = p.slug; D.product = p.title; D.details = p.pitch || D.details || '';
+  if (p.aff?.price) D.price = `฿${Number(p.aff.price).toLocaleString()}`;
+  D.linkInfo = { for: link, platform: 'คลังสินค้า', price: true, details: true }; LINKIMG = null; D.useLinkImg = false;
+  toast('กำลังใส่ภาพสินค้าจากคลัง…');
+  const ims = [...p.imgs].sort((a, b) => (b.id === p.main) - (a.id === p.main)).slice(0, 5);
+  const files = (await Promise.all(ims.map(async (im, i) => { try { const r = await fetch(im.url, { credentials: 'same-origin' }); if (!r.ok) return null; const bl = await r.blob(); return new File([bl], `lib-${p.slug}-${i + 1}${(im.ext || '.jpg')}`, { type: bl.type || 'image/jpeg' }); } catch { return null; } }))).filter(Boolean);
+  REFS = [...files, ...REFS.filter((f) => !f.name.startsWith('lib-') && f.name !== 'link-product.jpg')].slice(0, 8);
+  toast(files.length ? `ใส่ ${p.title.slice(0, 30)} แล้ว · ภาพสินค้า ${files.length} ภาพ` : 'ใส่ลิงก์แล้ว แต่โหลดภาพจากคลังไม่ได้');
+  drawStep();
+}
 function keepLinkCard() {
   const n = $('#lkname'); if (n) D.product = n.value.trim();
   const pr = $('#lkprice'); if (pr) D.price = pr.value.trim();
@@ -3748,12 +3825,15 @@ function drawStep() {
       <label class="f" for="link">${D.goal === 'aff' ? 'ลิงก์ Affiliate (Shopee / Lazada / TikTok)' : D.goal === 'agent' ? 'ลิงก์ติดต่อ / LINE / เพจ (ไม่บังคับ)' : 'ลิงก์สินค้าหรือร้าน (ไม่บังคับ)'}
         <input id="link" type="url" inputmode="url" placeholder="https://" value="${esc(D.link || (D.goal !== 'aff' ? ME.brand?.shopLink || '' : ''))}"></label>
       <div id="lkbox">${linkCard()}</div>
+      ${ME.admin && ['aff', 'sell'].includes(D.goal) ? '<div id="lkpick"></div>' : ''}
       <span class="muted">ลิงก์จะใส่ในแคปชั่นให้อัตโนมัติ${D.goal === 'aff' || D.goal === 'sell' ? ' · วางลิงก์สินค้าแล้ว ระบบอ่านชื่อสินค้าให้' : ''}</span>`);
     app.querySelectorAll('[data-goal]').forEach((b) => b.onclick = () => { readInputs(['link']); D.goal = b.dataset.goal; if (D.goal === 'agent' && !D.agentType) D.agentType = 'insurance'; D.showAllStyles = false; drawStep(); });
     bindChips([], () => readInputs(['link']));
     bindLink();
+    libPickDraw();
     $('#next').onclick = () => {
       readInputs(['link']); keepLinkCard();
+      if (D.libProp && D.link !== D.libLink) { D.libProp = ''; REFS = REFS.filter((f) => !f.name.startsWith('lib-')); } // เปลี่ยนไปใช้ลิงก์อื่น → ไม่ใช้ภาพจากคลัง
       if (D.link && !/^https?:\/\/\S+$/i.test(D.link)) return toast('ลิงก์ต้องขึ้นต้นด้วย https://');
       if (D.goal === 'aff' && !D.link) return toast('ใส่ลิงก์ Affiliate ก่อน');
       D.step = 1; drawStep();

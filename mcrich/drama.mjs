@@ -9,7 +9,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import multer from 'multer';
+import { fileURLToPath } from 'node:url';
 import { speedFile, lineSpeed } from './scriptvoice.mjs';
+const SEED_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'seed'); // ชุดสินค้า Affiliate พร้อมนำเข้า (seed/*.json)
 const ASM = { m: null }; // ตัวต่อคลิป (assemble.mjs) ผูกทีหลัง
 const EXTRA = []; // แหล่งไฟล์เพิ่มเติมที่ต้องขึ้น Drive (เช่น review/ ของ 🧑‍🎤 รีวิวอวตาร): fn(uid, want)
 
@@ -271,6 +273,17 @@ export function registerDrama(app, { q, auth, wrap, log, DATA_DIR, drive }) {
       fs.mkdirSync(sDir(uid, slug), { recursive: true }); fs.copyFileSync(src, file(uid, slug, im));
       m.imgs.push(im); save(uid, m); return im.id;
     }
+    // เก็บภาพจากไฟล์ในหน่วยความจำ (เช่น ภาพสินค้าที่โหลดจากลิงก์ร้าน) · กันซ้ำตาม src · main=true หรือยังไม่มีต้นแบบ → ตั้ง ⭐
+    function addBuf(uid, slug, buf, ext, { main = false, name = '', src = '' } = {}) {
+      slug = toSlug(slug); if (!slug || !buf?.length) return null;
+      const m = meta(uid, slug); if (name && !m.name) m.name = clean(name, 40);
+      if (src && m.imgs.some((x) => x.src === src)) return null; if (m.imgs.length >= max) return null;
+      if (!MIME[ext] || !/^image\//.test(MIME[ext])) ext = '.jpg';
+      const im = { id: crypto.randomBytes(4).toString('hex'), ext, at: Date.now(), ...(src ? { src } : {}) };
+      fs.mkdirSync(sDir(uid, slug), { recursive: true }); fs.writeFileSync(file(uid, slug, im), buf);
+      m.imgs.push(im); if (main || !m.main) m.main = im.id; save(uid, m); return im.id;
+    }
+    const srcs = (uid, slug) => meta(uid, toSlug(slug)).imgs.map((x) => x.src).filter(Boolean);
     // ภาพตามหน้าที่ (เช่น hand) · null ถ้าไม่มี
     function forRole(uid, slug, role) {
       if (!slug || toSlug(slug) !== slug) return null; const m = meta(uid, slug); const im = m.imgs.find((x) => x.role === role); if (!im) return null;
@@ -306,7 +319,7 @@ export function registerDrama(app, { q, auth, wrap, log, DATA_DIR, drive }) {
       if (a) { fs.rmSync(aFile(req.uid, slug, req.params.kind, a.ext), { force: true }); delete m.assets[req.params.kind]; save(req.uid, m); touch(req.uid); }
       res.json({ item: view(m) });
     }));
-    return { list, view, forRef, forRole, assetOf, want, keepJob };
+    return { list, view, forRef, forRole, assetOf, want, keepJob, addBuf, srcs };
   }
   const LOC = imgLib({ dir: 'locs', route: 'locs', drive: 'loc', what: 'ฉาก' });
   const PROP = imgLib({ dir: 'props', route: 'props', drive: 'prop', what: 'สินค้า' });
@@ -318,14 +331,97 @@ export function registerDrama(app, { q, auth, wrap, log, DATA_DIR, drive }) {
     const rows = (await q("SELECT i.id, i.title, i.data, i.folder_id, f.name folder FROM prompt_items i LEFT JOIN prompt_folders f ON f.id=i.folder_id WHERE i.user_id=$1 AND i.kind='prop' ORDER BY i.id", [uid])).rows;
     return rows.map((r) => { const d = typeof r.data === 'string' ? JSON.parse(r.data || '{}') : r.data || {}; return { itemId: r.id, title: r.title, folder: r.folder || '', folderId: r.folder_id, slug: toSlug(d.slug || ''), links: Object.fromEntries(LINKS.map((k) => [k, clean(d.links?.[k], 500)])), pitch: clean(d.pitch, 400), uses: (Array.isArray(d.uses) ? d.uses : []).map((u) => clean(u, 20)).filter(Boolean),
       // ขนาดจริง (ซม.) ใช้บอก AI ให้สินค้าขนาดถูก · ที่มาภาพ: ถ่ายเอง / จากร้านออนไลน์
-      size: Object.fromEntries(['w', 'h', 'd'].map((k) => [k, Math.max(0, Math.min(500, Number(d.size?.[k]) || 0))])), src: d.src === 'online' ? 'online' : 'own' }; }).filter((x) => x.slug);
+      size: Object.fromEntries(['w', 'h', 'd'].map((k) => [k, Math.max(0, Math.min(500, Number(d.size?.[k]) || 0))])), src: d.src === 'online' ? 'online' : 'own', aff: affOf(d.aff) }; }).filter((x) => x.slug);
+  }
+  // ข้อมูล Affiliate ของสินค้า (ราคา · % ค่าคอม · ลิงก์หน้าสินค้า) · null = ไม่ใช่สินค้า Affiliate
+  function affOf(a) {
+    if (!a || typeof a !== 'object') return null;
+    const price = Math.max(0, Math.min(1e7, Number(a.price) || 0)); const rate = Math.max(0, Math.min(100, Number(a.rate) || 0));
+    return { price, rate, comm: Math.round(price * rate) / 100, url: /^https:\/\/\S+$/.test(a.url || '') ? clean(a.url, 300) : '', itemId: clean(a.itemId, 30), shopId: clean(a.shopId, 30),
+      sold: Math.max(0, Number(a.sold) || 0), star: Math.max(0, Math.min(5, Number(a.star) || 0)), pack: clean(a.pack, 40), at: Number(a.at) || 0 };
   }
   // รายการสินค้าพร้อมภาพ (หน้า 📦 · หน้าบท · 🎨)
   app.get('/api/drama/products', auth, admin(async (req, res) => {
     const lib = Object.fromEntries(PROP.list(req.uid).map((m) => [m.slug, PROP.view(m)]));
     res.json({ items: (await propItems(req.uid)).map((p) => ({ ...p, imgs: lib[p.slug]?.imgs || [], main: lib[p.slug]?.main || '', assets: lib[p.slug]?.assets || {} })) });
   }));
-  const propLinksText = (p) => [`${p.title}`, p.pitch, '', ...LINKS.filter((k) => p.links[k]).map((k) => `${k[0].toUpperCase()}${k.slice(1)}: ${p.links[k]}`)].filter((x, i) => x || i === 2).join('\n').trim() + '\n';
+  const propLinksText = (p) => [`${p.title}`, p.pitch, p.aff?.price ? `ราคา ฿${p.aff.price}${p.aff.rate ? ` · ค่าคอม ${p.aff.rate}% (≈฿${p.aff.comm}/ชิ้น)` : ''}` : '', '', ...LINKS.filter((k) => p.links[k]).map((k) => `${k[0].toUpperCase()}${k.slice(1)}: ${p.links[k]}`), p.aff?.url ? `หน้าสินค้า: ${p.aff.url}` : ''].filter((x, i) => x || i === 3).join('\n').trim() + '\n';
+
+  // ---------- 📥 นำเข้าสินค้า Affiliate: ชุดพร้อมใช้ (seed/*.json) หรือรายการที่วางมาเอง ----------
+  // แต่ละสินค้า: สร้าง/อัปเดตรายการในคลัง 📦 (โฟลเดอร์ = หมวด) + โหลดภาพจากร้านเข้าคลังภาพ prop/<slug> (ภาพแรก = ⭐) → ขึ้น Drive เอง
+  // ซ้ำได้: สินค้าเดิม (slug หรือรหัสสินค้าเดียวกัน) แค่อัปเดตราคา/ค่าคอม/ลิงก์ · ภาพที่มีแล้วไม่โหลดซ้ำ · ชื่อ/จุดขายที่แก้เองไม่ถูกทับ
+  const IMG_HOST = /^https:\/\/([a-z0-9-]+\.)*(susercontent\.com|shopee\.co\.th|shopee\.com|shopeemobile\.com)\//i;
+  const packs = () => { try { return fs.readdirSync(SEED_DIR).filter((f) => /^[a-z0-9-]+\.json$/.test(f)).map((f) => readJ(path.join(SEED_DIR, f))).filter((p) => p?.id && Array.isArray(p.items)); } catch { return []; } };
+  const impItem = (x, pack = '') => {
+    const itemId = clean(x?.itemId, 30).replace(/\D/g, '');
+    const slug = toSlug(x?.slug || (itemId ? `sp-${itemId}` : x?.title)); const title = clean(x?.title, 120); const link = clean(x?.link, 500);
+    if (!slug || !title || !/^https:\/\/\S+$/.test(link)) return null;
+    return { slug, title, link, pitch: clean(x.pitch, 400), uses: (Array.isArray(x.uses) ? x.uses : []).map((u) => clean(u, 20)).filter((u) => ['hold', 'wear', 'drape', 'use', 'place'].includes(u)),
+      imgs: (Array.isArray(x.imgs) ? x.imgs : []).map((u) => clean(u, 400)).filter((u) => IMG_HOST.test(u)).slice(0, 5),
+      aff: { price: x.price, rate: x.rate, url: x.url, itemId, shopId: clean(x.shopId, 30).replace(/\D/g, ''), sold: x.sold, star: x.star, pack } };
+  };
+  async function fetchImg(url) {
+    const r = await fetch(url, { headers: { accept: 'image/jpeg,image/png,image/webp,image/*;q=0.8', 'user-agent': 'Mozilla/5.0 (McRich product import)' }, signal: AbortSignal.timeout(25000) });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    if (!IMG_HOST.test(r.url || url)) throw new Error('ลิงก์ภาพพาไปเว็บอื่น');
+    const type = String(r.headers.get('content-type') || '').split(';')[0].trim(); const ext = IMG_EXT[type] || (type === 'image/jpg' ? '.jpg' : '');
+    if (!ext) throw new Error(`ไม่ใช่ไฟล์ภาพ (${type || 'ไม่ทราบชนิด'})`);
+    const buf = Buffer.from(await r.arrayBuffer()); if (buf.length < 500 || buf.length > 15e6) throw new Error('ขนาดภาพผิดปกติ');
+    return { buf, ext };
+  }
+  const IMP = new Map(); // uid → { running, pack, folder, total, done, made, updated, imgs, fails[], at }
+  async function runImport(uid, folderName, list, pack) {
+    const st = { running: true, pack, folder: folderName, total: list.length, done: 0, made: 0, updated: 0, imgs: 0, fails: [], at: Date.now() }; IMP.set(uid, st);
+    try {
+      let fid = (await q('SELECT id FROM prompt_folders WHERE user_id=$1 AND name=$2 LIMIT 1', [uid, folderName])).rows[0]?.id;
+      if (!fid) fid = (await q('INSERT INTO prompt_folders(user_id, name) VALUES($1,$2) RETURNING id', [uid, folderName])).rows[0].id;
+      const rows = (await q("SELECT id, data FROM prompt_items WHERE user_id=$1 AND kind='prop'", [uid])).rows.map((r) => ({ id: r.id, d: typeof r.data === 'string' ? JSON.parse(r.data || '{}') : r.data || {} }));
+      for (const x of list) {
+        try {
+          const ex = rows.find((r) => toSlug(r.d.slug || '') === x.slug) || (x.aff.itemId ? rows.find((r) => String(r.d.aff?.itemId || '') === x.aff.itemId) : null);
+          const slug = ex ? toSlug(ex.d.slug) : x.slug;
+          const aff = { ...affOf({ ...(ex?.d.aff || {}), ...Object.fromEntries(Object.entries(x.aff).filter(([, v]) => v !== '' && v != null)) }), at: Date.now() };
+          if (ex) {
+            const d = { ...ex.d, slug, links: { ...(ex.d.links || {}), shopee: x.link }, aff, src: ex.d.src || 'online', pitch: ex.d.pitch || x.pitch, uses: ex.d.uses?.length ? ex.d.uses : (x.uses.length ? x.uses : ['hold']) };
+            await q('UPDATE prompt_items SET data=$3 WHERE id=$1 AND user_id=$2', [ex.id, uid, d]); ex.d = d; st.updated++;
+          } else {
+            const n = (await q('SELECT count(*)::int n FROM prompt_items WHERE user_id=$1', [uid])).rows[0].n;
+            if (n >= 2000) throw new Error('คลังเต็ม 2000 รายการ');
+            const d = { slug, links: { shopee: x.link }, pitch: x.pitch, uses: x.uses.length ? x.uses : ['hold'], src: 'online', size: { w: 0, h: 0, d: 0 }, aff };
+            const id = (await q('INSERT INTO prompt_items(user_id, folder_id, kind, title, data) VALUES($1,$2,$3,$4,$5) RETURNING id', [uid, fid, 'prop', x.title, d])).rows[0].id;
+            rows.push({ id, d }); st.made++;
+          }
+          const have = new Set(PROP.srcs(uid, slug));
+          for (const [i, u] of x.imgs.entries()) {
+            if (have.has(u)) continue;
+            try { const { buf, ext } = await fetchImg(u); if (PROP.addBuf(uid, slug, buf, ext, { main: i === 0, name: x.title, src: u })) st.imgs++; }
+            catch (e) { st.fails.push(`${x.title.slice(0, 30)} ภาพ ${i + 1}: ${String(e.message).slice(0, 60)}`); }
+          }
+        } catch (e) { st.fails.push(`${x.title.slice(0, 30)}: ${String(e.message).slice(0, 80)}`); }
+        st.done++;
+      }
+      await q('UPDATE prompt_folders SET updated_at=now() WHERE id=$1', [fid]);
+    } catch (e) { st.fails.push(String(e.message).slice(0, 120)); log('prop import fail', uid, String(e.message).slice(0, 160)); }
+    st.running = false; st.at = Date.now(); touch(uid, 3000);
+  }
+  // ชุดพร้อมนำเข้า + นำเข้าไปแล้วกี่ตัว
+  app.get('/api/drama/products/packs', auth, admin(async (req, res) => {
+    const have = new Set((await propItems(req.uid)).flatMap((p) => [p.slug, p.aff?.itemId].filter(Boolean)));
+    res.json({ packs: packs().map((p) => { const it = p.items.map((x) => impItem(x, p.id)).filter(Boolean); return { id: p.id, name: clean(p.name, 80), folder: clean(p.folder, 60), note: clean(p.note, 300), at: clean(p.at, 20), count: it.length, have: it.filter((x) => have.has(x.slug) || (x.aff.itemId && have.has(x.aff.itemId))).length, items: it.map((x) => ({ title: x.title, price: Number(x.aff.price) || 0, rate: Number(x.aff.rate) || 0, img: x.imgs[0] || '' })) }; }), job: IMP.get(req.uid) || null });
+  }));
+  // เริ่มนำเข้า: { pack } หรือ { folder, items: [...] } · ทำเบื้องหลัง ดูความคืบหน้าที่ GET /api/drama/products/import
+  app.post('/api/drama/products/import', auth, admin(async (req, res) => {
+    if (IMP.get(req.uid)?.running) return res.status(409).json({ error: 'กำลังนำเข้าชุดก่อนหน้าอยู่ รอสักครู่' });
+    const b = req.body || {}; let folder = '', list = [], pack = '';
+    if (b.pack) { const p = packs().find((x) => x.id === String(b.pack)); if (!p) return res.status(404).json({ error: 'ไม่พบชุดสินค้านี้' }); pack = p.id; folder = clean(p.folder || p.name, 60); list = p.items.map((x) => impItem(x, p.id)); }
+    else { folder = clean(b.folder, 60); list = (Array.isArray(b.items) ? b.items : []).slice(0, 100).map((x) => impItem(x)); }
+    list = list.filter(Boolean);
+    if (!folder) return res.status(400).json({ error: 'ตั้งชื่อหมวดก่อน' });
+    if (!list.length) return res.status(400).json({ error: 'ไม่มีสินค้าที่นำเข้าได้ (ต้องมีชื่อสินค้า + ลิงก์ Affiliate https://)' });
+    runImport(req.uid, folder, list, pack).catch((e) => log("prop import crash", String(e.message).slice(0, 160))); // ไม่รอ
+    res.json({ started: true, total: list.length, folder });
+  }));
+  app.get('/api/drama/products/import', auth, admin(async (req, res) => { res.json({ job: IMP.get(req.uid) || null }); }));
 
   // ภาพท่าตามรหัสตรงตัว (ไม่เลือกท่าอื่นแทน) ใช้กับภาพอ้างอิง
   function poseExact(uid, slug, id) {

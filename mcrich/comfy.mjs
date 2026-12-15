@@ -534,8 +534,12 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
     const ids = String(req.query.ids || '').split(',').filter((x) => /^[\w-]{4,40}$/.test(x)).slice(0, 100);
     const all = ids.length ? ids.map(jobGet).filter(Boolean) : fs.readdirSync(JOBS).filter((f) => f.endsWith('.json')).map((f) => readJ(path.join(JOBS, f))).filter(Boolean).sort((a, b) => b.at - a.at);
     // งานที่รอคิว pod ต้องเห็นครบทุกงาน (ไม่ถูกตัด) · งานอื่นแสดง 40 งานล่าสุด
-    const list = ids.length ? all : [...all.filter((j) => j.status === 'waiting'), ...all.filter((j) => j.status !== 'waiting').slice(0, 40)].sort((a, b) => b.at - a.at);
-    res.json({ items: list.map(jobView), waiting: ids.length ? undefined : all.filter((j) => j.status === 'waiting').length });
+    // งานที่ยังไม่จบ (รอคิว/อยู่ในคิว pod/กำลังรัน) แสดงครบทุกงาน · งานที่จบแล้วแสดง 40 งานที่เสร็จล่าสุด
+    const open = (j) => ['waiting', 'queued', 'running'].includes(j.status);
+    const fin = (j) => j.done || j.at || 0;
+    const list = ids.length ? all : [...all.filter(open), ...all.filter((j) => !open(j)).sort((a, b) => fin(b) - fin(a)).slice(0, 40)];
+    const n = (st) => all.filter((j) => j.status === st).length;
+    res.json({ items: list.map(jobView), ...(ids.length ? {} : { waiting: n('waiting'), queued: n('queued') + n('running') }) });
   }));
   app.delete('/api/comfy/jobs/:id', auth, admin(async (req, res) => {
     const j = jobGet(req.params.id); if (!j) return res.json({ ok: true });

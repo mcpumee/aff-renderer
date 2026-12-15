@@ -158,7 +158,8 @@ export function registerTrend(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
       title: clean(b.title, 80) || `${imgs.map((x) => x.name0).join(' & ')} ${MODES[mode]}`, prompt: clean(b.prompt, 600), cuts, status: 'running', parts: [], src: sm.from };
     fs.mkdirSync(dirOf(it), { recursive: true });
     const cut = path.join(dirOf(it), 'cut.mp4'); const wav = path.join(dirOf(it), 'cut.wav');
-    await ff(['-ss', String(start), '-i', srcF(sm.id), '-t', String(dur), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', ...(sm.audio ? AENC : ['-an']), cut]);
+    // เต้นตาม/แทนคน: workflow นับเป็นเฟรม → แปลงคลิปเป็น fps ของ workflow (ค่าเริ่ม 16) ให้ความยาวตรงกับที่ตัด
+    await ff(['-ss', String(start), '-i', srcF(sm.id), '-t', String(dur), ...(['dance', 'replace'].includes(mode) ? ['-r', String(fpsOf(w.api))] : []), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', ...(sm.audio ? AENC : ['-an']), cut]);
     if (sm.audio) await ff(['-i', cut, '-vn', '-ac', '1', '-ar', '44100', wav]);
     const txtIn = w.inputs.find((x) => x.kind === 'text' && !/neg/i.test(`${x.input} ${x.title}`));
     const values = txtIn && it.prompt ? { [txtIn.key]: it.prompt } : {};

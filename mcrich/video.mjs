@@ -218,6 +218,11 @@ async function gpost(url, body, timeoutMs) {
 }
 const partsText = (j) => (j.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
 
+/** ถาม Gemini ให้ตอบเป็น JSON (ใช้ร่วมหลายโมดูล) */
+export async function geminiJson(prompt, { temperature = 0.9, timeout = 90000 } = {}) {
+  const j = await gpost(`${API()}/v1beta/models/${TEXT_MODEL}:generateContent`, { contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { responseMimeType: 'application/json', temperature } }, timeout);
+  return JSON.parse(partsText(j).replace(/^```(json)?|```$/g, '').trim());
+}
 // ---------- บท ----------
 export async function writeScript(p, style, brand, goalLabel) {
   const len = Number(p.length) || 30;

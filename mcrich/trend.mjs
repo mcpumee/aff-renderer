@@ -47,6 +47,25 @@ export function findVideoUrl(o) {
   return hits[0]?.x || '';
 }
 
+// ความยาวสูงสุดที่ workflow ทำได้ (เฟรมใน workflow ÷ fps) · ไม่มีช่อง length = 10 วิ
+export const fpsOf = (api) => { for (const n of Object.values(api || {})) { const f = n?.inputs?.fps ?? n?.inputs?.frame_rate; if (/CreateVideo|VHS_VideoCombine/i.test(n?.class_type || '') && typeof f === 'number' && f > 0) return f; } return 16; };
+export const LEN_RE = /Animate|Dancer|ImageToVideo/i;
+export const capOf = (mode, w) => {
+  if (mode === 'lipsync') return 15;
+  let fr = 0; for (const n of Object.values(w?.api || {})) if (LEN_RE.test(n?.class_type || '') && typeof n.inputs?.length === 'number') fr = Math.max(fr, n.inputs.length);
+  return fr ? Math.max(2, Math.floor(((fr - 1) / fpsOf(w.api)) * 10) / 10) : mode === 'music' ? 15 : 10;
+};
+// ตั้งความยาวใน workflow ให้เท่าช่วงคลิป (4n+1 เฟรม) + จำกัดเฟรมที่โหลดจากวิดีโอ (VHS_LoadVideo)
+export const fitLen = (api, secs) => {
+  const fps = fpsOf(api); const fr = Math.ceil(Math.ceil(secs * fps) / 4) * 4 + 1;
+  for (const n of Object.values(api)) {
+    if (LEN_RE.test(n?.class_type || '') && typeof n.inputs?.length === 'number') n.inputs.length = Math.min(n.inputs.length, fr);
+    if (/VHS_LoadVideo/i.test(n?.class_type || '')) { if (typeof n.inputs.force_rate === 'number') n.inputs.force_rate = fps; if (typeof n.inputs.frame_load_cap === 'number') n.inputs.frame_load_cap = fr; }
+  }
+  return api;
+};
+
+
 export function registerTrend(app, { q, auth, wrap, log, DATA_DIR, drama, comfy, notify = null, link = '' }) {
   const ROOT = path.join(DATA_DIR, 'trend'); const SRC = path.join(ROOT, 'src'); const ITEMS = path.join(ROOT, 'items'); const TMP = path.join(ROOT, 'tmp');
   for (const d of [SRC, ITEMS, TMP]) fs.mkdirSync(d, { recursive: true });
@@ -99,24 +118,6 @@ export function registerTrend(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
     const pick = mode === 'lipsync' ? (P.find((p) => p.id === m.main) || P.find((p) => p.view === 'front') || P[0]) : (full || P.find((p) => p.id === m.main) || P[0]);
     const f = pick && drama.poseFor(uid, slug, pick.id); return f ? { ...f, full: pick.frame === 'full', name0: m.name || slug } : null;
   };
-  // ความยาวสูงสุดที่ workflow ทำได้ (เฟรมใน workflow ÷ fps) · ไม่มีช่อง length = 10 วิ
-  const fpsOf = (api) => { for (const n of Object.values(api || {})) { const f = n?.inputs?.fps ?? n?.inputs?.frame_rate; if (/CreateVideo|VHS_VideoCombine/i.test(n?.class_type || '') && typeof f === 'number' && f > 0) return f; } return 16; };
-  const LEN_RE = /Animate|Dancer|ImageToVideo/i;
-  const capOf = (mode, w) => {
-    if (mode === 'lipsync') return 15;
-    let fr = 0; for (const n of Object.values(w?.api || {})) if (LEN_RE.test(n?.class_type || '') && typeof n.inputs?.length === 'number') fr = Math.max(fr, n.inputs.length);
-    return fr ? Math.max(2, Math.floor(((fr - 1) / fpsOf(w.api)) * 10) / 10) : mode === 'music' ? 15 : 10;
-  };
-  // ตั้งความยาวใน workflow ให้เท่าช่วงคลิป (4n+1 เฟรม) + จำกัดเฟรมที่โหลดจากวิดีโอ (VHS_LoadVideo)
-  const fitLen = (api, secs) => {
-    const fps = fpsOf(api); const fr = Math.ceil(Math.ceil(secs * fps) / 4) * 4 + 1;
-    for (const n of Object.values(api)) {
-      if (LEN_RE.test(n?.class_type || '') && typeof n.inputs?.length === 'number') n.inputs.length = Math.min(n.inputs.length, fr);
-      if (/VHS_LoadVideo/i.test(n?.class_type || '')) { if (typeof n.inputs.force_rate === 'number') n.inputs.force_rate = fps; if (typeof n.inputs.frame_load_cap === 'number') n.inputs.frame_load_cap = fr; }
-    }
-    return api;
-  };
-
   app.get('/api/trend/setup', auth, admin(async (req, res) => {
     const roles = Object.fromEntries(Object.entries(ROLE).map(([m, r]) => { const w = comfy.role(r); return [m, w ? { name: w.name, cap: capOf(m, w) } : null]; }));
     const chars = (drama?.charList?.(req.uid) || []).map((m) => { const P = m.poses || []; const im = P.find((p) => p.frame === 'full') || P.find((p) => p.id === m.main) || P[0]; return { slug: m.slug, name: m.name || m.slug, full: P.some((p) => p.frame === 'full'), img: im ? `api/drama/chars/${m.slug}/${im.id}` : '' }; }).filter((c) => c.img);

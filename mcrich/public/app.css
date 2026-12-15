@@ -767,3 +767,17 @@ main:has(> .ps-nav) h2 { font-size: 16px; }
 .cl-link .muted { font-size: 12.5px; }
 main:has(> .ps-nav) details.card:not([open]) { gap: 0; }
 .ig-poses { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line2); }
+/* ฉากจากบท */
+.lp { gap: 10px; }
+.lp summary { cursor: pointer; }
+.lp-it { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--line2); border-radius: 12px; background: var(--s2); }
+.lp-it.off { opacity: .75; }
+.lp-chk { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+.lp-uses { font-size: 12.5px; }
+.lp-th { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; }
+.lp-th button { padding: 0; border: 2px solid transparent; border-radius: 10px; background: none; flex: none; cursor: pointer; }
+.lp-th button[aria-pressed="true"] { border-color: var(--lime-text); }
+.lp-th img { width: 66px; aspect-ratio: 9 / 16; object-fit: cover; border-radius: 8px; display: block; }
+.lp-k { position: relative; flex: none; }
+.lp-k .btn { position: absolute; right: 4px; bottom: 4px; min-width: 0; padding: 4px 8px; }
+.lp-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

@@ -1486,6 +1486,64 @@ ${subs.map((x) => `[${x.key}] ${x.scene ? `${x.scene} › ` : ''}${x.title}${x.l
   }));
 
   // ---------- ฉากย่อย → ท่าทาง/การจัดภาพของแต่ละบรรทัด (อังกฤษ 1–2 ประโยค) · แอปประกอบเป็นพรอมต์ภาพช็อตเต็ม ผู้ใช้แก้/อนุมัติก่อนส่ง ----------
+  // 🏞️ แนะนำฉากจากบท: อ่านบททั้งเรื่อง → สถานที่ที่ต้องมีภาพฉาก (รวมที่ใช้ซ้ำ · แยกมุมเมื่อในสถานที่เดียวกันมีหลายจุด) + พรอมต์ภาพฉากเปล่า
+  // ส่งเข้า ComfyUI (Qwen Image) จากหน้าบทหลังผู้ใช้ตรวจ/แก้/อนุมัติ · ใช้ฉากในคลังเดิมได้ (reuse)
+  const LOC_STYLE = 'Empty location plate, no people, no text, no logos. Photorealistic cinematic still for a Thai drama, vertical 9:16, natural lens, realistic materials, subtle film grain.';
+  app.post('/api/prompts/loc-plan', auth, wrap(async (req, res) => {
+    if (!KEY()) return res.status(503).json({ error: 'ระบบ AI กำลังตั้งค่า' });
+    const b = req.body || {};
+    const code = clean(b.code, 10).toLowerCase().replace(/[^a-z0-9]/g, '') || 'loc';
+    const keys = new Set(); const eps = (Array.isArray(b.eps) ? b.eps : []).slice(0, 12).map((e, ei) => ({ title: clean(e?.title, 80) || `EP ${ei + 1}`,
+      scenes: (Array.isArray(e?.scenes) ? e.scenes : []).slice(0, 20).map((sc) => ({ title: clean(sc?.title, 120),
+        subs: (Array.isArray(sc?.subs) ? sc.subs : []).slice(0, 20).map((x) => { const key = clean(x?.key, 40); if (key) keys.add(key); return { key, title: clean(x?.title, 120), plan: clean(x?.plan, 300), lines: (Array.isArray(x?.lines) ? x.lines : []).slice(0, 6).map((l) => clean(l, 120)).filter(Boolean) }; }).filter((x) => x.key) })) }));
+    if (!keys.size) return res.status(400).json({ error: 'บทนี้ยังไม่มีฉากย่อย' });
+    const existing = (Array.isArray(b.existing) ? b.existing : []).slice(0, 60).map((x) => ({ slug: clean(x?.slug, 40), name: clean(x?.name, 60) })).filter((x) => /^[a-z0-9][a-z0-9-]{0,39}$/.test(x.slug));
+    const day = thaiToday(), u = STORY_USE.get(req.uid), used = u && u.day === day ? u.n : 0;
+    const LIM = Number(process.env.STORY_PER_DAY) || 30;
+    if (used >= LIM) return res.status(429).json({ error: `วันนี้ใช้ AI เขียนเรื่องครบ ${LIM} ครั้งแล้ว พรุ่งนี้ใช้ต่อได้` });
+    STORY_USE.set(req.uid, { day, n: used + 1 });
+    const outline = eps.map((e) => `## ${e.title}\n${e.scenes.map((sc) => `### Scene: ${sc.title}\n${sc.subs.map((x) => `- [${x.key}] ${x.title}${x.plan ? ` — ${x.plan}` : ''}${x.lines.length ? `\n  dialogue: ${x.lines.join(' / ')}` : ''}`).join('\n')}`).join('\n')}`).join('\n\n');
+    const prompt = `You are a production designer for a vertical 9:16 Thai drama made with AI images. Read the script outline (Thai) and plan the LOCATION PLATES (empty background images) that must be generated so every sub-scene has a place to stand in.
+
+How to plan (follow exactly):
+1. List the distinct physical places. A place that appears in several scenes or episodes is ONE place, not repeated.
+2. If one place has different action spots used by different sub-scenes (e.g. a bar counter vs a corner table in the same pub), split it into separate angles: one wide establishing angle plus one per important spot. At most 3 angles per place.
+3. "uses": the sub-scene keys (the [..] codes) that happen in that place/angle. Every sub-scene key must appear in at least one item. A sub-scene that is a phone call or happens in two places goes to the place where the camera is.
+4. Infer time of day, mood and set dressing from the dialogue and titles (e.g. a lonely regular customer → half-finished drink at a corner table; a tense phone call at night → cramped room, cold window light). Setting is modern-day Thailand (Bangkok style city) unless the script says otherwise.
+5. "prompt_en": ONE English paragraph, 40–80 words: shot size + the place + time of day + 4–6 concrete set-dressing details tied to the story + lighting + mood. Describe an EMPTY place: never people, faces, hands, crowds, silhouettes or text. Do not add style words (the system appends its own style line).
+6. If an existing library location clearly is the same place, set "reuse" to its slug and leave prompt_en empty.
+7. "slug": lowercase a-z 0-9 and "-" only, at most 20 characters, start with "${code}-" (e.g. ${code}-pub-corner). "name": short Thai name with the angle (e.g. ร้านกึ่งผับ · โต๊ะมุมในสุด).
+
+Example item:
+{"slug":"${code}-pub-corner","name":"ร้านกึ่งผับ · โต๊ะมุมในสุด","uses":["B1","B3"],"reuse":"","prompt_en":"Medium shot of the quiet corner table at the far end of a Thai semi-pub restaurant at night, a small wooden table for two against a brick wall, a half-finished glass of beer and an ice bucket on the table, a dim warm wall lamp, the busy bar softly out of focus in the background, lonely calm mood."}
+
+Existing library locations (slug — name): ${existing.length ? existing.map((x) => `${x.slug} — ${x.name || '-'}`).join('; ') : 'none'}
+Story title: ${clean(b.title, 80) || '-'}
+Story summary (Thai): ${clean(b.plot, 1500) || '-'}
+
+Script outline:
+${outline.slice(0, 14000)}
+
+Return ONLY JSON: {"items":[{"slug":"","name":"","uses":[],"reuse":"","prompt_en":""}]} with at most 12 items.`;
+    let o;
+    try {
+      const j = await gpost(`${API()}/v1beta/models/${TEXT_MODEL}:generateContent`, { contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { responseMimeType: 'application/json', temperature: 0.4 } }, 90000);
+      o = JSON.parse(findText(j.candidates?.[0]?.content || j).replace(/^```(json)?|```$/g, '').trim());
+    } catch (e) { STORY_USE.set(req.uid, { day, n: used }); log('loc-plan fail', String(e.message).slice(0, 160)); return res.status(502).json({ error: sysAiErr(e) || 'AI วางแผนฉากไม่สำเร็จ ลองใหม่อีกครั้ง' }); }
+    const ex = new Set(existing.map((x) => x.slug)); const seen = new Set(); const covered = new Set();
+    const items = (Array.isArray(o?.items) ? o.items : []).slice(0, 12).map((x) => {
+      let slug = String(x?.slug || '').toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 20).replace(/-+$/, '');
+      const reuse = ex.has(String(x?.reuse || '')) ? String(x.reuse) : '';
+      if (reuse) slug = reuse; if (!/^[a-z0-9]/.test(slug)) slug = `${code}-loc`.slice(0, 20);
+      let s2 = slug, n = 2; while (seen.has(s2)) s2 = `${slug.slice(0, 17)}-${n++}`; seen.add(s2);
+      const uses = [...new Set((Array.isArray(x?.uses) ? x.uses : []).map((k) => String(k)).filter((k) => keys.has(k)))];
+      uses.forEach((k) => covered.add(k));
+      return { slug: s2, name: clean(x?.name, 60) || s2, uses, reuse: !!reuse, prompt: reuse ? '' : clean(x?.prompt_en, 800) };
+    }).filter((x) => x.reuse || x.prompt);
+    if (!items.length) return res.status(502).json({ error: 'AI ไม่ได้เสนอฉาก ลองใหม่อีกครั้ง' });
+    res.json({ items, style: LOC_STYLE, missing: [...keys].filter((k) => !covered.has(k)), left: LIM - used - 1 });
+  }));
+
   app.post('/api/prompts/sub-shots', auth, wrap(async (req, res) => {
     if (!KEY()) return res.status(503).json({ error: 'ระบบ AI กำลังตั้งค่า' });
     const b = req.body || {};

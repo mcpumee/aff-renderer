@@ -1288,6 +1288,100 @@ function scBindHead() {
   $('#scsave').onclick = async () => { await scSave(true); if (SC.status === 'saved') toast('บันทึกแล้ว'); };
   scStatus();
 }
+// ===== 🏞️ ฉากจากบท: AI อ่านบท → เสนอสถานที่/มุมที่ต้องมีภาพฉาก → ตรวจ/แก้ → อนุมัติ = ส่งเข้า ComfyUI + เก็บเข้าคลังฉากเอง =====
+// ฉากย่อยได้ "แนะนำ" (locWant) ไว้ · พี่ยังเลือกภาพฉากอื่นในคลังได้เสมอ (ช่องภาพฉากใน 🎨 สไตล์ฉาก)
+const LP = { busy: false, open: false, count: 2, jobs: {} };
+const LP_STYLE = 'Empty location plate, no people, no text, no logos. Photorealistic cinematic still for a Thai drama, vertical 9:16, natural lens, realistic materials, subtle film grain.';
+function lpSubs(D) { const out = []; (D.eps || []).forEach((e, ei) => (e.scenes || []).forEach((sc, si) => (sc.subs || []).forEach((b, bi) => out.push({ b, sc, label: `EP${ei + 1} · ${sc.title || `ฉาก ${si + 1}`} · ${b.title || `ฉากย่อย ${bi + 1}`}` })))); return out; }
+const lpLib = (slug) => (DM.locs || []).find((m) => m.slug === slug);
+function lpHtml(D) {
+  const P = D.locPlan; const subs = lpSubs(D); const byId = Object.fromEntries(subs.map((x) => [x.b.id, x]));
+  const noLoc = subs.filter((x) => !x.b.loc).length;
+  const sum = P ? `${P.items.length} ฉาก · ฉากย่อยที่ยังไม่มีภาพฉาก ${noLoc}/${subs.length}` : 'AI อ่านบทแล้วเสนอฉากที่ต้องสร้าง';
+  let body;
+  if (!P) body = `<span class="muted" style="font-size:13px">AI อ่านทุก EP แล้วรวมสถานที่ที่ใช้ซ้ำ แยกมุมเมื่อในที่เดียวกันมีหลายจุด เขียนพรอมต์ภาพฉากเปล่า (ไม่มีคน) ให้ตรวจแก้ก่อน · ใช้ฉากในคลังเดิมได้ · ใช้ Gemini ~0.3 บาท/ครั้ง</span>
+    <button type="button" class="btn" id="lpgo" ${LP.busy ? 'disabled' : ''}>${LP.busy ? 'AI กำลังอ่านบท… (10–30 วิ)' : '✨ ให้ AI แนะนำฉากจากบท'}</button>`;
+  else {
+    const on = P.items.filter((x) => x.on && !x.reuse && x.prompt.trim());
+    const miss = subs.filter((x) => !P.items.some((it) => it.uses.includes(x.b.id)));
+    body = `${miss.length ? `<span style="font-size:13px;color:var(--warn)">ฉากย่อยที่ยังไม่มีฉากในแผน ${miss.length}: ${miss.slice(0, 4).map((x) => esc(x.label)).join(' · ')}${miss.length > 4 ? ' …' : ''}</span>` : ''}
+      ${P.items.map((it, i) => { const lib = lpLib(it.slug); const jobs = (it.jobs || []).map((id) => LP.jobs[id]).filter(Boolean);
+        const run = jobs.filter((j) => ['waiting', 'queued', 'running'].includes(j.status)).length;
+        return `<div class="lp-it${it.on ? '' : ' off'}">
+        <div class="row between" style="gap:8px"><label class="lp-chk"><input type="checkbox" data-lpon="${i}" ${it.on ? 'checked' : ''} ${it.reuse ? 'disabled' : ''}> <b>${esc(it.name || it.slug)}</b></label><button type="button" class="btn ghost sm" data-lpdel="${i}" aria-label="ลบฉาก ${esc(it.name)}">ลบ</button></div>
+        <div class="grid2"><label class="f">ชื่อ<input type="text" maxlength="60" data-lpn="${i}" value="${esc(it.name)}"></label><label class="f">ชื่ออังกฤษ (คลังฉาก)<input type="text" maxlength="20" data-lps="${i}" value="${esc(it.slug)}" autocapitalize="off" spellcheck="false" ${it.reuse ? 'disabled' : ''}></label></div>
+        <span class="muted lp-uses">${it.uses.length ? `ใช้กับ ${it.uses.length} ฉากย่อย: ${it.uses.map((k) => esc(byId[k]?.label || k)).slice(0, 3).join(' · ')}${it.uses.length > 3 ? ' …' : ''}` : 'ยังไม่ผูกกับฉากย่อย'}</span>
+        ${it.reuse ? '<span class="muted" style="font-size:13px">ใช้ฉากที่มีอยู่ในคลัง ไม่ต้องสร้างใหม่</span>' : `<textarea class="ig-ta" rows="4" maxlength="800" data-lpp="${i}" aria-label="พรอมต์ภาพฉาก ${esc(it.name)}">${esc(it.prompt)}</textarea>`}
+        ${run ? `<span class="muted" style="font-size:13px">กำลังสร้าง ${run} งาน…</span>` : ''}
+        ${lib?.imgs.length ? `<span class="muted" style="font-size:12px">ภาพในคลัง (แตะภาพ = ใช้กับฉากย่อยที่แนะนำทั้งหมด)</span><div class="lp-th">${lib.imgs.map((im) => { const used = it.uses.length && it.uses.every((k) => byId[k]?.b.loc?.slug === it.slug && byId[k]?.b.loc?.id === im.id); return `<button type="button" data-lpuse="${i}|${im.id}" aria-pressed="${used}" aria-label="ใช้ภาพนี้กับ ${it.uses.length} ฉากย่อย"><img src="${im.url}" alt="" loading="lazy"></button>`; }).join('')}</div>` : ''}
+        ${!lib?.imgs.length && jobs.some((j) => j.outputs?.length) ? `<span class="muted" style="font-size:12px">ผลที่สร้างแล้ว (กด ⭐ เพื่อเก็บเข้าคลัง)</span><div class="lp-th">${jobs.flatMap((j) => j.outputs.filter((o) => o.kind === 'image').map((o) => `<span class="lp-k"><img src="api/comfy/out/${j.id}/${o.f}" alt="" loading="lazy"><button type="button" class="btn sm" data-lpkeep="${i}|${j.id}|${o.f}">⭐</button></span>`)).join('')}</div>` : ''}
+      </div>`; }).join('')}
+      <div class="lp-foot"><span class="muted" style="font-size:13px">ภาพต่อฉาก</span><div class="chips">${[1, 2, 3, 4].map((n) => `<button type="button" class="chip" data-lpc="${n}" aria-pressed="${LP.count === n}">${n}</button>`).join('')}</div></div>
+      <button type="button" class="btn" id="lpsend" ${on.length ? '' : 'disabled'}>อนุมัติ ส่งสร้าง ${on.length * LP.count} ภาพ (${on.length} ฉาก)</button>
+      <div class="grid2"><button type="button" class="btn ghost sm" id="lpadd">+ เพิ่มฉากเอง</button><button type="button" class="btn ghost sm" id="lpref">🔄 เช็กผล</button></div>
+      <button type="button" class="btn ghost sm" id="lpgo" ${LP.busy ? 'disabled' : ''}>${LP.busy ? 'AI กำลังอ่านบท…' : '✨ ให้ AI แนะนำใหม่ (แทนแผนนี้)'}</button>
+      <span class="muted" style="font-size:12px">ส่งพรอมต์ตามที่แก้ทุกตัวอักษร + ต่อท้ายสไตล์ภาพฉาก · ภาพที่ได้เข้าคลังฉากเอง · เลือกภาพฉากอื่นได้ที่ 🎨 สไตล์ฉาก ของแต่ละฉากย่อย</span>`;
+  }
+  return `<details class="card lp" id="lpbox" ${LP.open || !P ? '' : ''}${LP.open ? ' open' : ''}><summary><b>🏞️ ฉากจากบท</b> <span class="muted">${sum}</span></summary>${body}</details>`;
+}
+async function lpJobs(D) {
+  const ids = (D.locPlan?.items || []).flatMap((it) => it.jobs || []).filter((id) => /^[\w-]{4,40}$/.test(id));
+  if (!ids.length) return; try { for (let i = 0; i < ids.length; i += 90) { const r = await api(`api/comfy/jobs?ids=${ids.slice(i, i + 90).join(',')}`); for (const j of r.items || []) LP.jobs[j.id] = j; } } catch {}
+}
+function lpBind(D, ch, redraw) {
+  const box = $('#lpbox'); if (!box) return;
+  // toggle ยิงทุกครั้งที่วาดกล่องแบบเปิด → ทำงานเฉพาะตอนสถานะเปลี่ยนจริง (กันวาดซ้ำวนไม่จบ)
+  box.ontoggle = () => { if (box.open === LP.open) return; LP.open = box.open; if (box.open && D.locPlan?.items.some((x) => x.jobs?.length)) lpJobs(D).then(() => { if (LP.open && $('#lpbox')) redraw(); }); };
+  const P = D.locPlan; const it = (i) => P.items[Number(i)];
+  $('#lpgo')?.addEventListener('click', async (e) => {
+    const b = e.currentTarget; if (P && b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'แตะอีกครั้ง: ให้ AI วางแผนใหม่ (แผนเดิมหาย)'; return; }
+    LP.busy = true; LP.open = true; redraw();
+    try {
+      await dmLoad(true);
+      const body = { code: D.code || '', title: SC.title, plot: (D.plots || []).map((x) => x.text).join('\n').slice(0, 1500), existing: (DM.locs || []).map((m) => ({ slug: m.slug, name: m.name })),
+        eps: (D.eps || []).map((e2) => ({ title: e2.title, scenes: (e2.scenes || []).map((sc) => ({ title: sc.title, subs: (sc.subs || []).map((x) => ({ key: x.id, title: x.title, plan: x.plan?.text || '', lines: (x.lines || []).slice(0, 6).map((l) => l.text) })) })) })) };
+      const r = await api('api/prompts/loc-plan', { method: 'POST', body });
+      D.locPlan = { at: Date.now(), style: r.style || LP_STYLE, items: r.items.map((x) => ({ ...x, on: !x.reuse, jobs: [] })) }; ch();
+      toast(`AI เสนอ ${r.items.length} ฉาก${r.missing?.length ? ` · ยังขาด ${r.missing.length} ฉากย่อย` : ''} · ตรวจแก้แล้วกดอนุมัติ`);
+    } catch (er) { toast(er.message); }
+    LP.busy = false; redraw();
+  });
+  if (!P) return;
+  app.querySelectorAll('[data-lpon]').forEach((x) => x.onchange = () => { it(x.dataset.lpon).on = x.checked; ch(); redraw(); });
+  app.querySelectorAll('[data-lpn]').forEach((x) => x.oninput = () => { it(x.dataset.lpn).name = x.value; ch(); });
+  app.querySelectorAll('[data-lps]').forEach((x) => x.onchange = () => { const v = x.value.trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+/, '').slice(0, 20); if (!/^[a-z0-9]/.test(v)) { x.value = it(x.dataset.lps).slug; return toast('ชื่ออังกฤษใช้ a-z 0-9 และ - เช่น uncle-pub'); } x.value = v; it(x.dataset.lps).slug = v; ch(); });
+  app.querySelectorAll('[data-lpp]').forEach((x) => x.oninput = () => { it(x.dataset.lpp).prompt = x.value; ch(); });
+  app.querySelectorAll('[data-lpc]').forEach((x) => x.onclick = () => { LP.count = Number(x.dataset.lpc); redraw(); });
+  app.querySelectorAll('[data-lpdel]').forEach((x) => x.onclick = () => { if (x.dataset.sure !== '1') { x.dataset.sure = '1'; x.textContent = 'ยืนยันลบ'; return; } P.items.splice(Number(x.dataset.lpdel), 1); ch(); redraw(); });
+  $('#lpadd').onclick = () => { P.items.push({ slug: `${(D.code || 'loc').slice(0, 10)}-new${P.items.length + 1}`.slice(0, 20), name: 'ฉากใหม่', uses: [], reuse: false, prompt: '', on: true, jobs: [] }); ch(); redraw(); };
+  $('#lpref').onclick = async () => { await Promise.all([dmLoad(true), lpJobs(D)]); redraw(); };
+  app.querySelectorAll('[data-lpuse]').forEach((x) => x.onclick = () => {
+    const [i, id] = x.dataset.lpuse.split('|'); const p = it(i); if (!p.uses.length) return toast('ฉากนี้ยังไม่ผูกกับฉากย่อย');
+    const subs = lpSubs(D).filter((s2) => p.uses.includes(s2.b.id)); subs.forEach((s2) => { s2.b.loc = { slug: p.slug, id }; s2.b.locWant = p.slug; });
+    ch(); redraw(); toast(`ใช้ภาพนี้กับ ${subs.length} ฉากย่อยแล้ว · เปลี่ยนรายฉากย่อยได้ที่ 🎨 สไตล์ฉาก`);
+  });
+  app.querySelectorAll('[data-lpkeep]').forEach((x) => x.onclick = async () => {
+    const [i, jid, f] = x.dataset.lpkeep.split('|'); const p = it(i); x.disabled = true;
+    try { await api(`api/drama/locs/${p.slug}/imgs`, { method: 'POST', body: { job: jid, f, name: p.name } }); await dmLoad(true); toast(`เก็บเข้าคลังฉาก ${p.slug} แล้ว`); redraw(); } catch (er) { x.disabled = false; toast(er.message); }
+  });
+  $('#lpsend').onclick = async (e) => {
+    const b = e.currentTarget; const list = P.items.filter((x) => x.on && !x.reuse && x.prompt.trim());
+    if (!list.length) return;
+    if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = `แตะอีกครั้ง: ส่ง ${list.length} ฉาก × ${LP.count} ภาพ เข้า ComfyUI`; return; }
+    b.disabled = true; let ok = 0;
+    for (const p of list) {
+      if (!/^[a-z0-9][a-z0-9-]{0,19}$/.test(p.slug)) { toast(`ชื่ออังกฤษของ "${p.name}" ไม่ถูกต้อง`); continue; }
+      try {
+        const fd = new FormData();
+        fd.append('data', JSON.stringify({ prompts: [{ text: `${p.prompt.trim()}\n${P.style || LP_STYLE}`, label: `${SC.title} · ${p.name}`.slice(0, 80), hint: p.slug }], ratio: '9:16', count: LP.count, keep: { t: 'loc', slug: p.slug, name: p.name } }));
+        const r = await api('api/comfy/imagine', { method: 'POST', body: fd });
+        p.jobs = [...(p.jobs || []), ...(r.jobs || []).map((j) => j.id)]; p.on = false; ok++;
+        lpSubs(D).filter((s2) => p.uses.includes(s2.b.id)).forEach((s2) => { s2.b.locWant = p.slug; });
+      } catch (er) { toast(er.message); }
+    }
+    ch(); await lpJobs(D); redraw(); if (ok) toast(`ส่ง ${ok} ฉากเข้า ComfyUI แล้ว · เสร็จแล้วภาพเข้าคลังฉากเอง กด 🔄 เช็กผล`);
+  };
+}
 function drawScriptHome() {
   const D = SC.data; const y = window.scrollY;
   const cnt = (e) => { const ls = e.scenes.flatMap((s) => s.subs.flatMap((b) => b.lines)); return [ls.length, ls.filter((l) => l.done).length]; };
@@ -1307,6 +1401,7 @@ function drawScriptHome() {
         <textarea rows="2" maxlength="300" data-cc="${i}" data-k="detail" placeholder="บทบาท/นิสัย เช่น นางเอก อายุ 25 ใจดีแต่ปากแข็ง พูดสุภาพ">${esc(c.detail || '')}</textarea>
         <div class="grid2"><button type="button" class="btn ghost sm" data-ccup="${i}" ${i ? '' : 'disabled'}>⬆ เลื่อนขึ้น</button><button type="button" class="btn ghost sm" data-ccdel="${i}">ลบตัวละคร</button></div></details>`).join('')}
     </section>
+    ${SCV?.admin ? lpHtml(D) : ''}
     ${SCV?.enabled ? `<section class="card" style="gap:6px;padding:10px"><b>🔊 ElevenLabs (${esc(SCV.model || 'eleven_v3')})</b>
       ${SCV.err ? `<span class="muted" style="font-size:13px">ดึงรายชื่อเสียงไม่สำเร็จ: ${esc(SCV.err)}</span>` : ''}
       ${SCV.sub ? `<span class="muted" style="font-size:13px">เครดิตใช้ไป ${Number(SCV.sub.used).toLocaleString()} / ${Number(SCV.sub.limit).toLocaleString()} ตัวอักษร</span>` : ''}
@@ -1364,7 +1459,7 @@ function drawScriptHome() {
     b.disabled = true; ls.forEach((L) => { if (L.audio) L.stale = true; L.done = false; }); scGen(ls, redraw);
   });
   const vr = $('#vredo'); if (vr) vr.onclick = () => { if (vr.dataset.sure !== '1') { vr.dataset.sure = '1'; vr.textContent = 'แตะอีกครั้งเพื่อยืนยัน (ใช้เครดิต ElevenLabs)'; return; } vr.disabled = true; scGen(scVoiceRedo(D), redraw); };
-  dmBindCard(D, ch, redraw); dmBindPoses(D, redraw);
+  dmBindCard(D, ch, redraw); dmBindPoses(D, redraw); if (SCV?.admin) lpBind(D, ch, redraw);
   app.querySelectorAll('[data-cco]').forEach((d) => d.ontoggle = () => { SC.open[d.dataset.cco] = d.open; });
   app.querySelectorAll('[data-cc]').forEach((e) => e.oninput = () => { const i = e.dataset.cc; D.cast[Number(i)][e.dataset.k] = e.value; ch();
     if (e.dataset.k === 'name') { const t = app.querySelector(`[data-ccn="${i}"]`); if (t) t.textContent = e.value || 'ตัวละครใหม่'; }
@@ -1936,7 +2031,7 @@ function igFromProp(p) {
 // ---------- 🎨 สไตล์ฉาก (ต่อฉากย่อย) + ปุ่มภาพช็อตรายบรรทัด: ทุกช็อตในฉากย่อยใช้ภาพฉากเดียวกัน (image2) + บรรทัดแสง/สีเดียวกัน ----------
 function scStyleHtml(S, B) {
   const locs = DM.locs || []; const cur = B.loc ? `${B.loc.slug}|${B.loc.id}` : '';
-  const opts = locs.flatMap((m) => m.imgs.map((im, i) => [`${m.slug}|${im.id}`, `${m.name || m.slug} · ${i + 1}`, im.url]));
+  const opts = [...locs].sort((a, b) => (b.slug === B.locWant) - (a.slug === B.locWant)).flatMap((m) => m.imgs.map((im, i) => [`${m.slug}|${im.id}`, `${m.name || m.slug} · ${i + 1}${m.slug === B.locWant ? ' · แนะนำจากบท' : ''}`, im.url]));
   const sel = opts.find((o) => o[0] === cur);
   return `<details class="sc-style"${B.style || B.loc || B.prop ? ' open' : ''}><summary><b>🎨 สไตล์ฉาก</b> <span class="muted">ภาพฉาก + แสง/สี ใช้กับปุ่ม 🎨 ภาพช็อต ทุกบรรทัดในฉากย่อยนี้</span></summary>
     <div class="sc-st-row">${sel ? `<img src="${sel[2]}" alt="" class="sc-st-img">` : '<div class="sc-st-img empty">ไม่มีภาพฉาก</div>'}<label class="f" for="bloc" style="flex:1;min-width:0">ภาพฉาก (เป็น image2)<select id="bloc"><option value="">— ไม่ใช้ภาพฉาก —</option>${opts.map((o) => `<option value="${esc(o[0])}"${o[0] === cur ? ' selected' : ''}>${esc(o[1])}</option>`).join('')}</select></label></div>

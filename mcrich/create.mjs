@@ -19,6 +19,7 @@ const rand = (n) => crypto.randomBytes(n).toString('hex').toUpperCase();
 const KEY = () => process.env.GEMINI_API_KEY || '';
 const API = () => (process.env.GEMINI_URL || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '');
 const TEXT_MODEL = process.env.MCRICH_TEXT_MODEL || 'gemini-flash-latest';
+export const TEXT_MODEL_ID = TEXT_MODEL;
 // แคปชั่น + แฮชแท็ก รวมไม่เกินกี่ตัวอักษร (ไม่นับลิงก์) · 0 = ไม่จำกัด
 const CAP_MAX = Number(process.env.MCRICH_CAPTION_MAX ?? 140);
 const KEEP_DAYS = 7;

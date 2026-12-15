@@ -499,8 +499,8 @@ nav.tab.hide { transform: translateY(calc(100% + 30px)); }
 .bd-big span { color: var(--muted2); font-size: 15px; }
 .bd-ok { color: var(--ok); font-size: 14px; }
 .bd-misslist summary, .bd-more summary { cursor: pointer; font-size: 14px; color: var(--muted2); padding: 4px 0; list-style: none; }
-.bd-misslist summary::before, .bd-more summary::before { content: '▸ '; color: var(--muted); }
-.bd-misslist[open] summary::before, .bd-more[open] summary::before { content: '▾ '; }
+.bd-misslist > summary::before, .bd-more > summary::before { content: '▸ '; color: var(--muted); }
+.bd-misslist[open] > summary::before, .bd-more[open] > summary::before { content: '▾ '; }
 .bd-misslist summary::-webkit-details-marker, .bd-more summary::-webkit-details-marker { display: none; }
 .bd-eps { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
 .bd-eps button { flex: none; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; min-width: 76px; padding: 8px 12px; border-radius: var(--r-sm); background: var(--s1); border: 1px solid var(--line); color: var(--fg); font-size: 15px; font-weight: 600; cursor: pointer; }
@@ -792,3 +792,11 @@ main:has(> .ps-nav) details.card:not([open]) { gap: 0; }
 .rv-im i { position: absolute; left: 4px; right: 4px; bottom: 4px; font-style: normal; font-size: 11px; background: rgba(0,0,0,.65); color: #fff; border-radius: 6px; padding: 2px 4px; }
 .rv-wait { width: 92px; aspect-ratio: 9 / 16; display: grid; place-items: center; border: 1px dashed var(--line2); border-radius: 10px; font-size: 12px; color: var(--muted); flex: none; }
 .rv-acts { display: flex; gap: 8px; flex-wrap: wrap; }
+/* หัวข้อย่อยพับได้ในฉากย่อย */
+details.bd-sec { padding: 0; }
+details.bd-sec > summary { list-style: none; cursor: pointer; min-height: 44px; padding: 8px 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+details.bd-sec > summary::-webkit-details-marker { display: none; }
+details.bd-sec > summary b::before { content: '▸ '; color: var(--muted); }
+details.bd-sec[open] > summary b::before { content: '▾ '; }
+details.bd-sec[open] { padding-bottom: 10px; }
+textarea.bd-ta-s { min-height: 0; height: auto; font-size: 13px; resize: vertical; }

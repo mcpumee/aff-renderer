@@ -199,12 +199,25 @@ export function registerScriptVoice(app, { q, auth, wrap, log, DATA_DIR }) {
   app.post('/api/script-voice/amb', auth, admin(async (req, res) => {
     const b = req.body || {};
     const it = await own(req.uid, b.itemId); if (!it) return res.status(404).json({ error: 'ไม่พบบท' });
-    const text = clean(String(b.text || '').replace(/[\u0E00-\u0E7F]+/g, ' ').replace(/\s{2,}/g, ' '), 300);
-    if (text.length < 4) return res.status(400).json({ error: 'เขียนเสียงบรรยากาศเป็นภาษาอังกฤษ เช่น "heavy rain on a tin roof, distant thunder"' });
+    // พิมพ์ไทยได้: แปลเป็นคำบรรยายเสียงภาษาอังกฤษด้วย Gemini ก่อนส่ง ElevenLabs (เก็บข้อความไทยของพี่ไว้ในบทตามเดิม)
+    const text = clean(String(b.text || '').replace(/\s{2,}/g, ' '), 300);
+    if (text.replace(/[\s\d.,]/g, '').length < 2) return res.status(400).json({ error: 'เขียนเสียงบรรยากาศก่อน เช่น ร้านเหล้าตอนกลางคืน คนคุยกันเบาๆ มีเพลงไทยเบาๆ' });
+    let en = text;
+    if (/[\u0E00-\u0E7F]/.test(text)) {
+      try {
+        const { gpost, findText, TEXT_MODEL_ID } = await import('./create.mjs');
+        const j = await gpost(`${(process.env.GEMINI_URL || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '')}/v1beta/models/${TEXT_MODEL_ID || 'gemini-flash-latest'}:generateContent`, {
+          contents: [{ role: 'user', parts: [{ text: `Turn this Thai description of a background ambience into one short English sound-effect prompt (max 25 words) for an AI sound generator. Describe only sounds (room tone, crowd murmur, glasses, rain, traffic, music style and volume). No song titles, no artist names, no lyrics, no speech words. Reply with the prompt only.\n\nThai: ${text}` }] }],
+          generationConfig: { temperature: 0.3, maxOutputTokens: 120 } }, 30000);
+        en = clean(findText(j?.candidates?.[0]?.content).replace(/^["'\s]+|["'\s]+$/g, ''), 300);
+      } catch (e) { const { sysAiErr } = await import('./create.mjs'); return res.status(502).json({ error: sysAiErr(e) || `แปลข้อความเป็นอังกฤษไม่สำเร็จ ลองใหม่ หรือพิมพ์อังกฤษเอง (${clean(e.message, 80)})` }); }
+      if (en.length < 4 || /[\u0E00-\u0E7F]/.test(en)) return res.status(502).json({ error: 'แปลข้อความเป็นอังกฤษไม่สำเร็จ ลองใหม่ หรือพิมพ์อังกฤษเอง' });
+    }
+    const music = /music|song|guitar|band|melody/i.test(en);
     let B = null; for (const E of it.data?.eps || []) for (const S of E.scenes || []) for (const x of S.subs || []) if (x.id === String(b.subId || '')) B = x;
     if (!B) return res.status(404).json({ error: 'ไม่พบฉากย่อย' });
     const r = await el('/v1/sound-generation?output_format=mp3_44100_128', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'audio/mpeg' }, timeout: 120000,
-      body: JSON.stringify({ text: `${text}. Continuous ambient background loop, no voices, no music.`, loop: true, duration_seconds: 30, prompt_influence: 0.5, model_id: process.env.ELEVENLABS_SFX_MODEL || 'eleven_text_to_sound_v2' }) });
+      body: JSON.stringify({ text: `${en}. Continuous ambient background loop, ${music ? 'no singing, no lyrics, no clear speech' : 'no voices, no music'}.`, loop: true, duration_seconds: 30, prompt_influence: 0.5, model_id: process.env.ELEVENLABS_SFX_MODEL || 'eleven_text_to_sound_v2' }) });
     if (!r.ok) {
       const j = await r.json().catch(() => ({})); const m = j.detail?.message || j.detail?.status || (typeof j.detail === 'string' ? j.detail : '') || '';
       log('amb sfx fail', r.status, String(m).slice(0, 160));
@@ -216,7 +229,7 @@ export function registerScriptVoice(app, { q, auth, wrap, log, DATA_DIR }) {
     // เขียนลงบทล่าสุด (กันทับงานอื่นที่เพิ่งบันทึก)
     const cur = (await q('SELECT data FROM prompt_items WHERE id=$1 AND user_id=$2', [it.id, req.uid])).rows[0]?.data || it.data;
     let old = '';
-    for (const E of cur.eps || []) for (const S of E.scenes || []) for (const x of S.subs || []) if (x.id === B.id) { old = x.amb?.f || ''; x.amb = { text, f, lvl: ['low', 'mid', 'high'].includes(b.lvl) ? b.lvl : x.amb?.lvl || 'mid', at: Date.now() }; B = x; }
+    for (const E of cur.eps || []) for (const S of E.scenes || []) for (const x of S.subs || []) if (x.id === B.id) { old = x.amb?.f || ''; x.amb = { text, en: en !== text ? en : undefined, f, lvl: ['low', 'mid', 'high'].includes(b.lvl) ? b.lvl : x.amb?.lvl || 'mid', at: Date.now() }; B = x; }
     await q('UPDATE prompt_items SET data=$3 WHERE id=$1 AND user_id=$2', [it.id, req.uid, cur]);
     if (old && old !== f) { const o = fileOf(it.id, old); if (o) fs.rm(o, { force: true }, () => {}); }
     res.json({ amb: B.amb });

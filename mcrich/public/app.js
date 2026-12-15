@@ -785,12 +785,13 @@ function stSubHtml(D, S, B, si, bi, code) {
     ${!busy || stRevJobs(B).length ? stRevHtml(D, B, r) : ''}
     <details class="bd-more" data-stsh="${B.id}"${open ? ' open' : ''}><summary>รายละเอียด${r.miss.length ? ` · ขาด ${r.miss.length}` : ''}</summary>
       ${r.miss.length ? `<ul class="st-miss">${r.miss.map((m) => `<li>${esc(m.t)} ${['line', 'voice', 'loc'].includes(m.k) ? `<a href="${fix}">${ST_FIX[m.k]}</a>` : m.k === 'char' ? '<a href="#prompts?tab=img">ไปสร้างภาพ</a>' : m.k === 'prop' ? '<a href="#prompts?tab=prop">ไปคลังสินค้า</a>' : ''}</li>`).join('')}</ul>` : ''}
-      ${P ? `<label class="f bd-f">เหตุการณ์ ${P.ok ? '<span class="bd-tag ok">อนุมัติแล้ว</span>' : '<span class="bd-tag">รออนุมัติ</span>'}<textarea rows="2" maxlength="400" data-stpl="${B.id}">${esc(P.text)}</textarea></label>` : ''}
+      <details class="st-shots bd-sec" data-stsec="${B.id}|ev"${stSecOpen(B, 'ev') || (P && !P.ok) ? ' open' : ''}><summary class="bd-row"><b>📝 เหตุการณ์</b>${P ? (P.ok ? '<span class="bd-tag ok">อนุมัติแล้ว</span>' : '<span class="bd-tag">รออนุมัติ</span>') : '<span class="muted">ยังไม่สรุป</span>'}</summary>
+      ${P ? `<textarea rows="2" maxlength="400" class="bd-ta-s" data-stpl="${B.id}" aria-label="เหตุการณ์">${esc(P.text)}</textarea>` : ''}
       <div class="bd-acts"><button type="button" class="btn ghost sm" data-stre="${B.id}" ${ST.planBusy ? 'disabled' : ''}>${P ? 'สรุปเหตุการณ์ใหม่' : 'สรุปเหตุการณ์ (AI)'}</button>
-        <button type="button" class="btn ghost sm" data-stuse="${B.id}" ${P?.ok ? '' : 'disabled title="อนุมัติเหตุการณ์ก่อน"'}>ส่งไปหน้าเขียนเรื่อง</button></div>
+        <button type="button" class="btn ghost sm" data-stuse="${B.id}" ${P?.ok ? '' : 'disabled title="อนุมัติเหตุการณ์ก่อน"'}>ส่งไปหน้าเขียนเรื่อง</button></div></details>
       ${stShotsHtml(D, B, r, true)}
       ${stAmbHtml(D, B)}
-      ${runs.length ? `<div class="st-runs"><b>งานบน pod</b>${runs.map((x) => `<div><span>${esc(x.who)}: ${esc(x.text.slice(0, 26))}</span> <span>ภาพ ${x.shot ? stSt(x.shot) : '—'}</span> <span>คลิป ${x.clip ? `${stSt(x.clip)}${x.clip.status === 'done' && x.clip.outputs?.[0] ? ` <a href="api/comfy/out/${x.clip.id}/${x.clip.outputs[0].f}" target="_blank" rel="noopener">ดู</a>` : ''}` : x.shot?.chainErr ? `ไม่สำเร็จ: ${esc(x.shot.chainErr)}` : '—'}</span></div>`).join('')}</div>` : ''}
+      ${runs.length ? `<details class="st-shots bd-sec" data-stsec="${B.id}|runs"${stSecOpen(B, 'runs') ? ' open' : ''}><summary class="bd-row"><b>🖥️ งานบน pod (${runs.length})</b>${busy ? '<span class="bd-tag">กำลังทำ</span>' : ''}</summary><div class="st-runs">${runs.map((x) => `<div><span>${esc(x.who)}: ${esc(x.text.slice(0, 26))}</span> <span>ภาพ ${x.shot ? stSt(x.shot) : '—'}</span> <span>คลิป ${x.clip ? `${stSt(x.clip)}${x.clip.status === 'done' && x.clip.outputs?.[0] ? ` <a href="api/comfy/out/${x.clip.id}/${x.clip.outputs[0].f}" target="_blank" rel="noopener">ดู</a>` : ''}` : x.shot?.chainErr ? `ไม่สำเร็จ: ${esc(x.shot.chainErr)}` : '—'}</span></div>`).join('')}</div></details>` : ''}
       <div class="bd-row"><span>คลิปฉากย่อย</span>${stAsmLine(am, `sub-${B.id}`, `${code}-e${p2c(ST.dEp + 1)}-sc${p2c(si + 1)}-sub${p2c(bi + 1)}-full`) || '<span class="muted">ยังไม่ได้ต่อ</span>'}
         <button type="button" class="btn ghost sm" data-stasm="${B.id}" ${am?.pending ? 'disabled' : ''}>${am?.status === 'done' ? 'ต่อใหม่' : 'ต่อคลิป'}</button></div>
     </details></article>`;
@@ -836,25 +837,28 @@ function stRuns(B) {
     return { who: stIsNar(L) ? 'บรรยาย' : D.cast?.find((c) => c.id === L.c)?.name || '', text: L.text || '', shot: s, clip: cid ? ST_JOBS[cid] || { id: cid, status: '' } : null, st: (s && !s.chained && s.status !== 'error' ? s.status : '') || (cid && ST_JOBS[cid]?.status) || '' }; }).filter((x) => x.shot || x.clip);
 }
 // 🌫️ เสียงบรรยากาศของฉากย่อย (ElevenLabs Sound Effects · วนใต้ทั้งฉากย่อยตอนต่อคลิป)
+// หัวข้อย่อยในฉากย่อยพับเก็บได้ (เปิดเองทีละส่วน · จำสถานะไว้ตอนวาดใหม่)
+const stSecOpen = (B, k) => !!ST.sec?.[`${B.id}|${k}`];
 function stAmbHtml(D, B) {
   const a = B.amb || {}; const busy = ST.ambBusy === B.id;
-  return `<div class="st-shots"><div class="bd-row"><b>🌫️ เสียงบรรยากาศ</b>${a.f ? '<span class="bd-tag ok">มีเสียงแล้ว</span>' : a.text ? '<span class="bd-tag">ยังไม่สร้างเสียง</span>' : '<span class="muted">ไม่มี</span>'}</div>
-    <textarea rows="2" class="ig-ta" data-stamb="${B.id}" maxlength="300" style="font-size:12px" placeholder="ภาษาอังกฤษ เช่น heavy rain on a tin roof, distant thunder, crickets">${esc(a.text || '')}</textarea>
+  return `<details class="st-shots bd-sec" data-stsec="${B.id}|amb"${stSecOpen(B, 'amb') ? ' open' : ''}><summary class="bd-row"><b>🌫️ เสียงบรรยากาศ</b>${a.f ? '<span class="bd-tag ok">มีเสียงแล้ว</span>' : a.text ? '<span class="bd-tag">ยังไม่สร้างเสียง</span>' : '<span class="muted">ไม่มี</span>'}</summary>
+    <textarea rows="2" class="ig-ta bd-ta-s" data-stamb="${B.id}" maxlength="300" placeholder="พิมพ์ไทยได้ เช่น ร้านเหล้ากลางคืน คนคุยกันเบาๆ มีเพลงไทยยุค 90 เบาๆ">${esc(a.text || '')}</textarea>
+    ${a.en ? `<span class="bd-hint">ส่ง ElevenLabs เป็น: ${esc(a.en)}</span>` : ''}
     <div class="row between" style="gap:6px;flex-wrap:wrap"><span style="font-size:12px">ความดัง</span><div class="chips">${[['low', 'เบามาก'], ['mid', 'เบา'], ['high', 'กลาง']].map(([v, l]) => `<button type="button" class="chip" data-stamblv="${B.id}|${v}" aria-pressed="${(a.lvl || 'mid') === v}">${l}</button>`).join('')}</div></div>
     <div class="bd-acts"><button type="button" class="btn ghost sm" data-stambgo="${B.id}" ${busy || !String(a.text || '').trim() ? 'disabled' : ''}>${busy ? 'กำลังสร้าง… (10–30 วิ)' : a.f ? '🔁 สร้างเสียงใหม่' : '🔊 สร้างเสียงบรรยากาศ'}</button>${a.f ? `<button type="button" class="btn ghost sm" data-stambplay="${a.f}">▶ ฟัง</button>` : ''}</div>
-    <span class="bd-hint">ElevenLabs วนต่อกันลื่น 30 วิ (ใช้เครดิต) · ตอนต่อคลิปจะเบากว่าเสียงพูด และหรี่เองตอนมีคนพูด · แก้ข้อความแล้วต้องสร้างเสียงใหม่</span></div>`;
+    <span class="bd-hint">พิมพ์ไทยได้ ระบบแปลเป็นอังกฤษให้ (ชื่อเพลง/ศิลปินจริงใส่ไม่ได้ จะได้แนวเพลงคล้ายๆ) · ElevenLabs วนลื่น 30 วิ (ใช้เครดิต) · เบากว่าเสียงพูด และหรี่เองตอนมีคนพูด · แก้ข้อความแล้วต้องสร้างใหม่</span></details>`;
 }
 function stShotsHtml(D, B, r, open) {
   const sh = B.shots; const talk = r.talk; if (!talk.length) return '';
   const can = r.c.ev && r.c.char;
-  return `<div class="st-shots"><div class="bd-row"><b>พรอมต์ช็อต</b>${sh ? (sh.ok ? '<span class="bd-tag ok">อนุมัติแล้ว</span>' : '<span class="bd-tag">รออนุมัติ</span>') : '<span class="muted">ยังไม่เขียน</span>'}</div>
+  return `<details class="st-shots bd-sec" data-stsec="${B.id}|shot"${stSecOpen(B, 'shot') || (sh && !sh.ok) ? ' open' : ''}><summary class="bd-row"><b>✍️ พรอมต์ช็อต${sh ? ` (${talk.length})` : ''}</b>${sh ? (sh.ok ? '<span class="bd-tag ok">อนุมัติแล้ว</span>' : '<span class="bd-tag">รออนุมัติ</span>') : '<span class="muted">ยังไม่เขียน</span>'}</summary>
     ${sh ? `<span class="bd-hint">บรรทัดละ 1 ภาพ แล้วทำเป็นคลิปพูด · ดูว่าฉาก แสง สี เข้ากันทุกบรรทัด · แก้ข้อความแล้วต้องอนุมัติใหม่</span>` : ''}
     ${sh ? talk.map((L) => { const refs = stShotRefs(D, B, L); const n = (B.lines || []).indexOf(L) + 1;
       return `<div class="st-shot"><div class="st-refs">${refs.map((x, i) => `<figure><img src="${x.url}" alt="" loading="lazy"><figcaption>image${i + 1}</figcaption></figure>`).join('')}</div>
         <span style="font-size:13px"><b>${n}. ${esc(stIsNar(L) ? '🎙️ บรรยาย' : D.cast?.find((c) => c.id === L.c)?.name || '')}</b> ${esc(L.text || '')}</span>
         <textarea rows="5" class="ig-ta" data-stsp="${B.id}|${L.id}" style="font-size:12px">${esc(sh.lines?.[L.id] || '')}</textarea>
         ${stIsNar(L) ? `<label class="f" style="font-size:12px">🔉 เสียงเฉพาะจุด (อังกฤษ · MMAudio ทำให้ตรงภาพ)<input type="text" maxlength="160" data-stsfx="${B.id}|${L.id}" value="${esc(L.sfx || '')}" placeholder="เช่น old wooden door creaks open slowly (เว้นว่าง = ไม่มี)"></label>` : ''}</div>`; }).join('') : ''}
-    <div class="bd-acts"><button type="button" class="btn ghost sm" data-stwr="${B.id}" ${can && !ST.planBusy ? '' : `disabled title="${can ? '' : 'ต้องมีเหตุการณ์ที่อนุมัติและภาพตัวละครก่อน'}"`}>${sh ? 'เขียนพรอมต์ใหม่ (AI)' : 'เขียนพรอมต์ช็อต (AI)'}</button>${sh && !sh.ok ? `<button type="button" class="btn ghost sm" data-stsok="${B.id}">อนุมัติพรอมต์</button>` : ''}</div></div>`;
+    <div class="bd-acts"><button type="button" class="btn ghost sm" data-stwr="${B.id}" ${can && !ST.planBusy ? '' : `disabled title="${can ? '' : 'ต้องมีเหตุการณ์ที่อนุมัติและภาพตัวละครก่อน'}"`}>${sh ? 'เขียนพรอมต์ใหม่ (AI)' : 'เขียนพรอมต์ช็อต (AI)'}</button>${sh && !sh.ok ? `<button type="button" class="btn ghost sm" data-stsok="${B.id}">อนุมัติพรอมต์</button>` : ''}</div></details>`;
 }
 function stDramaBind(keep = () => {}) {
   const redraw = () => { keep(); boardDraw(); };
@@ -955,6 +959,7 @@ function stDramaBind(keep = () => {}) {
     catch (e) { toast(e.message); }
     redraw(); stPoll();
   });
+  app.querySelectorAll('[data-stsec]').forEach((d) => d.ontoggle = () => { ST.sec = { ...(ST.sec || {}), [d.dataset.stsec]: d.open }; });
   const runRev = async (subId, lineIds) => {
     const r = await api('api/comfy/run-sub', { method: 'POST', body: { itemId: ST.drama.id, subId, review: true, ...(lineIds ? { lineIds } : {}) } });
     for (const j of r.jobs) ST_JOBS[j.id] = j;

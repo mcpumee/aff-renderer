@@ -333,6 +333,19 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
   }));
   // คลิปพูด 1 บรรทัด: ภาพ (ท่าในคลัง หรือภาพช็อตที่ส่งมา) + เสียงบรรทัด → InfiniteTalk · คืนงาน หรือ throw { status, message }
   const bad = (status, message) => Object.assign(new Error(message), { status });
+  // ท่าทางคลิปพูด: ตัวละครคุยกับคู่สนทนาจริง ขยับไหล่/แขน/มือตามจังหวะคำพูด สายตาระดับเดียวกับคู่สนทนา · ดึงท่าทาง/อารมณ์จากพรอมต์ช็อตของบรรทัด
+  function talkPrompt(at) {
+    const sp = String(at.B?.shots?.lines?.[at.L.id] || '').split('\n').map((x) => x.trim()).filter(Boolean);
+    const act = sp.find((x) => !/^(The person|The .+ from image\d|Camera angle|Only one person|Draw the product|Outfit|The outfit|Person \d)/i.test(x) && !/image\d/.test(x)) || '';
+    const cam = sp.find((x) => /^Camera angle/.test(x)) || '';
+    const side = /LEFT side/.test(cam) ? 'just past the camera on frame right' : /RIGHT side/.test(cam) ? 'just past the camera on frame left' : 'just past the camera';
+    const tone = clean(at.L.tone || '', 60);
+    return [`The person is having a real conversation with someone sitting across from them, speaking the line with natural, lively body language${tone ? ` (${tone})` : ''}.`,
+      act && `Action: ${act.replace(/\s+/g, ' ').slice(0, 300)}`,
+      'Shoulders, arms and hands move naturally with the rhythm of the speech: relaxed hand gestures, slight lean forward or back, natural breathing, head nods and tilts, eyebrows and cheeks move with the words, natural blinking.',
+      `Eyes stay on the conversation partner ${side}, at the same eye level (horizontal gaze, not looking up or down, not into the lens).`,
+      'Body stays in the same seat and position, no stiff or frozen arms, no robotic movement. Static camera, realistic lighting, photorealistic.'].filter(Boolean).join(' ');
+  }
   async function talkJob({ uid, it, lineId, wf = '', prompt = '', img: shot = null }) {
     const D = it.data || {};
     const at = locate(D, lineId);
@@ -359,6 +372,8 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
       const ext = shot ? (path.extname(shot) || '.png') : fs.existsSync(`${img}.ext`) ? fs.readFileSync(`${img}.ext`, 'utf8') : '.png';
       const values = {};
       const txt = w.inputs.find((x) => x.kind === 'text' && !/neg/i.test(`${x.input} ${x.title}`));
+      // คลิปพูดจากภาพช็อต: ไม่มีพรอมต์ส่งมา → เขียนท่าทางตามบท (ท่าเดิมของ workflow สั่ง "ขยับเล็กน้อย" ทำให้แขน/ตัวแข็ง)
+      if (txt && !prompt && shot) prompt = talkPrompt(at);
       if (txt && prompt) values[txt.key] = clean(prompt, 1000);
       const imgFile = shot ? { path: img, name: `shot${ext}`, as: `${code || `shot_${crypto.randomBytes(3).toString('hex')}`}_shot${ext}`, sub: dir }
         : pose ? { path: img, name: pose.name, as: pose.name, sub: pose.sub } : { path: img, name: `cast${ext}`, ...(code ? { as: `${slug}_legacy${ext}`, sub: `char/${slug}` } : {}) };

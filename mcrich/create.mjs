@@ -1490,6 +1490,39 @@ ${subs.map((x) => `[${x.key}] ${x.scene ? `${x.scene} › ` : ''}${x.title}${x.l
   // 🏞️ แนะนำฉากจากบท: อ่านบททั้งเรื่อง → สถานที่ที่ต้องมีภาพฉาก (รวมที่ใช้ซ้ำ · แยกมุมเมื่อในสถานที่เดียวกันมีหลายจุด) + พรอมต์ภาพฉากเปล่า
   // ส่งเข้า ComfyUI (Qwen Image) จากหน้าบทหลังผู้ใช้ตรวจ/แก้/อนุมัติ · ใช้ฉากในคลังเดิมได้ (reuse)
   const LOC_STYLE = 'Empty location plate, absolutely no people anywhere (no blurred or background people, no silhouettes), no text, no logos. Photorealistic cinematic still for a Thai drama, vertical 9:16, natural lens, realistic materials, subtle film grain.';
+  // 🚶 ช็อตเชื่อมฉาก: ฉากย่อยก่อนหน้าจบตรงไหน → ฉากย่อยนี้เริ่มตรงไหน → AI เสนอช็อตเงียบสั้นๆ ให้เห็นการเคลื่อนที่ต่อเนื่อง (เช่น ลุกจากโต๊ะเพื่อน เดินไปโต๊ะลูกค้า)
+  app.post('/api/prompts/bridge', auth, wrap(async (req, res) => {
+    if (!KEY()) return res.status(503).json({ error: 'ระบบ AI กำลังตั้งค่า' });
+    const b = req.body || {};
+    const side = (x) => ({ title: clean(x?.title, 120), plan: clean(x?.plan, 400), loc: clean(x?.loc, 80), lines: (Array.isArray(x?.lines) ? x.lines : []).slice(0, 4).map((l) => `${clean(l?.who, 30) || 'บรรยาย'}: ${clean(l?.text, 160)}`) });
+    const prev = side(b.prev), cur = side(b.cur);
+    const cast = (Array.isArray(b.cast) ? b.cast : []).slice(0, 12).map((c) => ({ id: clean(c?.id, 40), name: clean(c?.name, 40), detail: clean(c?.detail, 200) })).filter((c) => c.id && c.name);
+    if (!cur.title && !cur.lines.length) return res.status(400).json({ error: 'ฉากย่อยนี้ยังไม่มีบท' });
+    const day = thaiToday(), u = STORY_USE.get(req.uid), used = u && u.day === day ? u.n : 0;
+    const LIM = Number(process.env.STORY_PER_DAY) || 30;
+    if (used >= LIM) return res.status(429).json({ error: `วันนี้ใช้ AI เขียนเรื่องครบ ${LIM} ครั้งแล้ว พรุ่งนี้ใช้ได้ใหม่` });
+    STORY_USE.set(req.uid, { day, n: used + 1 });
+    const prompt = `You are the director of a vertical 9:16 Thai drama made with AI images and image-to-video. Between two sub-scenes, design ONE short silent BRIDGE shot (2-5 seconds, no dialogue) that shows the physical continuity of the story, so the viewer sees how the characters got from the end of the previous sub-scene to the start of the next one (e.g. she finishes talking with her coworker, gets up and walks across the bar toward the customer's table; he enters the restaurant and looks for her; she hangs up the phone and leaves the room).
+Rules:
+- Use only characters from the cast list; at most 2 people in the shot ("who" = their ids, the one who moves first).
+- If nothing physically changes between the two sub-scenes (same people, same spot, continuous talk), return "need": false.
+- "th": one short Thai sentence describing the shot for the director.
+- "img": English prompt (40-70 words) for the FIRST FRAME image: where each person is, body pose mid-action (e.g. standing up from the stool, walking between tables), camera framing, location details, lighting. Photorealistic, vertical 9:16. No text. Never more people than listed in who.
+- "mo": English prompt (20-40 words) for the image-to-video MOTION: the movement during the 2-5 seconds (walks toward..., turns, sits down), natural pace, camera (static, slow follow or slow pan). No talking.
+- "sec": seconds 2-5.
+Cast (id — name — look): ${cast.map((c) => `${c.id} — ${c.name}${c.detail ? ` — ${c.detail}` : ''}`).join('; ') || '-'}
+PREVIOUS sub-scene: ${prev.title || '(start of episode)'}${prev.loc ? ` @ ${prev.loc}` : ''}${prev.plan ? `\nWhat happens: ${prev.plan}` : ''}${prev.lines.length ? `\nLast lines:\n${prev.lines.join('\n')}` : ''}
+NEXT sub-scene: ${cur.title}${cur.loc ? ` @ ${cur.loc}` : ''}${cur.plan ? `\nWhat happens: ${cur.plan}` : ''}${cur.lines.length ? `\nFirst lines:\n${cur.lines.join('\n')}` : ''}
+Return ONLY JSON: {"need":true,"th":"","img":"","mo":"","who":[],"sec":3}`;
+    let o;
+    try {
+      const j = await gpost(`${API()}/v1beta/models/${TEXT_MODEL}:generateContent`, { contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { responseMimeType: 'application/json', temperature: 0.6 } }, 45000);
+      o = JSON.parse(findText(j.candidates?.[0]?.content || j).replace(/^```(json)?|```$/g, '').trim());
+    } catch (e) { STORY_USE.set(req.uid, { day, n: used }); log('bridge fail', String(e.message).slice(0, 160)); return res.status(502).json({ error: sysAiErr(e) || 'AI เสนอช็อตเชื่อมไม่สำเร็จ ลองใหม่' }); }
+    const ids = new Set(cast.map((c) => c.id));
+    res.json({ need: o?.need !== false, th: clean(o?.th, 300), img: clean(o?.img, 900), mo: clean(o?.mo, 600),
+      who: (Array.isArray(o?.who) ? o.who : []).map((v) => clean(v, 40)).filter((v) => ids.has(v)).slice(0, 2), sec: Math.max(2, Math.min(5, Number(o?.sec) || 3)), left: LIM - used - 1 });
+  }));
   app.post('/api/prompts/loc-plan', auth, wrap(async (req, res) => {
     if (!KEY()) return res.status(503).json({ error: 'ระบบ AI กำลังตั้งค่า' });
     const b = req.body || {};

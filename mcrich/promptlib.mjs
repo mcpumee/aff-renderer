@@ -102,6 +102,10 @@ export function registerPromptLib(app, { q, auth, wrap, onScript }) {
     const shots = req.body?.shots && typeof req.body.shots === 'object' ? req.body.shots : {};
     const ambs = req.body?.amb && typeof req.body.amb === 'object' ? req.body.amb : {};   // { subId: { text?, lvl? } | null }
     const sfxs = req.body?.sfx && typeof req.body.sfx === 'object' ? req.body.sfx : {};   // { lineId: "EN sound" }
+    // 🚶 ช็อตเชื่อมฉาก (ต้นฉากย่อย) { subId: { on, th, img, mo, who[], sec } | null } · งานภาพ/คลิปเก็บโดย /api/comfy/bridge
+    const bridges = req.body?.bridge && typeof req.body.bridge === 'object' ? req.body.bridge : {};
+    // 🎭 เข้าเฟรมรวม: { lineId: true|false } = บรรทัดนี้ + บรรทัดถัดไป ถ่ายเป็นภาพ 2 คนในเฟรมเดียว
+    const twos = req.body?.two && typeof req.body.two === 'object' ? req.body.two : {};
     const data = cur.data || {}; let n = 0;
     for (const E of data.eps || []) for (const S of E.scenes || []) for (const B of S.subs || []) {
       if (Object.prototype.hasOwnProperty.call(ambs, B.id)) {
@@ -110,6 +114,17 @@ export function registerPromptLib(app, { q, auth, wrap, onScript }) {
         else { const t = x.text !== undefined ? clean(String(x.text).replace(/[\u0E00-\u0E7F]+/g, ' '), 300) : B.amb?.text || ''; const same = t === (B.amb?.text || '');
           B.amb = { text: t, ...(same && B.amb?.f ? { f: B.amb.f, at: B.amb.at } : {}), lvl: ['low', 'mid', 'high'].includes(x.lvl) ? x.lvl : B.amb?.lvl || 'mid' }; }
       }
+      if (Object.prototype.hasOwnProperty.call(bridges, B.id)) {
+        const x = bridges[B.id]; n++;
+        if (!x || typeof x !== 'object') delete B.bridge;
+        else { const keep = B.bridge || {}; const img = clean(x.img ?? keep.img ?? '', 900); const mo = clean(x.mo ?? keep.mo ?? '', 600);
+          B.bridge = { on: x.on === undefined ? keep.on !== false : !!x.on, th: clean(x.th ?? keep.th ?? '', 300), img, mo,
+            who: (Array.isArray(x.who) ? x.who : keep.who || []).slice(0, 2).map((v) => clean(v, 40)).filter(Boolean),
+            sec: Math.max(1.5, Math.min(6, Number(x.sec ?? keep.sec) || 3)),
+            // ภาพ/คลิปเดิมใช้ต่อได้ถ้าพรอมต์ภาพไม่เปลี่ยน
+            ...(img === keep.img && keep.shot ? { shot: keep.shot } : {}), ...(img === keep.img && mo === keep.mo && keep.clip ? { clip: keep.clip } : {}) }; }
+      }
+      for (const L of B.lines || []) if (Object.prototype.hasOwnProperty.call(twos, L.id)) { n++; if (twos[L.id]) L.two = true; else delete L.two; }
       for (const L of B.lines || []) if (Object.prototype.hasOwnProperty.call(sfxs, L.id)) { n++; const t = clean(String(sfxs[L.id] || '').replace(/[\u0E00-\u0E7F]+/g, ' '), 160); if (t) L.sfx = t; else delete L.sfx; }
       if (Object.prototype.hasOwnProperty.call(shots, B.id)) {
         const x = shots[B.id]; n++;

@@ -56,6 +56,15 @@ export function registerAssemble(app, { q, auth, wrap, log, DATA_DIR, drama, not
       if (!spin && !img) { warn.push(`บรรทัด ${n}: สินค้า ${slug} ยังไม่มีภาพหรือคลิป (ข้ามช็อตแทรก)`); return; }
       segs.push({ kind: 'ins', n, file: spin?.file || null, img, sec, text: '', key: { k: 'ins', f: stamp(spin?.file || img), sec } });
     };
+    // 🚶 ช็อตเชื่อมฉาก (ต้นฉากย่อย · เงียบ มีแค่เสียงบรรยากาศ): คลิปภาพเคลื่อนไหว › ภาพที่เลือกซูมช้า
+    if (B.bridge && B.bridge.on !== false) {
+      const br = B.bridge; const sec = Math.max(1.5, Math.min(6, Number(br.sec) || 3));
+      const cj = br.clip ? job(br.clip) : null; const co = cj?.status === 'done' ? (cj.outputs || []).find((o) => o.kind === 'video') : null;
+      const cf = co && path.join(OUT, cj.id, co.f); const sj = br.shot?.job ? job(br.shot.job) : null; const sf = sj && /^[\w.-]+$/.test(String(br.shot.f || '')) ? path.join(OUT, sj.id, br.shot.f) : null;
+      if (cf && fs.existsSync(cf)) segs.push({ kind: 'bridge', n: 0, file: cf, sec, text: '', key: { k: 'bridge', f: stamp(cf), sec } });
+      else if (sf && fs.existsSync(sf)) { segs.push({ kind: 'bridge', n: 0, img: sf, sec, text: '', key: { k: 'bridge', i: stamp(sf), sec } }); if (br.clip && cj?.status !== 'error') warn.push('ช็อตเชื่อม: ภาพเคลื่อนไหวยังไม่เสร็จ (ใช้ภาพนิ่งซูมช้าไปก่อน)'); }
+      else if (String(br.img || '').trim()) warn.push('ช็อตเชื่อม: ยังไม่ได้เลือกภาพ (ข้ามไปก่อน)');
+    }
     for (const [li, L] of (B.lines || []).entries()) {
       const text = String(L.text || '').trim(); if (!text) continue;
       const n = li + 1; const nar = !L.c || L.c === '_nar';
@@ -65,6 +74,16 @@ export function registerAssemble(app, { q, auth, wrap, log, DATA_DIR, drama, not
       const who = nar ? '' : (D.cast || []).find((c) => c.id === L.c)?.name || '';
       const cj = L.clip?.job ? job(L.clip.job) : null; const co = cj?.status === 'done' ? (cj.outputs || []).find((o) => o.kind === 'video') : null;
       const cf = co && path.join(OUT, cj.id, co.f);
+      // 🎭 บรรทัดที่สองของคู่เข้าเฟรมรวม: อยู่ในคลิปเดียวกับบรรทัดก่อนหน้าแล้ว → ข้าม (ถ้าคลิปคู่ยังไม่เสร็จ ใช้แบบแยกตามปกติ)
+      const prevL = (B.lines || [])[li - 1];
+      if (L.clip?.cover && prevL?.id === L.clip.cover && prevL.clip?.pair === L.id && prevL.clip?.job === L.clip.job && cf && fs.existsSync(cf)) continue;
+      const pairN = L.clip?.pair ? (B.lines || [])[li + 1] : null;
+      if (pairN && pairN.id === L.clip.pair && pairN.clip?.job === L.clip.job && cf && fs.existsSync(cf)) {
+        const bSrc = pairN.audio?.f && /^[\w-]+\.mp3$/.test(pairN.audio.f) ? path.join(DATA_DIR, 'script-audio', String(it.id), pairN.audio.f) : null;
+        segs.push({ kind: 'clip', n, file: cf, audio: aSrc, speed: lineSpeed(D, L), text, who, text2: String(pairN.text || '').trim(), pairA: aSrc,
+          key: { k: 'clip2', f: stamp(cf), a: L.audio.f, b: pairN.audio?.f || '', sp: lineSpeed(D, L), t: tail() } });
+        addIns(pairN, n + 1); continue;
+      }
       if (nar && cf && fs.existsSync(cf)) {
         // เสียงเฉพาะจุด: ไฟล์เสียง หรือวิดีโอที่มีเสียง จากงาน MMAudio
         const sj = L.clip?.sfx ? job(L.clip.sfx) : null; const so = sj?.status === 'done' ? (sj.outputs || []).find((o) => o.kind === 'audio') || (sj.outputs || []).find((o) => o.kind === 'video') : null;
@@ -100,6 +119,13 @@ export function registerAssemble(app, { q, auth, wrap, log, DATA_DIR, drama, not
     const out = path.join(SEG, `${h}.mp4`); if (fs.existsSync(out)) return out;
     const tmp = path.join(TMP, `${h}_${crypto.randomBytes(3).toString('hex')}`); fs.mkdirSync(tmp, { recursive: true });
     try {
+      if (s.kind === 'bridge') {
+        // เงียบ (เสียงบรรยากาศใส่ทีหลังทั้งฉากย่อย) · วิดีโอ: ยืดด้วยการค้างเฟรมท้ายให้ครบเวลา · ภาพ: ซูมช้า
+        const part = path.join(tmp, 'p.mp4'); const sil = ['-f', 'lavfi', '-t', String(s.sec), '-i', 'anullsrc=r=48000:cl=stereo']; const frames = Math.ceil(s.sec * FPS);
+        if (s.file) await ff(['-i', s.file, ...sil, '-filter_complex', `[0:v]${FIT},tpad=stop_mode=clone:stop_duration=${Math.ceil(s.sec + 1)},trim=duration=${s.sec},setpts=PTS-STARTPTS[v]`, '-map', '[v]', '-map', '1:a', '-t', String(s.sec), ...ENC, part]);
+        else await ff(['-loop', '1', '-framerate', String(FPS), '-i', s.img, ...sil, '-filter_complex', `[0:v]${KB(frames)}[v]`, '-map', '[v]', '-map', '1:a', '-t', String(s.sec), ...ENC, part]);
+        fs.renameSync(part, out); return out;
+      }
       if (s.kind === 'ins') {
         const part = path.join(tmp, 'p.mp4'); const sil = ['-f', 'lavfi', '-t', String(s.sec), '-i', 'anullsrc=r=48000:cl=stereo'];
         const WP = `scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=white,setsar=1,fps=${FPS},format=yuv420p`;
@@ -155,12 +181,17 @@ export function registerAssemble(app, { q, auth, wrap, log, DATA_DIR, drama, not
     if (!force && old.status === 'done' && old.ver === plan.ver && fs.existsSync(mp4)) { const { pending, ...o } = old; writeJ(mf, o); return o; }
     writeJ(mf, { ...old, pending: 'running' });
     const files = []; const cues = []; let t = 0;
-    for (const s of plan.segs) { const f = await renderSeg(s); const d = (await probe(f)).dur; files.push(f); if (s.text) cues.push({ a: t, b: t + Math.max(0.3, d - tail() * 0.8), t: s.text }); t += d; }
+    for (const s of plan.segs) {
+      const f = await renderSeg(s); const d = (await probe(f)).dur; files.push(f);
+      if (s.text2) { const d1 = Math.min(d - 0.5, ((await probe(s.pairA)).dur || 1) / (s.speed || 1) + 0.25); cues.push({ a: t, b: t + Math.max(0.3, d1 - 0.1), t: s.text }, { a: t + d1, b: t + Math.max(d1 + 0.3, d - tail() * 0.8), t: s.text2 }); }
+      else if (s.text) cues.push({ a: t, b: t + Math.max(0.3, d - tail() * 0.8), t: s.text });
+      t += d;
+    }
     fs.mkdirSync(dirOf(itemId), { recursive: true });
     if (plan.amb) { const raw = path.join(TMP, `raw_${crypto.randomBytes(4).toString('hex')}.mp4`); try { await concat(files, raw); await ambMix(raw, plan.amb, t, mp4); } finally { fs.rmSync(raw, { force: true }); } }
     else await concat(files, mp4);
     fs.writeFileSync(path.join(dirOf(itemId), `sub-${subId}.srt`), srtOf(cues));
-    const m = { status: 'done', at: Date.now(), ver: plan.ver, dur: Math.round(t * 10) / 10, lines: plan.segs.filter((x) => x.kind !== 'ins').length, inserts: plan.segs.filter((x) => x.kind === 'ins').length, draft: plan.draft, warn: plan.warn, label: `${it.data?.eps?.[at.ei]?.title || `EP ${at.ei + 1}`} ฉาก ${at.si + 1}.${at.bi + 1}${at.B.title ? ` ${at.B.title}` : ''}` };
+    const m = { status: 'done', at: Date.now(), ver: plan.ver, dur: Math.round(t * 10) / 10, lines: plan.segs.filter((x) => x.kind !== 'ins' && x.kind !== 'bridge').length, inserts: plan.segs.filter((x) => x.kind === 'ins').length, draft: plan.draft, warn: plan.warn, label: `${it.data?.eps?.[at.ei]?.title || `EP ${at.ei + 1}`} ฉาก ${at.si + 1}.${at.bi + 1}${at.B.title ? ` ${at.B.title}` : ''}` };
     writeJ(mf, m); drama?.touch?.(uid); return m;
   }
   async function buildEp(uid, itemId, epId) {

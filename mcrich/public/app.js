@@ -666,8 +666,30 @@ const stLocImg = (B) => { const m = B.loc && (DM.locs || []).find((x) => x.slug 
 const stProp = (slug) => (DM.props || ST_PROPS || []).find((p) => p.slug === slug);
 const stPose = (D, cid) => { const slug = dmCast(D, cid); const ch = DM.chars?.[slug]; const P = ch?.poses || []; return { slug, pose: P.find((p) => p.id === ch?.main) || P.find((p) => p.view === 'front') || P[0] || null }; };
 // ลำดับภาพอ้างอิงต้องตรงกับเซิร์ฟเวอร์: image1 ท่า · image2 ฉาก (ถ้ามี) · สินค้าที่ตัวละครใช้ · สินค้าในฉาก
+// 🎭 เข้าเฟรมรวม: บรรทัดที่ติ๊ก + บรรทัดพูดถัดไปของอีกคน = ภาพ 2 คน 1 ภาพ → คลิปพูด 2 คน · ต้องตรงกับเซิร์ฟเวอร์ (stPair ใน comfy.mjs)
+function stPair(B, L) {
+  if (!L?.two || stIsNar(L)) return null; const ls = B.lines || []; const N = ls[ls.indexOf(L) + 1];
+  return N && !stIsNar(N) && N.c !== L.c && String(N.text || '').trim() ? N : null;
+}
+// บรรทัดนี้รวมเฟรมกับบรรทัดถัดไปได้ไหม (คนละคน ติดกัน)
+function stCanPair(B, L) { const ls = B.lines || []; const N = ls[ls.indexOf(L) + 1]; return !stIsNar(L) && N && !stIsNar(N) && N.c && L.c && N.c !== L.c && String(N.text || '').trim() && String(L.text || '').trim(); }
+// บรรทัดที่สองของคู่ (อยู่ในภาพของบรรทัดก่อนหน้า)
+function stPairedBy(B, L) { const ls = B.lines || []; const P = ls[ls.indexOf(L) - 1]; return P && stPair(B, P) === L ? P : null; }
+// พรอมต์ภาพ 2 คน (ไม่ใช้ AI): ท่าทางของแต่ละคนจากพรอมต์เดิม · คนพูดก่อน = ซ้าย · ภาพฉากหลัก = image3
+function stTwoPrompt(D, B, L, N) {
+  const act = (id) => String(B.shots?.lines?.[`${id}#solo`] ?? B.shots?.lines?.[id] ?? '').split('\n').map((x) => x.trim()).find((x) => x && !/^(The person|The .+ from image\d|Camera angle|Only one person|Draw the product|Two people|LEFT|RIGHT)/i.test(x) && !/image\d/.test(x)) || '';
+  const nm = (c) => D.cast?.find((x) => x.id === c)?.name || '';
+  const a = act(L.id).replace(/\b(the|a) (person|woman|man|girl|boy)\b/i, '').slice(0, 260), b = act(N.id).replace(/\b(the|a) (person|woman|man|girl|boy)\b/i, '').slice(0, 260);
+  return [`Two people having a conversation inside the location from image3 (keep its decor, materials and lighting), seen in one medium two-shot at seated eye level.`,
+    `LEFT half of the frame: the person from image1 (${nm(L.c)}), exact face, hair and outfit from image1, body turned toward the right, looking at the other person.${a ? ` ${a}` : ''}`,
+    `RIGHT half of the frame: the person from image2 (${nm(N.c)}), exact face, hair and outfit from image2, body turned toward the left, looking back.${b ? ` ${b}` : ''}`,
+    'Their eyes are at the same height, natural real-life proportions, both visible from the waist up, clear space between them in the middle of the frame, nobody overlapping. Exactly two people in the frame, no other people.',
+    'Photorealistic cinematic still for a Thai drama, vertical 9:16, no text, no logos.', (B.style || '').trim()].filter(Boolean).join('\n');
+}
 function stShotRefs(D, B, L) {
   const loc = stLocImg(B);
+  const N = stPair(B, L);
+  if (N) { const a = stPose(D, L.c), b = stPose(D, N.c); return [a.pose && { t: 'pose', slug: a.slug, url: a.pose.url }, b.pose && { t: 'pose', slug: b.slug, url: b.pose.url }, loc && { t: 'loc', slug: loc.m.slug, url: loc.im.url }].filter(Boolean); }
   // บรรทัดบรรยาย: ตัวละครที่เห็นในภาพ (≤2) + ภาพฉาก · ลำดับต้องตรงกับเซิร์ฟเวอร์ (run-sub)
   if (stIsNar(L)) return [...(L.see || []).slice(0, 2).map((cid) => { const { slug, pose } = stPose(D, cid); return pose && { t: 'pose', slug, url: pose.url }; }), loc && { t: 'loc', slug: loc.m.slug, url: loc.im.url }].filter(Boolean).slice(0, 4);
   const { slug, pose } = stPose(D, L.c); const la = stLocAlt(B, L);
@@ -693,6 +715,7 @@ function stAngle(B, L) {
 const ST_NOTXT = 'Draw the product as a real physical object only: do not copy any text, numbers, measurement lines, arrows, watermarks or shop logos from the product photos.';
 const stNoPropText = (ls) => (ls.some((x) => /from image\d/.test(x) && /\bproduct\b|The .+ from image[3-4]/.test(x)) && !ls.includes(ST_NOTXT) ? [...ls, ST_NOTXT] : ls);
 function stApplyAngle(B, L, text) {
+  if (stPair(B, L)) return text; // ภาพ 2 คนมีตำแหน่งซ้าย/ขวาของตัวเองแล้ว
   const a = stAngle(B, L); let ls = String(text || '').split('\n').filter((x) => !/^Camera angle [A-Z]\b/.test(x));
   ls = ls.map((x) => x.replace(' Keep the room, furniture and lighting exactly as in image2.', '').replace(/ Use the same location as image2 seen from[^.]*\./, '').replace(' Keep the same location, decor, materials and lighting as image2.', ''));
   if (!a) return stNoPropText(ls).join('\n');
@@ -835,6 +858,7 @@ function stSubHtml(D, S, B, si, bi, code) {
       ${P ? `<textarea rows="2" maxlength="400" class="bd-ta-s" data-stpl="${B.id}" aria-label="เหตุการณ์">${esc(P.text)}</textarea>` : ''}
       <div class="bd-acts"><button type="button" class="btn ghost sm" data-stre="${B.id}" ${ST.planBusy ? 'disabled' : ''}>${P ? 'สรุปเหตุการณ์ใหม่' : 'สรุปเหตุการณ์ (AI)'}</button>
         <button type="button" class="btn ghost sm" data-stuse="${B.id}" ${P?.ok ? '' : 'disabled title="อนุมัติเหตุการณ์ก่อน"'}>ส่งไปหน้าเขียนเรื่อง</button></div></details>
+      ${stBridgeHtml(D, B)}
       ${stShotsHtml(D, B, r, true)}
       ${stAmbHtml(D, B)}
       ${runs.length ? `<details class="st-shots bd-sec" data-stsec="${B.id}|runs"${stSecOpen(B, 'runs') ? ' open' : ''}><summary class="bd-row"><b>🖥️ งานบน pod (${runs.length})</b>${busy ? '<span class="bd-tag">กำลังทำ</span>' : ''}</summary><div class="st-runs">${runs.map((x) => `<div><span>${esc(x.who)}: ${esc(x.text.slice(0, 26))}</span> <span>ภาพ ${x.shot ? stSt(x.shot) : '—'}</span> <span>คลิป ${x.clip ? `${stSt(x.clip)}${x.clip.status === 'done' && x.clip.outputs?.[0] ? ` <a href="api/comfy/out/${x.clip.id}/${x.clip.outputs[0].f}" target="_blank" rel="noopener">ดู</a>` : ''}` : x.shot?.chainErr ? `ไม่สำเร็จ: ${esc(x.shot.chainErr)}` : '—'}</span></div>`).join('')}</div></details>` : ''}
@@ -859,12 +883,13 @@ function stRevJobs(B) {
 function stRevHtml(D, B, r) {
   const js = stRevJobs(B); if (!js.length) return '';
   const act = (j) => ['waiting', 'queued', 'running'].includes(j.status);
-  const rows = r.talk.map((L) => {
+  const rows = r.talk.filter((L) => !stPairedBy(B, L)).map((L) => {
+    const PN = stPair(B, L);
     const mine = js.filter((j) => j.ref.ctx.lineId === L.id).sort((a, b) => b.at - a.at).slice(0, 4);
     const sent = mine.find((j) => j.chained); const done = mine.filter((j) => j.status === 'done' && !j.chained);
     const pick = done.find((j) => j.id === ST_PICK[L.id]) || done[0]; if (pick) ST_PICK[L.id] = pick.id;
     const n = (B.lines || []).indexOf(L) + 1; const who = stIsNar(L) ? '🎙️ บรรยาย' : D.cast?.find((c) => c.id === L.c)?.name || '';
-    return { L, pick, sent, html: `<div class="rv-row"><span class="rv-t"><b>${n}. ${esc(who)}</b> ${esc((L.text || '').slice(0, 70))}</span>
+    return { L, pick, sent, html: `<div class="rv-row"><span class="rv-t"><b>${n}. ${esc(who)}</b> ${esc((L.text || '').slice(0, 70))}${PN ? `<br><b>${n + 1}. ${esc(D.cast?.find((c) => c.id === PN.c)?.name || '')}</b> ${esc((PN.text || '').slice(0, 70))} <span class="bd-tag">🎭 2 คนในเฟรม</span>` : ''}</span>
       <div class="rv-imgs">${mine.map((j) => { const o = (j.outputs || []).find((x) => x.kind === 'image');
         return o ? `<button type="button" class="rv-im" data-rvpick="${L.id}|${j.id}" aria-pressed="${pick?.id === j.id}" ${j.chained ? 'disabled' : ''} aria-label="เลือกภาพนี้ทำคลิป"><img src="api/comfy/out/${j.id}/${o.f}" alt="" loading="lazy">${j.chained ? '<i>ส่งทำคลิปแล้ว</i>' : ''}</button>`
           : `<span class="rv-wait">${act(j) ? (j.status === 'running' ? 'กำลังทำ…' : 'รอคิว') : j.status === 'error' ? 'ไม่สำเร็จ' : '…'}</span>`; }).join('')}</div>
@@ -876,7 +901,7 @@ function stRevHtml(D, B, r) {
   return `<div class="st-rev"><div class="bd-row"><b>✅ ตรวจภาพช็อตก่อนทำคลิป</b>${wait ? '<span class="bd-tag">กำลังทำภาพ</span>' : ''}</div>
     <span class="bd-hint">ดูว่าหน้าตัวละคร ชุด สินค้า และฉาก ถูกต้องและเนียนไหม · แตะเลือกภาพที่ใช้ · ไม่ผ่านกด 🔁 (แก้พรอมต์ช็อตด้านล่างก่อนได้ ต้องอนุมัติใหม่)</span>
     ${rows.map((x) => x.html).join('')}
-    <button type="button" class="btn sm" data-rvgo="${B.id}" ${ready.length ? '' : 'disabled'}>${ST_ARM === `rvgo:${B.id}` ? `กดอีกครั้ง: ทำคลิป ${ready.length} บรรทัดจากภาพที่เลือก` : `🎬 อนุมัติภาพ ทำคลิปตามบท (${ready.length}/${r.talk.length})`}</button>
+    <button type="button" class="btn sm" data-rvgo="${B.id}" ${ready.length ? '' : 'disabled'}>${ST_ARM === `rvgo:${B.id}` ? `กดอีกครั้ง: ทำคลิป ${ready.length} ช็อตจากภาพที่เลือก` : `🎬 อนุมัติภาพ ทำคลิปตามบท (${ready.length}/${rows.length})`}</button>
     ${left && !wait ? `<span class="bd-hint">ยังไม่มีภาพ ${left} บรรทัด · กด 🔁 ทำภาพใหม่ที่บรรทัดนั้น</span>` : ''}</div>`;
 }
 function stRuns(B) {
@@ -888,6 +913,30 @@ function stRuns(B) {
 // 🌫️ เสียงบรรยากาศของฉากย่อย (ElevenLabs Sound Effects · วนใต้ทั้งฉากย่อยตอนต่อคลิป)
 // หัวข้อย่อยในฉากย่อยพับเก็บได้ (เปิดเองทีละส่วน · จำสถานะไว้ตอนวาดใหม่)
 const stSecOpen = (B, k) => !!ST.sec?.[`${B.id}|${k}`];
+// 🚶 ช็อตเชื่อมฉาก (ต้นฉากย่อย · เงียบ 2–5 วิ): ให้เห็นการเคลื่อนที่ต่อเนื่องจากฉากย่อยก่อนหน้า เช่น ลุกจากโต๊ะเพื่อน เดินไปโต๊ะลูกค้า
+function stPrevSub(D, B) { const subs = (D.eps || []).flatMap((E) => (E.scenes || []).flatMap((S) => (S.subs || []).map((x) => ({ E, S, B: x })))); const i = subs.findIndex((x) => x.B === B); return i > 0 && subs[i - 1].E === subs[i].E ? subs[i - 1] : null; }
+function stBridgeHtml(D, B) {
+  if (!SCV?.admin) return ''; const br = B.bridge; const prev = stPrevSub(D, B);
+  const tries = (br?.tries || []).map((id) => ST_JOBS[id]).filter(Boolean);
+  const clip = br?.clip ? ST_JOBS[br.clip] : null; const act = (j) => j && ['waiting', 'queued', 'running'].includes(j.status);
+  const tag = !br ? '<span class="muted">ไม่มี</span>' : br.on === false ? '<span class="muted">ปิด</span>' : clip?.status === 'done' ? '<span class="bd-tag ok">มีภาพเคลื่อนไหว</span>' : br.shot ? '<span class="bd-tag ok">มีภาพ</span>' : '<span class="bd-tag">ยังไม่มีภาพ</span>';
+  const nm = (c) => D.cast?.find((x) => x.id === c)?.name || '?';
+  return `<details class="st-shots bd-sec" data-stsec="${B.id}|br"${stSecOpen(B, 'br') ? ' open' : ''}><summary class="bd-row"><b>🚶 ช็อตเชื่อมจากฉากก่อน</b>${tag}</summary>
+    <span class="bd-hint">ช็อตเงียบ 2–5 วิ ต้นฉากย่อยนี้ ให้เห็นว่าตัวละครเคลื่อนจาก${prev ? ` "${esc(prev.B.title || 'ฉากย่อยก่อน')}"` : 'ฉากก่อน'} มาถึงตรงนี้อย่างไร (เช่น ลุกจากโต๊ะเพื่อน เดินไปโต๊ะลูกค้า) · มีแค่เสียงบรรยากาศ</span>
+    ${!br ? `<div class="bd-acts"><button type="button" class="btn ghost sm" data-stbrai="${B.id}" ${ST.planBusy ? 'disabled' : ''}>✨ ให้ AI เสนอช็อตเชื่อม</button><button type="button" class="btn ghost sm" data-stbradd="${B.id}">+ เขียนเอง</button></div>`
+    : `<label class="lp-chk"><input type="checkbox" data-stbron="${B.id}" ${br.on !== false ? 'checked' : ''}> ใช้ช็อตเชื่อมนี้ตอนต่อคลิป</label>
+    <label class="f bd-f">ภาพรวม (ไทย)<input type="text" maxlength="300" data-stbr="${B.id}|th" value="${esc(br.th || '')}" placeholder="เช่น รินลุกจากเคาน์เตอร์ เดินถือแก้วไปโต๊ะลุงกฤต"></label>
+    <span class="bd-hint">ในภาพ: ${(br.who || []).length ? br.who.map(nm).map(esc).join(' · ') : 'ไม่มีตัวละคร (ภาพฉาก)'} · ยาว <select data-stbr="${B.id}|sec">${[2, 3, 4, 5].map((v) => `<option value="${v}" ${Math.round(br.sec || 3) === v ? 'selected' : ''}>${v} วิ</option>`).join('')}</select></span>
+    <details class="bd-sec"><summary class="bd-row"><b>พรอมต์อังกฤษ (ภาพ / การเคลื่อนไหว)</b></summary>
+      <textarea rows="4" class="ig-ta bd-ta-s" data-stbr="${B.id}|img" maxlength="900" aria-label="พรอมต์ภาพเฟรมแรก">${esc(br.img || '')}</textarea>
+      <textarea rows="3" class="ig-ta bd-ta-s" data-stbr="${B.id}|mo" maxlength="600" aria-label="พรอมต์การเคลื่อนไหว">${esc(br.mo || '')}</textarea></details>
+    ${tries.length ? `<div class="rv-imgs">${tries.flatMap((j) => (j.outputs || []).filter((o) => o.kind === 'image').map((o) => `<button type="button" class="rv-im" data-stbrpick="${B.id}|${j.id}|${o.f}" aria-pressed="${br.shot?.job === j.id && br.shot?.f === o.f}" aria-label="ใช้ภาพนี้เป็นช็อตเชื่อม"><img src="api/comfy/out/${j.id}/${o.f}" alt="" loading="lazy"></button>`).concat(act(j) ? [`<span class="rv-wait">${j.status === 'running' ? 'กำลังทำ…' : 'รอคิว'}</span>`] : [])).join('')}</div>` : ''}
+    ${clip ? `<span class="bd-hint">ภาพเคลื่อนไหว: ${clip.status === 'done' ? '✅ เสร็จ' : act(clip) ? '🕒 กำลังทำ/รอ pod' : clip.status === 'error' ? `❌ ${esc(clip.error || '')}` : esc(clip.status)}</span>` : ''}
+    <div class="bd-acts"><button type="button" class="btn ghost sm" data-stbrshot="${B.id}" ${String(br.img || '').trim() && !tries.some(act) ? '' : 'disabled'}>🎨 ทำภาพช็อตเชื่อม (2 ภาพ)</button>
+      ${br.shot ? `<button type="button" class="btn ghost sm" data-stbrgo="${B.id}" ${act(clip) ? 'disabled' : ''}>🎬 ทำภาพเคลื่อนไหว</button>` : ''}
+      <button type="button" class="btn ghost sm" data-stbrai="${B.id}" ${ST.planBusy ? 'disabled' : ''}>✨ เสนอใหม่</button><button type="button" class="btn ghost sm" data-stbrdel="${B.id}">ลบ</button></div>
+    <span class="bd-hint">ไม่ทำภาพเคลื่อนไหวก็ได้ · ตอนต่อคลิปจะใช้ภาพที่เลือกซูมช้าแทน</span>`}</details>`;
+}
 function stAmbHtml(D, B) {
   const a = B.amb || {}; const busy = ST.ambBusy === B.id;
   return `<details class="st-shots bd-sec" data-stsec="${B.id}|amb"${stSecOpen(B, 'amb') ? ' open' : ''}><summary class="bd-row"><b>🌫️ เสียงบรรยากาศ</b>${a.f ? '<span class="bd-tag ok">มีเสียงแล้ว</span>' : a.text ? '<span class="bd-tag">ยังไม่สร้างเสียง</span>' : '<span class="muted">ไม่มี</span>'}</summary>
@@ -902,9 +951,13 @@ function stShotsHtml(D, B, r, open) {
   const can = r.c.ev && r.c.char;
   return `<details class="st-shots bd-sec" data-stsec="${B.id}|shot"${stSecOpen(B, 'shot') || (sh && !sh.ok) ? ' open' : ''}><summary class="bd-row"><b>✍️ พรอมต์ช็อต${sh ? ` (${talk.length})` : ''}</b>${sh ? (sh.ok ? '<span class="bd-tag ok">อนุมัติแล้ว</span>' : '<span class="bd-tag">รออนุมัติ</span>') : '<span class="muted">ยังไม่เขียน</span>'}</summary>
     ${sh ? `<span class="bd-hint">บรรทัดละ 1 ภาพ แล้วทำเป็นคลิปพูด · ดูว่าฉาก แสง สี เข้ากันทุกบรรทัด · แก้ข้อความแล้วต้องอนุมัติใหม่</span>` : ''}
-    ${sh ? talk.map((L) => { const refs = stShotRefs(D, B, L); const n = (B.lines || []).indexOf(L) + 1;
-      return `<div class="st-shot"><div class="st-refs">${refs.map((x, i) => `<figure><img src="${x.url}" alt="" loading="lazy"><figcaption>image${i + 1}</figcaption></figure>`).join('')}</div>
+    ${sh ? talk.map((L) => { const refs = stShotRefs(D, B, L); const n = (B.lines || []).indexOf(L) + 1; const N = stPair(B, L);
+      if (stPairedBy(B, L)) return '';
+      const chip = SCV?.admin && stCanPair(B, L) ? `<button type="button" class="chip st-two" data-sttwo="${B.id}|${L.id}" aria-pressed="${!!N}">${N ? '🎭 เข้าเฟรมรวมกับบรรทัดถัดไปแล้ว · แตะเพื่อแยกมุม' : '🎭 เข้าเฟรมรวมกับบรรทัดถัดไป (2 คนในภาพเดียว)'}</button>` : '';
+      return `<div class="st-shot${N ? ' st-pair' : ''}"><div class="st-refs">${refs.map((x, i) => `<figure><img src="${x.url}" alt="" loading="lazy"><figcaption>image${i + 1}</figcaption></figure>`).join('')}</div>
         <span style="font-size:13px"><b>${n}. ${esc(stIsNar(L) ? '🎙️ บรรยาย' : D.cast?.find((c) => c.id === L.c)?.name || '')}</b> ${esc(L.text || '')}</span>
+        ${N ? `<span style="font-size:13px"><b>${n + 1}. ${esc(D.cast?.find((c) => c.id === N.c)?.name || '')}</b> ${esc(N.text || '')}</span><span class="bd-hint">🎭 2 บรรทัดนี้ = ภาพ 2 คน 1 ภาพ (คนพูดก่อนอยู่ซ้าย) → คลิปพูด 2 คนในเฟรมเดียว</span>` : ''}
+        ${chip}
         <textarea rows="5" class="ig-ta" data-stsp="${B.id}|${L.id}" style="font-size:12px">${esc(sh.lines?.[L.id] || '')}</textarea>
         ${stIsNar(L) ? `<label class="f" style="font-size:12px">🔉 เสียงเฉพาะจุด (อังกฤษ · MMAudio ทำให้ตรงภาพ)<input type="text" maxlength="160" data-stsfx="${B.id}|${L.id}" value="${esc(L.sfx || '')}" placeholder="เช่น old wooden door creaks open slowly (เว้นว่าง = ไม่มี)"></label>` : ''}</div>`; }).join('') : ''}
     <div class="bd-acts"><button type="button" class="btn ghost sm" data-stwr="${B.id}" ${can && !ST.planBusy ? '' : `disabled title="${can ? '' : 'ต้องมีเหตุการณ์ที่อนุมัติและภาพตัวละครก่อน'}"`}>${sh ? 'เขียนพรอมต์ใหม่ (AI)' : 'เขียนพรอมต์ช็อต (AI)'}</button>${sh && !sh.ok ? `<button type="button" class="btn ghost sm" data-stsok="${B.id}">อนุมัติพรอมต์</button>` : ''}${sh?.ok && SCV?.admin ? `<button type="button" class="btn ghost sm" data-strev="${B.id}">${ST_ARM === `rev:${B.id}` ? `กดอีกครั้ง: ทำภาพช็อตใหม่ ${talk.length} ภาพ` : '🎨 ทำภาพช็อตใหม่ทั้งฉากย่อย (รอตรวจ)'}</button>` : ''}${sh && new Set(stTalk(B).map((x) => x.c)).size > 1 ? `<button type="button" class="btn ghost sm" data-stang="${B.id}">🎥 จัดมุมกล้องแยกตามตัวละคร</button>` : ''}</div>
@@ -954,13 +1007,54 @@ function stDramaBind(keep = () => {}) {
       const r = await api('api/prompts/sub-shots', { method: 'POST', body: { plan: B.plan?.text || '', loc: stLocImg(B)?.m.name || '', style: B.style || '',
         lines: talk.map((L) => ({ key: L.id, who: who(L.c), text: L.text, tone: L.tone || '', prop: L.prop?.slug ? `${prUseLabel(L.prop.use)} ${stPropName(L.prop.slug)}` : '', nar: stIsNar(L), see: (L.see || []).map(who) })) } });
       const act = Object.fromEntries(r.shots.map((s) => [s.key, s.action]));
-      await saveShots(B.id, { ok: false, lines: Object.fromEntries(talk.map((L) => [L.id, stShotPrompt(D, B, L, act[L.id])])) });
+      const lines = Object.fromEntries(talk.map((L) => [L.id, stShotPrompt(D, B, L, act[L.id])]));
+      // 🎭 คู่เข้าเฟรมรวม: เก็บพรอมต์เดี่ยวไว้ แล้วใช้พรอมต์ภาพ 2 คน (ท่าทางจาก AI ของทั้งสองบรรทัด)
+      for (const L of talk) { const N = stPair(B, L); if (!N) continue; lines[`${L.id}#solo`] = lines[L.id]; B.shots = { ...(B.shots || {}), lines }; lines[L.id] = stTwoPrompt(D, B, L, N); }
+      await saveShots(B.id, { ok: false, lines });
       toast(`เขียนพรอมต์ ${talk.length} บรรทัดแล้ว · ตรวจแล้วกดอนุมัติ · วันนี้เหลือ ${r.left} ครั้ง`);
     } catch (e) { toast(e.message); }
     ST.planBusy = false; if (onBoard()) boardDraw();
   });
   app.querySelectorAll('[data-stsp]').forEach((t) => t.onchange = async () => { const [bid, lid] = t.dataset.stsp.split('|'); const x = find(bid); if (!x?.B.shots) return;
     const lines = { ...x.B.shots.lines, [lid]: t.value }; try { await saveShots(bid, { ok: false, lines }); toast('บันทึกพรอมต์แล้ว · ต้องกดอนุมัติใหม่'); } catch (e) { toast(e.message); } redraw(); });
+  // 🚶 ช็อตเชื่อมฉาก
+  const saveBr = async (bid, v) => { await put({ bridge: { [bid]: v } }); const x = find(bid); if (!x) return; if (!v) { delete x.B.bridge; return; }
+    const k = x.B.bridge || {}; const nb = { ...k, ...v }; if (v.img !== undefined && v.img !== k.img) { delete nb.shot; delete nb.clip; } if (v.mo !== undefined && v.mo !== k.mo) delete nb.clip; x.B.bridge = nb; };
+  const brAi = async (bid) => {
+    const x = find(bid); if (!x) return; const { B } = x; const prev = stPrevSub(D, B); const side = (Bx) => Bx && ({ title: Bx.title || '', plan: Bx.plan?.text || '', loc: stLocImg(Bx)?.m.name || Bx.loc?.slug || '', lines: (Bx.lines || []).filter((L) => String(L.text || '').trim()) });
+    const p = side(prev?.B), c = side(B);
+    ST.planBusy = true; ST.sec = { ...(ST.sec || {}), [`${bid}|br`]: true }; redraw();
+    try {
+      const r = await api('api/prompts/bridge', { method: 'POST', body: { cast: (D.cast || []).map((cc) => ({ id: cc.id, name: cc.name, detail: dmDetailOf(cc) })),
+        prev: p && { ...p, lines: p.lines.slice(-4).map((L) => ({ who: who(L.c), text: L.text })) }, cur: { ...c, lines: c.lines.slice(0, 4).map((L) => ({ who: who(L.c), text: L.text })) } } });
+      if (!r.need && !B.bridge) toast('AI ว่าฉากย่อยนี้ต่อเนื่องจากฉากก่อนอยู่แล้ว ไม่ต้องมีช็อตเชื่อม · กด + เขียนเอง ได้');
+      else { await saveBr(bid, { on: r.need !== false, th: r.th, img: r.img, mo: r.mo, who: r.who, sec: r.sec }); toast(`เสนอช็อตเชื่อมแล้ว · ตรวจ แล้วกด 🎨 ทำภาพ · วันนี้เหลือ ${r.left} ครั้ง`); }
+    } catch (e) { toast(e.message); }
+    ST.planBusy = false; if (onBoard()) boardDraw();
+  };
+  app.querySelectorAll('[data-stbrai]').forEach((b) => b.onclick = () => brAi(b.dataset.stbrai));
+  app.querySelectorAll('[data-stbradd]').forEach((b) => b.onclick = async () => { const bid = b.dataset.stbradd; try { await saveBr(bid, { on: true, th: '', img: '', mo: '', who: [], sec: 3 }); ST.sec = { ...(ST.sec || {}), [`${bid}|br`]: true }; } catch (e) { toast(e.message); } redraw(); });
+  app.querySelectorAll('[data-stbron]').forEach((t) => t.onchange = async () => { try { await saveBr(t.dataset.stbron, { on: t.checked }); } catch (e) { toast(e.message); } redraw(); });
+  app.querySelectorAll('[data-stbr]').forEach((t) => t.onchange = async () => { const [bid, k] = t.dataset.stbr.split('|'); try { await saveBr(bid, { [k]: k === 'sec' ? Number(t.value) : t.value }); if (k === 'img') toast('แก้พรอมต์ภาพแล้ว · กด 🎨 ทำภาพใหม่'); } catch (e) { toast(e.message); } redraw(); });
+  app.querySelectorAll('[data-stbrdel]').forEach((b) => b.onclick = async () => { if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'แตะอีกครั้งเพื่อลบ'; return; } try { await saveBr(b.dataset.stbrdel, null); } catch (e) { toast(e.message); } redraw(); });
+  const brPost = async (body) => api('api/comfy/bridge', { method: 'POST', body: { itemId: ST.drama.id, ...body } });
+  app.querySelectorAll('[data-stbrshot]').forEach((b) => b.onclick = async () => { const bid = b.dataset.stbrshot; b.disabled = true;
+    try { const r = await brPost({ subId: bid, step: 'shot', count: 2 }); ST_JOBS[r.job.id] = r.job; const x = find(bid); if (x?.B.bridge) x.B.bridge.tries = [...(x.B.bridge.tries || []), r.job.id].slice(-4); toast(r.job.status === 'waiting' ? 'เข้าคิวแล้ว · pod ปิดอยู่ จะทำเองเมื่อเปิด' : 'กำลังทำภาพช็อตเชื่อม 2 ภาพ'); } catch (e) { toast(e.message); } redraw(); stPoll(); });
+  app.querySelectorAll('[data-stbrpick]').forEach((b) => b.onclick = async () => { const [bid, job, f] = b.dataset.stbrpick.split('|');
+    try { await brPost({ subId: bid, step: 'pick', job, f }); const x = find(bid); if (x?.B.bridge) { x.B.bridge.shot = { job, f }; delete x.B.bridge.clip; } toast('เลือกภาพช็อตเชื่อมแล้ว · ตอนต่อคลิปจะใช้ภาพนี้ (หรือกด 🎬 ทำภาพเคลื่อนไหว)'); } catch (e) { toast(e.message); } redraw(); });
+  app.querySelectorAll('[data-stbrgo]').forEach((b) => b.onclick = async () => { const bid = b.dataset.stbrgo; b.disabled = true;
+    try { const r = await brPost({ subId: bid, step: 'motion' }); ST_JOBS[r.job.id] = r.job; const x = find(bid); if (x?.B.bridge) x.B.bridge.clip = r.job.id; toast('ส่งทำภาพเคลื่อนไหวแล้ว · เสร็จแล้วต่อคลิปฉากย่อยใหม่ให้เอง'); } catch (e) { toast(e.message); } redraw(); stPoll(); });
+  // 🎭 เข้าเฟรมรวม/แยกมุม: เปิด = เก็บพรอมต์เดี่ยวไว้ที่ <id>#solo แล้วใช้พรอมต์ภาพ 2 คน · ปิด = คืนพรอมต์เดี่ยว · ต้องอนุมัติพรอมต์ใหม่
+  app.querySelectorAll('[data-sttwo]').forEach((b) => b.onclick = async () => {
+    const [bid, lid] = b.dataset.sttwo.split('|'); const x = find(bid); if (!x?.B.shots) return; const { B } = x; const L = (B.lines || []).find((l) => l.id === lid); if (!L) return;
+    const on = !L.two; const N = (B.lines || [])[(B.lines || []).indexOf(L) + 1]; const lines = { ...(B.shots.lines || {}) };
+    if (on) { if (!lines[`${lid}#solo`]) lines[`${lid}#solo`] = lines[lid] || ''; L.two = true; lines[lid] = stTwoPrompt(D, B, L, N); }
+    else { lines[lid] = lines[`${lid}#solo`] || lines[lid]; delete lines[`${lid}#solo`]; delete L.two; }
+    b.disabled = true;
+    try { await put({ two: { [lid]: on } }); await saveShots(bid, { ok: false, lines }); ST.sec = { ...(ST.sec || {}), [`${bid}|shot`]: true };
+      toast(on ? '🎭 รวมเฟรมแล้ว · ตรวจพรอมต์ภาพ 2 คน แล้วกดอนุมัติ' : 'แยกมุมแล้ว · กดอนุมัติพรอมต์อีกครั้ง'); }
+    catch (e) { if (on) delete L.two; else L.two = true; toast(e.message); }
+    redraw(); });
   app.querySelectorAll('[data-stang]').forEach((b) => b.onclick = async () => { const x = find(b.dataset.stang); if (!x?.B.shots) return;
     const lines = Object.fromEntries(Object.entries(x.B.shots.lines || {}).map(([lid, t]) => { const L = (x.B.lines || []).find((l) => l.id === lid); return [lid, L && !stIsNar(L) ? stApplyAngle(x.B, L, t) : t]; }));
     try { await saveShots(x.B.id, { ok: false, lines }); ST.sec = { ...(ST.sec || {}), [`${x.B.id}|shot`]: true }; toast('จัดมุมกล้องแล้ว · ตรวจพรอมต์แล้วกดอนุมัติ'); } catch (e) { toast(e.message); } redraw(); });
@@ -1071,6 +1165,7 @@ async function stPoll(again) {
     if (!again) { const x = await api('api/comfy/jobs'); for (const j of x.items) if (j.ref?.ctx?.itemId === String(ST.drama.id) || j.ref?.itemId === ST.drama.id) ST_JOBS[j.id] = j; }
     const D = ST.drama.data; const ids = new Set(); const act = (st) => ['waiting', 'queued', 'running'].includes(st);
     for (const j of Object.values(ST_JOBS)) { if (act(j.status) || (j.ref?.chain && j.status === 'done' && !j.chained && !j.chainErr)) ids.add(j.id); if (j.chained && (!ST_JOBS[j.chained]?.status || act(ST_JOBS[j.chained].status))) ids.add(j.chained); }
+    for (const E of D.eps || []) for (const S of E.scenes || []) for (const B of S.subs || []) for (const id of [...(B.bridge?.tries || []), B.bridge?.clip].filter(Boolean)) if (!ST_JOBS[id]?.status || act(ST_JOBS[id].status)) ids.add(id);
     for (const E of D.eps || []) for (const S of E.scenes || []) for (const B of S.subs || []) for (const L of B.lines || []) for (const id of Array.isArray(L.shotTry) ? L.shotTry : []) if (!ST_JOBS[id]?.status || act(ST_JOBS[id].status)) ids.add(id);
     for (const E of D.eps || []) for (const S of E.scenes || []) for (const B of S.subs || []) for (const L of B.lines || []) if (L.clip?.job && (!ST_JOBS[L.clip.job]?.status || act(ST_JOBS[L.clip.job].status))) ids.add(L.clip.job);
     const sig = () => JSON.stringify([[...ids].map((i) => [ST_JOBS[i]?.status, ST_JOBS[i]?.chained]), ST_ASM]);
@@ -1816,7 +1911,8 @@ let CF = { sel: '', jobs: [], test: null, t: 0 };
 // ช่องหน้าที่ของ workflow (ตั้งครั้งเดียว ระบบหยิบไปใช้เองตามงานที่สั่ง)
 const CF_SLOTS = [
   { k: 'lipsync', i: '⭐', l: 'คลิปพูด', m: 'InfiniteTalk', use: 'ตัวละครพูด · ลิปซิงก์คลิปเทรนด์', need: (x) => cfHas(x, 'image') && cfHas(x, 'audio') },
-  { k: 'motion', i: '🌫️', l: 'ภาพเคลื่อนไหวบรรยาย', m: 'Wan 2.2 i2v', use: 'บรรทัดบรรยาย (เล่าเรื่อง)', need: (x) => cfHas(x, 'image') && cfHas(x, 'text') },
+  { k: 'lipsync2', i: '🎭', l: 'คลิปพูด 2 คน', m: 'InfiniteTalk two_speakers', use: 'บรรทัดคู่ที่ติ๊ก 🎭 เข้าเฟรมรวม', need: (x) => cfHas(x, 'image') && x.inputs.filter((i) => i.kind === 'audio').length >= 2 },
+  { k: 'motion', i: '🌫️', l: 'ภาพเคลื่อนไหวบรรยาย', m: 'Wan 2.2 i2v', use: 'บรรทัดบรรยาย (เล่าเรื่อง) · ช็อตเชื่อมฉาก 🚶', need: (x) => cfHas(x, 'image') && cfHas(x, 'text') },
   { k: 'sfx', i: '🔉', l: 'เสียงเฉพาะจุด', m: 'MMAudio', use: 'บรรทัดที่ใส่ 🔉', need: (x) => cfHas(x, 'video') },
   { k: 'tdance', i: '🕺', l: 'เต้นตาม', m: 'Wan Animate 2', use: 'คลิปเทรนด์ · เต้นตาม', need: (x) => cfHas(x, 'image') && cfHas(x, 'video') },
   { k: 'treplace', i: '🔁', l: 'แทนคนในคลิป', m: 'Wan 2.2 Animate Mix', use: 'คลิปเทรนด์ · แทนคน', need: (x) => cfHas(x, 'image') && cfHas(x, 'video') },
@@ -1904,7 +2000,7 @@ function CF_REST(W, c, sure) {
   const wfold = $('#cfwfold'); if (wfold) wfold.ontoggle = () => { CF.wfOpen = wfold.open; };
   app.querySelectorAll('[data-cfsel]').forEach((b) => b.onclick = () => { CF.sel = b.dataset.cfsel; drawComfy(); setTimeout(() => $('#cfform')?.scrollIntoView({ behavior: 'smooth' }), 50); });
   app.querySelectorAll('[data-cfrole]').forEach((b) => b.onclick = async () => { const [k, id0] = b.dataset.cfrole.split('|'); const id = c[k] === id0 ? '' : id0;
-    try { await api('api/comfy/config', { method: 'PUT', body: { [k]: id } }); c[k] = id; drawComfy(); toast(id ? ({ lipsync: 'ตั้งเป็นคลิปพูดแล้ว (ใช้กับปุ่ม 🎬 และลิปซิงก์คลิปเทรนด์)', motion: 'ตั้งเป็นภาพเคลื่อนไหวของบรรทัดบรรยายแล้ว (โหมดเล่าเรื่อง)', sfx: 'ตั้งเป็นเสียงเฉพาะจุดแล้ว (ใช้กับบรรทัดที่ใส่ 🔉)' }[k] || 'ตั้งแล้ว · ใช้ในแท็บ 🕺 คลิปเทรนด์') : 'ยกเลิกแล้ว'); } catch (e) { toast(e.message); } });
+    try { await api('api/comfy/config', { method: 'PUT', body: { [k]: id } }); c[k] = id; drawComfy(); toast(id ? ({ lipsync: 'ตั้งเป็นคลิปพูดแล้ว (ใช้กับปุ่ม 🎬 และลิปซิงก์คลิปเทรนด์)', motion: 'ตั้งเป็นภาพเคลื่อนไหวของบรรทัดบรรยายแล้ว (โหมดเล่าเรื่อง)', sfx: 'ตั้งเป็นเสียงเฉพาะจุดแล้ว (ใช้กับบรรทัดที่ใส่ 🔉)', lipsync2: 'ตั้งเป็นคลิปพูด 2 คนแล้ว (ใช้กับบรรทัดคู่ที่ติ๊ก 🎭 เข้าเฟรมรวม)' }[k] || 'ตั้งแล้ว · ใช้ในแท็บ 🕺 คลิปเทรนด์') : 'ยกเลิกแล้ว'); } catch (e) { toast(e.message); } });
   app.querySelectorAll('[data-cflip]').forEach((b) => b.onclick = async () => { const id = c.lipsync === b.dataset.cflip ? '' : b.dataset.cflip; try { await api('api/comfy/config', { method: 'PUT', body: { lipsync: id } }); c.lipsync = id; drawComfy(); toast(id ? 'ตั้งเป็น workflow คลิปพูดแล้ว (ใช้กับปุ่ม 🎬 ในบทละคร)' : 'ยกเลิกแล้ว'); } catch (e) { toast(e.message); } });
   app.querySelectorAll('[data-cfdel]').forEach((b) => b.onclick = async () => { if (!sure(b, 'แตะอีกครั้งเพื่อลบ')) return; try { await api(`api/comfy/workflows/${b.dataset.cfdel}`, { method: 'DELETE' }); await comfyView(); } catch (e) { toast(e.message); } });
   const run = $('#cfrun'); if (run) run.onclick = async () => {

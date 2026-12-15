@@ -852,7 +852,9 @@ const stSt = (j) => (j ? `${cfStatus(j)}` : '—');
 const ST_PICK = {};
 function stRevJobs(B) {
   const ids = new Set((B.lines || []).flatMap((L) => (Array.isArray(L.shotTry) ? L.shotTry : [])));
-  return Object.values(ST_JOBS).filter((j) => j.ref?.chain === 'hold' && (j.ref?.ctx?.subId === B.id || ids.has(j.id)));
+  // เฉพาะภาพที่ทำหลังพรอมต์ช็อตชุดปัจจุบัน (แก้/จัดมุม/อนุมัติพรอมต์ = เริ่มรอบใหม่ ภาพรอบเก่าซ่อน)
+  const from = B.shots?.at || 0;
+  return Object.values(ST_JOBS).filter((j) => j.ref?.chain === 'hold' && (j.ref?.ctx?.subId === B.id || ids.has(j.id)) && (j.at || 0) >= from);
 }
 function stRevHtml(D, B, r) {
   const js = stRevJobs(B); if (!js.length) return '';
@@ -904,7 +906,7 @@ function stShotsHtml(D, B, r, open) {
         <span style="font-size:13px"><b>${n}. ${esc(stIsNar(L) ? '🎙️ บรรยาย' : D.cast?.find((c) => c.id === L.c)?.name || '')}</b> ${esc(L.text || '')}</span>
         <textarea rows="5" class="ig-ta" data-stsp="${B.id}|${L.id}" style="font-size:12px">${esc(sh.lines?.[L.id] || '')}</textarea>
         ${stIsNar(L) ? `<label class="f" style="font-size:12px">🔉 เสียงเฉพาะจุด (อังกฤษ · MMAudio ทำให้ตรงภาพ)<input type="text" maxlength="160" data-stsfx="${B.id}|${L.id}" value="${esc(L.sfx || '')}" placeholder="เช่น old wooden door creaks open slowly (เว้นว่าง = ไม่มี)"></label>` : ''}</div>`; }).join('') : ''}
-    <div class="bd-acts"><button type="button" class="btn ghost sm" data-stwr="${B.id}" ${can && !ST.planBusy ? '' : `disabled title="${can ? '' : 'ต้องมีเหตุการณ์ที่อนุมัติและภาพตัวละครก่อน'}"`}>${sh ? 'เขียนพรอมต์ใหม่ (AI)' : 'เขียนพรอมต์ช็อต (AI)'}</button>${sh && !sh.ok ? `<button type="button" class="btn ghost sm" data-stsok="${B.id}">อนุมัติพรอมต์</button>` : ''}${sh && new Set(stTalk(B).map((x) => x.c)).size > 1 ? `<button type="button" class="btn ghost sm" data-stang="${B.id}">🎥 จัดมุมกล้องแยกตามตัวละคร</button>` : ''}</div>
+    <div class="bd-acts"><button type="button" class="btn ghost sm" data-stwr="${B.id}" ${can && !ST.planBusy ? '' : `disabled title="${can ? '' : 'ต้องมีเหตุการณ์ที่อนุมัติและภาพตัวละครก่อน'}"`}>${sh ? 'เขียนพรอมต์ใหม่ (AI)' : 'เขียนพรอมต์ช็อต (AI)'}</button>${sh && !sh.ok ? `<button type="button" class="btn ghost sm" data-stsok="${B.id}">อนุมัติพรอมต์</button>` : ''}${sh?.ok && SCV?.admin ? `<button type="button" class="btn ghost sm" data-strev="${B.id}">${ST_ARM === `rev:${B.id}` ? `กดอีกครั้ง: ทำภาพช็อตใหม่ ${talk.length} ภาพ` : '🎨 ทำภาพช็อตใหม่ทั้งฉากย่อย (รอตรวจ)'}</button>` : ''}${sh && new Set(stTalk(B).map((x) => x.c)).size > 1 ? `<button type="button" class="btn ghost sm" data-stang="${B.id}">🎥 จัดมุมกล้องแยกตามตัวละคร</button>` : ''}</div>
     ${stLocWarn(B)}
     ${sh && new Set(stTalk(B).map((x) => x.c)).size > 1 ? '<span class="bd-hint">🎥 คนพูดคนแรก = ฝั่งซ้ายมองขวา · คนที่สอง = มุมกลับ ฝั่งขวามองซ้าย เห็นอีกด้านของห้อง · คนเดิมใช้มุมเดิมทุกบรรทัด · ไม่ใช้ AI · กดแล้วต้องอนุมัติใหม่</span>' : ''}</details>`;
 }

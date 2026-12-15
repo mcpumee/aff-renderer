@@ -797,5 +797,5 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
   // ลบงานเก่าเกิน 30 วัน
   const sweep = () => { const cut = Date.now() - KEEP_DAYS * 864e5; for (const f of fs.readdirSync(JOBS)) { const j = readJ(path.join(JOBS, f)); if (j && j.at < cut) { fs.rmSync(path.join(OUT, j.id), { recursive: true, force: true }); fs.rmSync(path.join(JOBS, f), { force: true }); } } };
   setTimeout(sweep, 90e3); setInterval(sweep, 6 * 3600e3).unref?.();
-  return { submitOrWait, jobGet, wfGet, wfList, jobView, outFile: (j, f) => path.join(OUT, j.id, f), onDone: (fn) => HOOKS.push(fn), isAdmin, role: (k) => wfGet(cfg()[k]) };
+  return { submitOrWait, jobGet, wfGet, wfList, jobView, outFile: (j, f) => path.join(OUT, j.id, f), onDone: (fn) => HOOKS.push(fn), isAdmin, role: (k) => wfGet(cfg()[k]), qwenGraph };
 }

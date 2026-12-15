@@ -1,0 +1,344 @@
+// 🛍️ ตัวละครขายของ (แอดมิน): ตัวละคร 1–2 ตัวจากเรื่องไหนก็ได้ + สินค้าจากคลัง 📦 + ฉาก → คลิปพร้อมโพสต์ · สั่งทิ้งไว้ได้ (pod ปิด = รอคิว)
+// แบบงาน
+// - talk    พูดรีวิวหน้ากล้อง: AI เขียนบทจากสินค้า → เสียงประจำตัวละคร (ElevenLabs) → ภาพหลัก (ตัวละครถือสินค้าในฉาก · Qwen) → คลิปพูด (InfiniteTalk) ทีละช่วง ≤13 วิ
+//           2 ตัว = คุยกัน ตัดสลับคนพูด (คนละภาพหลัก)
+// - dance   เต้นกับสินค้า: ภาพหลักเต็มตัวถือสินค้าในฉาก + คลิปเต้นต้นแบบ → Wan Animate (workflow "เต้นตาม")
+// - replace แทนคนในคลิป: ภาพหลักตัวละครถือสินค้า + คลิปต้นแบบ (คลิปรีวิวที่ถ่ายเอง/คลิปเทรนด์) → workflow "แทนคนในคลิป"
+// ประกอบบนเซิร์ฟเวอร์: 9:16 · ซับไทย (แบบพูด) · ป้ายชื่อสินค้า + ราคา · ป้าย "สร้างด้วย AI" · ช่วงท้ายชวนกดตะกร้า · แคปชั่น + ลิงก์ Affiliate · แจ้ง LINE
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { elTts, geminiJson } from './video.mjs';
+import { qwenGraph } from './comfy.mjs';
+import { fpsOf, fitLen, capOf } from './trend.mjs';
+
+const W = 720, H = 1280, FPS = 25, SEG_MAX = 13, GAP = 0.18, TAIL = 0.5;
+export const MODES = { talk: 'พูดรีวิวหน้ากล้อง', dance: 'เต้นกับสินค้า', replace: 'แทนคนในคลิป' };
+const ROLE = { talk: 'lipsync', dance: 'tdance', replace: 'treplace' };
+const TONES = { fun: 'สนุก เป็นกันเอง', honest: 'รีวิวจริงใจ มีข้อดีข้อสังเกต', hype: 'ตื่นเต้น ป้ายยาแรง', calm: 'นุ่มนวล น่าเชื่อถือ' };
+const clean = (v, n) => String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
+const readJ = (f, d = null) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
+const writeJ = (f, o) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(`${f}.tmp`, JSON.stringify(o)); fs.renameSync(`${f}.tmp`, f); };
+const sh = (bin, args, timeout = 600000) => new Promise((ok, no) => execFile(bin, args, { timeout, maxBuffer: 8 << 20 }, (e, out, err) => (e ? no(new Error(String(err || e.message).trim().split('\n').slice(-2).join(' ').slice(0, 300))) : ok(String(out)))));
+const ff = (args, t) => sh('ffmpeg', ['-v', 'error', '-y', ...args], t);
+const secsOf = async (f) => Number((await sh('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', f], 30000)).trim()) || 0;
+const ENC = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', '-r', String(FPS), '-movflags', '+faststart'];
+const AENC = ['-c:a', 'aac', '-b:a', '160k', '-ar', '48000', '-ac', '2'];
+const FIT = (w, h) => `scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},setsar=1,fps=${FPS},format=yuv420p`;
+const fill = (dur) => `tpad=stop_mode=clone:stop_duration=${Math.ceil(dur + 1)},trim=duration=${dur.toFixed(3)},setpts=PTS-STARTPTS`;
+const escF = (s) => String(s).replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "\\'");
+const baht = (n) => `฿${Number(n).toLocaleString('en-US')}`;
+
+// ---- ซับ/ป้าย (ASS · ฟอนต์ไทย Garuda จาก fonts-thai-tlwg) ----
+const MARK = /[\u0E31\u0E34-\u0E3A\u0E47-\u0E4E]/; // สระบน/ล่าง วรรณยุกต์ (ห้ามตัดคำตรงนี้)
+function splitText(t, max = 26) {
+  t = String(t).trim(); if ([...t].length <= max) return [t];
+  const mid = Math.floor(t.length / 2); let cut = -1;
+  for (let d = 0; d < mid; d++) { if (t[mid + d] === ' ') { cut = mid + d; break; } if (t[mid - d] === ' ') { cut = mid - d; break; } }
+  if (cut < 0) { cut = mid; while (cut < t.length - 1 && MARK.test(t[cut])) cut++; }
+  return [...splitText(t.slice(0, cut), max), ...splitText(t.slice(cut), max)].map((x) => x.trim()).filter(Boolean);
+}
+const assT = (s) => { s = Math.max(0, s); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60; return `${h}:${String(m).padStart(2, '0')}:${x.toFixed(2).padStart(5, '0')}`; };
+const assTxt = (s) => String(s).replace(/[{}\\]/g, '').replace(/\n/g, '\\N');
+function assOf({ dur, cues = [], title, price, cta = 'ลิงก์สั่งซื้ออยู่ในตะกร้า' }) {
+  const ev = (st, a, b, t) => `Dialogue: 0,${assT(a)},${assT(b)},${st},,0,0,0,,${assTxt(t)}`;
+  const tag = [clean(title, 34), price ? baht(price) : ''].filter(Boolean).join('  ');
+  const ctaAt = Math.max(0, dur - 3);
+  return `[Script Info]
+ScriptType: v4.00+
+PlayResX: ${W}
+PlayResY: ${H}
+WrapStyle: 0
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Sub,Garuda,46,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,3.2,0,2,40,40,170,1
+Style: Tag,Garuda,34,&H00FFFFFF,&H00FFFFFF,&H002A2AE0,&H002A2AE0,1,0,0,0,100,100,0,0,3,10,0,8,40,40,70,1
+Style: Ai,Garuda,22,&H40FFFFFF,&H40FFFFFF,&H80000000,&H80000000,0,0,0,0,100,100,0,0,1,1.5,0,9,24,24,24,1
+Style: Cta,Garuda,44,&H0000E5FF,&H0000E5FF,&H00000000,&H90000000,1,0,0,0,100,100,0,0,3,14,0,2,40,40,330,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+${[tag && ev('Tag', 0, dur, tag), ev('Ai', 0, dur, 'สร้างด้วย AI'), ...cues.map((c) => ev('Sub', c.a, c.b, c.t)), ev('Cta', ctaAt, dur, cta)].filter(Boolean).join('\n')}
+`;
+}
+
+export function registerPromo(app, { q, auth, wrap, log, DATA_DIR, drama, comfy, notify = null, link = '' }) {
+  const ROOT = path.join(DATA_DIR, 'promo'); const ITEMS = path.join(ROOT, 'items'); const TSRC = path.join(DATA_DIR, 'trend', 'src');
+  fs.mkdirSync(ITEMS, { recursive: true });
+  const admin = (fn) => wrap(async (req, res) => { if (!(await comfy.isAdmin(req.uid))) return res.status(403).json({ error: 'เมนูนี้เปิดให้เฉพาะแอดมิน' }); return fn(req, res); });
+  const itemF = (id) => (/^[\w-]{6,30}$/.test(id || '') ? path.join(ITEMS, `${id}.json`) : null);
+  const getItem = (uid, id) => { const f = itemF(id); const it = f && readJ(f); return it && it.uid === Number(uid) ? it : null; };
+  const saveItem = (it) => writeJ(itemF(it.id), it);
+  const dirOf = (it) => path.join(ROOT, it.id);
+  const fail = (it, msg) => { it.status = 'error'; it.err = clean(msg, 300); saveItem(it); notify?.(it.uid, `❌ ตัวละครขายของไม่สำเร็จ: ${it.title}\n${it.err}${link ? `\n${link}` : ''}`).catch(() => {}); };
+
+  // ภาพตัวละคร: พูด = ภาพต้นแบบ/หน้าตรง · เต้น/แทนคน = ภาพเต็มตัวก่อน
+  const charOf = (uid, slug, mode) => {
+    const m = (drama?.charList?.(uid) || []).find((x) => x.slug === slug); if (!m) return null;
+    const P = m.poses || []; const full = P.find((p) => p.frame === 'full' && p.view === 'front') || P.find((p) => p.frame === 'full');
+    const main = P.find((p) => p.id === m.main) || P.find((p) => p.view === 'front') || P[0];
+    const pick = mode === 'talk' ? main : (full || main); const f = pick && drama.poseFor(uid, slug, pick.id);
+    return f ? { file: f.file, fname: f.name, sub: f.sub, slug, name: m.name || slug, full: pick.frame === 'full', voice: /^[\w-]{6,60}$/.test(m.profile?.voiceId || '') ? m.profile.voiceId : '', outfit: clean(m.profile?.outfitEn, 300), speech: clean(m.profile?.speech, 200), traits: clean(m.profile?.traits, 200) } : null;
+  };
+  async function propOf(uid, slug) {
+    const r = (await q("SELECT title, data FROM prompt_items WHERE user_id=$1 AND kind='prop' AND data->>'slug'=$2 ORDER BY id DESC LIMIT 1", [uid, slug])).rows[0]; if (!r) return null;
+    const d = (typeof r.data === 'string' ? JSON.parse(r.data || '{}') : r.data) || {}; const img = drama?.propFor?.(uid, slug, ''); if (!img) return null;
+    const links = d.links || {}; const lk = links.shopee || Object.values(links).find((x) => /^https:\/\//.test(x || '')) || '';
+    return { slug, title: clean(r.title, 120), pitch: clean(d.pitch, 400), uses: Array.isArray(d.uses) ? d.uses : [], link: lk, price: Number(d.aff?.price) || 0, rate: Number(d.aff?.rate) || 0, img };
+  }
+  const srcMeta = (uid, id) => { const m = /^[\w-]{6,30}$/.test(id || '') && readJ(path.join(TSRC, `${id}.json`)); return m && Number(m.uid) === Number(uid) ? m : null; };
+
+  app.get('/api/promo/setup', auth, admin(async (req, res) => {
+    const roles = Object.fromEntries(Object.entries(ROLE).map(([m, r]) => { const w = comfy.role(r); return [m, w ? { name: w.name, cap: m === 'talk' ? 0 : capOf(m === 'dance' ? 'dance' : 'replace', w) } : null]; }));
+    const chars = (drama?.charList?.(req.uid) || []).map((m) => { const P = m.poses || []; const im = P.find((p) => p.id === m.main) || P.find((p) => p.frame === 'full') || P[0];
+      return { slug: m.slug, name: m.name || m.slug, full: P.some((p) => p.frame === 'full'), voice: /^[\w-]{6,60}$/.test(m.profile?.voiceId || ''), voiceName: clean(m.profile?.voiceName, 80), img: im ? `api/drama/chars/${m.slug}/${im.id}` : '' }; }).filter((c) => c.img);
+    const locs = (drama?.locList?.(req.uid) || []).filter((m) => m.imgs?.length).map((m) => { const im = m.imgs.find((x) => x.id === m.main) || m.imgs[0]; return { slug: m.slug, name: m.name || m.slug, img: `api/drama/locs/${m.slug}/${im.id}?v=${im.at}` }; });
+    res.json({ modes: MODES, roles, chars, locs, tones: TONES, image: true, el: !!process.env.ELEVENLABS_API_KEY });
+  }));
+
+  // ---- สั่งงาน ----
+  app.post('/api/promo', auth, admin(async (req, res) => {
+    const b = req.body || {}; const mode = MODES[b.mode] ? b.mode : '';
+    if (!mode) return res.status(400).json({ error: 'เลือกแบบงาน' });
+    const w = comfy.role(ROLE[mode]); if (!w) return res.status(400).json({ error: `ยังไม่ได้ตั้ง workflow "${mode === 'talk' ? 'คลิปพูด' : MODES[mode]}" ในหน้า ComfyUI` });
+    const slugs = [...new Set((Array.isArray(b.chars) ? b.chars : []).map((x) => clean(x, 20)).filter(Boolean))].slice(0, mode === 'replace' ? 1 : 2);
+    if (!slugs.length) return res.status(400).json({ error: 'เลือกตัวละครอย่างน้อย 1 ตัว' });
+    const chars = slugs.map((s) => charOf(req.uid, s, mode)); if (chars.some((x) => !x)) return res.status(400).json({ error: 'ตัวละครที่เลือกยังไม่มีภาพในคลัง' });
+    const prop = await propOf(req.uid, clean(b.prop, 40)); if (!prop) return res.status(400).json({ error: 'เลือกสินค้าที่มีภาพในคลัง 📦' });
+    const loc = b.loc ? drama?.locFor?.(req.uid, clean(b.loc, 40), '') : null; if (b.loc && !loc) return res.status(400).json({ error: 'ไม่พบภาพฉากนี้' });
+    const voices = b.voices && typeof b.voices === 'object' ? b.voices : {};
+    if (mode === 'talk') {
+      if (!process.env.ELEVENLABS_API_KEY) return res.status(503).json({ error: 'ยังไม่ได้ตั้งคีย์ ElevenLabs (ใช้ทำเสียงตัวละคร)' });
+      for (const c of chars) { const v = /^[\w-]{6,60}$/.test(String(voices[c.slug] || '')) ? String(voices[c.slug]) : c.voice; if (!v) return res.status(400).json({ error: `${c.name} ยังไม่มีเสียงประจำตัว · เลือกเสียงในฟอร์ม หรือตั้งที่คลังตัวละคร` }); c.voice = v; }
+    }
+    let src = null, start = 0, end = 0, dur = 0;
+    if (mode !== 'talk') {
+      src = srcMeta(req.uid, clean(b.srcId, 30)); if (!src) return res.status(400).json({ error: 'อัปคลิปต้นแบบก่อน' });
+      if (!w.inputs.some((x) => x.kind === 'image') || !w.inputs.some((x) => x.kind === 'video' || x.kind === 'file')) return res.status(400).json({ error: 'workflow นี้ต้องมีช่อง Load Image และ Load Video' });
+      const cap = capOf(mode === 'dance' ? 'dance' : 'replace', w);
+      start = Math.max(0, Math.min(src.dur - 0.5, Number(b.start) || 0)); end = Math.min(src.dur, Number(b.end) || src.dur, start + cap);
+      if (!(end > start + 0.5)) return res.status(400).json({ error: 'ช่วงคลิปสั้นเกินไป' });
+      dur = Math.round((end - start) * 100) / 100;
+    }
+    const id = crypto.randomBytes(6).toString('hex');
+    const it = { id, uid: Number(req.uid), at: Date.now(), mode, status: 'writing', len: [15, 30, 45].includes(Number(b.len)) ? Number(b.len) : 30, tone: TONES[b.tone] ? b.tone : 'fun', note: clean(b.note, 300),
+      chars: chars.map((c) => ({ slug: c.slug, name: c.name, voice: c.voice || '' })), prop: { slug: prop.slug, title: prop.title, link: prop.link, price: prop.price, rate: prop.rate },
+      loc: loc ? clean(b.loc, 40) : '', src: src ? { id: src.id, start, end, dur, audio: !!src.audio } : null, dur,
+      title: clean(b.title, 80) || `${chars.map((c) => c.name).join(' & ')} · ${prop.title.slice(0, 30)}`, keys: [], parts: [], segs: [], lines: [], caption: '', tags: [] };
+    saveItem(it);
+    res.json({ item: view(it) });
+    build(it.id).catch((e) => { const x = readJ(itemF(id)); if (x) fail(x, e.message); log('promo build', id, e.message); });
+  }));
+
+  // ---- ขั้น 1: บท/เสียง (พูด) หรือ ตัดคลิปต้นแบบ (เต้น/แทนคน) → ขั้น 2: ภาพหลัก ----
+  async function build(id) {
+    const it = readJ(itemF(id)); if (!it) return; const d = dirOf(it); fs.mkdirSync(d, { recursive: true });
+    const chars = it.chars.map((c) => ({ ...charOf(it.uid, c.slug, it.mode), voice: c.voice })); if (chars.some((c) => !c.file)) throw new Error('ไม่พบภาพตัวละคร');
+    const prop = await propOf(it.uid, it.prop.slug); if (!prop) throw new Error('ไม่พบสินค้าในคลัง');
+    const duo = chars.length === 2;
+    const facts = `สินค้า: ${prop.title}\nจุดขาย: ${prop.pitch || '-'}\nราคา: ${prop.price ? baht(prop.price) : '-'}${it.note ? `\nสิ่งที่อยากให้พูด/เน้น: ${it.note}` : ''}`;
+    const who = chars.map((c, i) => `${i ? 'B' : 'A'} = ${c.name}${c.traits ? ` (นิสัย: ${c.traits})` : ''}${c.speech ? ` (วิธีพูด: ${c.speech})` : ''}`).join('\n');
+    const rules = 'ห้ามอ้างรักษาโรค ห้ามคำเกินจริง (100%, ดีที่สุดในโลก, เห็นผลทันที) ห้ามพูดถึงเครื่องดื่มแอลกอฮอล์หรือยี่ห้อเหล้าเบียร์ ห้ามใส่ URL ห้ามอีโมจิ';
+    if (it.mode === 'talk') {
+      const chars0 = Math.round(it.len * 11);
+      const o = await geminiJson(`คุณคือครีเอเตอร์ TikTok ไทยที่ทำคลิปรีวิวสินค้า Affiliate ยอดขายดี เขียนบทให้ตัวละครพูดหน้ากล้อง ยาวประมาณ ${it.len} วินาที (รวมประมาณ ${chars0} ตัวอักษร)
+${duo ? `ตัวละคร 2 คนคุยกันสลับกัน (คนละ 1–2 ประโยคต่อครั้ง) เปิดด้วยฮุคจาก A:\n${who}` : `ตัวละครคนเดียวพูดกับคนดู:\n${who}`}
+${facts}
+โทน: ${TONES[it.tone]}
+โครง: ฮุคแรงใน 2 วินาทีแรก → จุดเด่นที่เห็นภาพ 2–3 ข้อ → ราคา/ความคุ้ม → ชวนกดลิงก์ในตะกร้า
+กฎ: ภาษาพูดไทยธรรมชาติ ประโยคสั้น พูดเป็นตัวละครตามนิสัย · ${rules}
+ตอบเป็น JSON เท่านั้น: {"lines":[{"who":"A","text":"..."}],"caption":"แคปชั่นโพสต์ 1–3 บรรทัด ปิดท้ายด้วย {LINK}","hashtags":["5-7 แท็กภาษาไทย/อังกฤษ ขึ้นต้นด้วย #"],"scene":"ถ้าไม่มีฉาก: บรรยายฉากที่เข้ากับสินค้า เป็นภาษาอังกฤษ 1 ประโยค","hold":"ท่าถือ/ใช้สินค้าตอนรีวิว ภาษาอังกฤษ 1 ประโยค"}`);
+      let lines = (Array.isArray(o.lines) ? o.lines : []).map((l) => ({ who: duo && /^b$/i.test(String(l?.who || '').trim()) ? 1 : 0, text: clean(String(l?.text || '').replace(/[\u{1F000}-\u{1FFFF}☀-➿*#"[\]{}()]/gu, '').replace(/https?:\/\/\S+/g, ''), 200) })).filter((l) => l.text).slice(0, 24);
+      if (!lines.length) throw new Error('AI เขียนบทไม่สำเร็จ ลองใหม่');
+      // เสียงทีละประโยค (ElevenLabs เสียงประจำตัว) → ได้เวลาแต่ละประโยค ใช้ทำซับ
+      for (const [i, l] of lines.entries()) {
+        const r = await elTts(chars[l.who].voice, l.text, { settings: { stability: 0.4, similarity_boost: 0.8, style: 0.35, speed: 1.05 } });
+        if (!r?.res?.ok) throw new Error(`ทำเสียง ${chars[l.who].name} ไม่สำเร็จ (${r?.res?.status || '-'}) ${clean(r?.msg, 120)}`);
+        const mp3 = path.join(d, `l${i}.mp3`); fs.writeFileSync(mp3, Buffer.from(await r.res.arrayBuffer()));
+        const wav = path.join(d, `l${i}.wav`); await ff(['-i', mp3, '-af', 'silenceremove=start_periods=1:start_threshold=-45dB,areverse,silenceremove=start_periods=1:start_threshold=-45dB,areverse', '-ac', '1', '-ar', '44100', wav]);
+        l.f = `l${i}.wav`; l.d = Math.round((await secsOf(wav)) * 1000) / 1000;
+      }
+      // ช่วงคลิปพูด: ประโยคติดกันของคนเดียวกัน รวมไม่เกิน 13 วิ
+      const segs = [];
+      for (const [i, l] of lines.entries()) { const s = segs[segs.length - 1]; const add = l.d + GAP; if (s && s.who === l.who && s.d + add <= SEG_MAX) { s.lines.push(i); s.d += add; } else segs.push({ who: l.who, lines: [i], d: l.d }); }
+      for (const [k, s] of segs.entries()) {
+        const list = path.join(d, `s${k}.txt`); const sil = path.join(d, 'gap.wav'); const tail = path.join(d, 'tail.wav');
+        if (!fs.existsSync(sil)) { await ff(['-f', 'lavfi', '-i', `anullsrc=r=44100:cl=mono`, '-t', String(GAP), sil]); await ff(['-f', 'lavfi', '-i', `anullsrc=r=44100:cl=mono`, '-t', String(TAIL), tail]); }
+        fs.writeFileSync(list, [...s.lines.flatMap((i, n) => [`file '${path.join(d, lines[i].f)}'`, ...(n < s.lines.length - 1 ? [`file '${sil}'`] : [])]), `file '${tail}'`].join('\n'));
+        s.f = `s${k}.wav`; await ff(['-f', 'concat', '-safe', '0', '-i', list, '-c:a', 'pcm_s16le', path.join(d, s.f)]);
+        s.d = Math.round((await secsOf(path.join(d, s.f))) * 1000) / 1000;
+      }
+      it.lines = lines; it.segs = segs; it.dur = Math.round(segs.reduce((a, s) => a + s.d, 0) * 100) / 100;
+      it.scene = clean(o.scene, 300); it.hold = clean(o.hold, 300); it.caption = clean(o.caption, 600); it.tags = (Array.isArray(o.hashtags) ? o.hashtags : []).map((x) => clean(x, 40)).filter((x) => /^#\S/.test(x)).slice(0, 7);
+    } else {
+      const w = comfy.role(ROLE[it.mode]); if (!w) throw new Error('workflow ถูกนำออกจากหน้า ComfyUI');
+      const cut = path.join(d, 'cut.mp4');
+      await ff(['-ss', String(it.src.start), '-i', path.join(TSRC, `${it.src.id}.mp4`), '-t', String(it.src.dur), '-r', String(fpsOf(w.api)), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', ...(it.src.audio ? AENC : ['-an']), cut]);
+      const o = await geminiJson(`เขียนแคปชั่นโพสต์ TikTok ภาษาไทยสำหรับคลิปที่ ${chars.map((c) => c.name).join(' กับ ')} ${it.mode === 'dance' ? 'เต้นตามเทรนด์พร้อมถือสินค้า' : 'รีวิว/ใช้สินค้า'}\n${facts}\nกฎ: ${rules}\nตอบ JSON: {"caption":"1–3 บรรทัด ปิดท้ายด้วย {LINK}","hashtags":["5-7 แท็ก ขึ้นต้นด้วย #"],"scene":"ถ้าไม่มีฉาก: ฉากที่เข้ากับสินค้า ภาษาอังกฤษ 1 ประโยค","hold":"ท่าถือสินค้า ภาษาอังกฤษ 1 ประโยค"}`).catch(() => ({}));
+      it.scene = clean(o.scene, 300); it.hold = clean(o.hold, 300); it.caption = clean(o.caption, 600) || `${prop.title} ${prop.price ? baht(prop.price) : ''}\n{LINK}`; it.tags = (Array.isArray(o.hashtags) ? o.hashtags : []).map((x) => clean(x, 40)).filter((x) => /^#\S/.test(x)).slice(0, 7);
+    }
+    saveItem(it);
+    await sendKeys(it, chars, prop);
+  }
+
+  // ภาพหลัก: ตัวละคร (image1) ถือสินค้า (image2) ในฉาก (image3) · 2 ตัว = คนละภาพ (ตัดสลับคนพูด)
+  async function sendKeys(it, chars, prop) {
+    const loc = it.loc ? drama?.locFor?.(it.uid, it.loc, '') : null;
+    const day = new Date().toISOString().slice(2, 10).replace(/-/g, '');
+    it.keys = []; it.status = 'keys';
+    for (const [k, c] of chars.entries()) {
+      const pImg = { path: prop.img.file, as: prop.img.name, sub: prop.img.sub };
+      const lImg = loc ? { path: loc.file, as: loc.name, sub: loc.sub } : null;
+      const uploads = [{ path: c.file, as: c.fname || path.basename(c.file), sub: c.sub }, pImg, ...(lImg ? [lImg] : [])];
+      const names = uploads.map((u) => `${u.sub}/${u.as}`);
+      const talk = it.mode === 'talk';
+      const text = [
+        `The person from image1 (${c.name}): exact same face, hairstyle, body and outfit from image1${c.outfit ? ` (${c.outfit})` : ''}.`,
+        `The product from image2: keep its exact shape, colors, materials, labels and real-life size.`,
+        talk ? `${it.hold || 'Holding the product up near the chest with one hand, presenting it to the camera'}, looking straight into the camera with a friendly confident smile, mouth closed, like a TikTok product review.`
+          : `${it.hold || 'Holding the product naturally in one hand'}, standing, full body visible from head to feet, arms relaxed and free, facing the camera.`,
+        lImg ? `Inside the location from image3: keep its decor, materials and lighting.` : `Background: ${it.scene || 'a clean bright modern setting that suits the product'}.`,
+        `${talk ? 'Medium shot from the waist up, the product clearly visible in frame.' : 'Full body shot, plenty of space around the person.'} Exactly 1 person, no other people. Photorealistic, natural light, vertical 9:16, no text, no logos, no watermark.`,
+      ].join('\n');
+      const api = qwenGraph({ prompt: text, refs: names, ratio: '9:16', batch: 1, seed: Math.floor(Math.random() * 2 ** 48), prefix: `mcrich/img/${day}/promo` });
+      const j = await comfy.submitOrWait({ w: { id: 'imagine', name: '🎨 สร้างภาพ (Qwen Image 2.1)', api, inputs: [] }, uploads,
+        ref: { kind: 'promo', id: it.id, step: 'key', k, prompt: text.slice(0, 4000) }, label: `🛍️ ภาพหลัก · ${c.name} · ${prop.title.slice(0, 24)}`, uid: it.uid });
+      it.keys.push({ job: j.id, char: c.name, status: j.status === 'waiting' ? 'waiting' : 'queued' });
+    }
+    saveItem(it);
+  }
+
+  // ขั้น 3: ภาพหลักครบ → คลิป (พูดทีละช่วง / เต้น / แทนคน)
+  async function sendParts(it) {
+    const w = comfy.role(ROLE[it.mode]); if (!w) throw new Error(`ยังไม่ได้ตั้ง workflow "${it.mode === 'talk' ? 'คลิปพูด' : MODES[it.mode]}"`);
+    const iIn = w.inputs.find((x) => x.kind === 'image'); const aIn = w.inputs.find((x) => x.kind === 'audio'); const vIn = w.inputs.find((x) => x.kind === 'video' || x.kind === 'file');
+    const txt = w.inputs.find((x) => x.kind === 'text' && !/neg/i.test(`${x.input} ${x.title}`));
+    if (!iIn) throw new Error('workflow ไม่มีช่อง Load Image');
+    const d = dirOf(it); it.parts = []; it.status = 'clips';
+    const key = (k) => ({ path: it.keys[k].file, name: `key${path.extname(it.keys[k].file)}`, as: `promo_${it.id}_k${k}${path.extname(it.keys[k].file)}`, sub: 'mcrich/promo' });
+    if (it.mode === 'talk') {
+      if (!aIn) throw new Error('workflow คลิปพูดไม่มีช่อง Load Audio');
+      const prompt = 'Static camera, medium shot. The person talks directly to the camera like a friendly TikTok product reviewer, holding the product and showing it: small natural hand and arm gestures, the product stays in the hand and keeps its shape, head nods and tilts with the words, natural breathing and blinking, expressive face. Photorealistic, realistic lighting.';
+      for (const [i, s] of it.segs.entries()) {
+        const j = await comfy.submitOrWait({ w, values: txt ? { [txt.key]: prompt } : {}, talkSecs: s.d, files: { [iIn.key]: key(s.who), [aIn.key]: { path: path.join(d, s.f), name: 'line.wav', as: `promo_${it.id}_s${i}.wav`, sub: 'mcrich/promo' } },
+          ref: { kind: 'promo', id: it.id, step: 'part', part: i }, label: `🛍️ ${it.chars[s.who].name} พูด ${i + 1}/${it.segs.length} · ${it.prop.title.slice(0, 20)}`, uid: it.uid, prefix: `mcrich/promo/${it.id}_${i}` });
+        it.parts.push({ job: j.id, char: it.chars[s.who].name, status: j.status === 'waiting' ? 'waiting' : 'queued' });
+      }
+    } else {
+      if (!vIn) throw new Error('workflow ไม่มีช่อง Load Video');
+      const prompt = it.mode === 'dance' ? `The person from the reference image dances with the same moves as the video while holding the product, same outfit, same background. ${it.scene || ''}`.trim() : 'The person from the reference image replaces the person in the video, holding the product, same outfit, natural movement.';
+      for (const [k] of it.keys.entries()) {
+        const ww = { ...w, api: fitLen(JSON.parse(JSON.stringify(w.api)), it.src.dur) };
+        const j = await comfy.submitOrWait({ w: ww, values: txt ? { [txt.key]: prompt } : {}, files: { [iIn.key]: key(k), [vIn.key]: { path: path.join(d, 'cut.mp4'), name: 'drive.mp4', as: `promo_${it.id}.mp4`, sub: 'mcrich/promo' } },
+          ref: { kind: 'promo', id: it.id, step: 'part', part: k }, label: `🛍️ ${it.chars[k].name} ${MODES[it.mode]} · ${it.prop.title.slice(0, 20)}`, uid: it.uid, prefix: `mcrich/promo/${it.id}_${k}` });
+        it.parts.push({ job: j.id, char: it.chars[k].name, side: it.keys.length > 1 ? (k ? 'right' : 'left') : '', status: j.status === 'waiting' ? 'waiting' : 'queued' });
+      }
+    }
+    saveItem(it);
+  }
+
+  comfy.onDone(async (j) => {
+    if (j.ref?.kind !== 'promo') return;
+    const f = itemF(j.ref.id); const it = f && readJ(f); if (!it || it.status === 'error' || it.status === 'done') return;
+    const step = j.ref.step; const list = step === 'key' ? it.keys : it.parts; const p = list?.[step === 'key' ? j.ref.k : j.ref.part]; if (!p || p.job !== j.id) return;
+    p.status = j.status;
+    if (j.status === 'error') return fail(it, `${p.char}: ${clean(j.error, 200) || 'งานบน pod ไม่สำเร็จ'}`);
+    const o = (j.outputs || []).find((x) => x.kind === (step === 'key' ? 'image' : 'video'));
+    if (j.status === 'done' && !o) return fail(it, `pod ไม่ได้ส่ง${step === 'key' ? 'ภาพ' : 'วิดีโอ'}กลับมา`);
+    if (o) p.file = comfy.outFile(j, o.f);
+    saveItem(it);
+    try {
+      if (step === 'key' && it.keys.every((x) => x.status === 'done' && x.file)) await sendParts(it);
+      if (step === 'part' && it.parts.every((x) => x.status === 'done' && x.file)) await finish(it.id);
+    } catch (e) { fail(readJ(f) || it, e.message); log('promo step', it.id, e.message); }
+  });
+
+  // ขั้น 4: ประกอบ
+  async function finish(id) {
+    const it = readJ(itemF(id)); if (!it || it.status === 'done') return;
+    it.status = 'making'; saveItem(it);
+    const d = dirOf(it); const vid = path.join(d, 'video.mp4'); const ass = path.join(d, 'over.ass');
+    if (it.mode === 'talk') {
+      const segs = []; const cues = []; let t = 0;
+      for (const [i, s] of it.segs.entries()) {
+        const out = path.join(d, `p${i}.mp4`); await ff(['-i', it.parts[i].file, '-vf', `${FIT(W, H)},${fill(s.d)}`, '-an', ...ENC, out]); segs.push(out);
+        let lt = t; for (const li of s.lines) { const L = it.lines[li]; const pcs = splitText(L.text); const per = L.d / pcs.length; pcs.forEach((x, n) => cues.push({ a: lt + n * per, b: lt + (n + 1) * per, t: x })); lt += L.d + GAP; }
+        t += s.d;
+      }
+      const vl = path.join(d, 'v.txt'); fs.writeFileSync(vl, segs.map((s) => `file '${s}'`).join('\n')); await ff(['-f', 'concat', '-safe', '0', '-i', vl, '-c', 'copy', vid]);
+      const al = path.join(d, 'a.txt'); fs.writeFileSync(al, it.segs.map((s) => `file '${path.join(d, s.f)}'`).join('\n')); const voice = path.join(d, 'voice.wav'); await ff(['-f', 'concat', '-safe', '0', '-i', al, '-c:a', 'pcm_s16le', voice]);
+      fs.writeFileSync(ass, assOf({ dur: t, cues, title: it.prop.title, price: it.prop.price }));
+      await ff(['-i', vid, '-i', voice, '-vf', `ass='${escF(ass)}'`, '-map', '0:v', '-map', '1:a', ...ENC, ...AENC, '-af', 'loudnorm=I=-16:TP=-1.5:LRA=11', '-shortest', path.join(d, 'final.mp4')]);
+      it.dur = Math.round(t * 10) / 10; it.out = { final: true };
+    } else {
+      const dur = it.src.dur;
+      if (it.parts.length > 1) await ff(['-i', it.parts[0].file, '-i', it.parts[1].file, '-filter_complex', `[0:v]${FIT(W / 2, H)},${fill(dur)}[a];[1:v]${FIT(W / 2, H)},${fill(dur)}[b];[a][b]hstack=inputs=2[v]`, '-map', '[v]', '-an', ...ENC, vid]);
+      else await ff(['-i', it.parts[0].file, '-vf', `${FIT(W, H)},${fill(dur)}`, '-an', ...ENC, vid]);
+      fs.writeFileSync(ass, assOf({ dur, title: it.prop.title, price: it.prop.price }));
+      await ff(['-i', vid, '-vf', `ass='${escF(ass)}'`, '-an', ...ENC, path.join(d, 'silent.mp4')]);
+      const cut = path.join(d, 'cut.mp4');
+      if (it.src.audio) await ff(['-i', path.join(d, 'silent.mp4'), '-i', cut, '-map', '0:v', '-map', '1:a', '-c:v', 'copy', ...AENC, '-shortest', '-movflags', '+faststart', path.join(d, 'audio.mp4')]);
+      it.out = { silent: true, audio: !!it.src.audio };
+    }
+    const main = path.join(d, it.out.final ? 'final.mp4' : 'silent.mp4');
+    await ff(['-ss', String(Math.min(1.5, (it.dur || 2) / 2)), '-i', main, '-frames:v', '1', '-vf', 'scale=360:-2', path.join(d, 'thumb.jpg')]).catch(() => {});
+    it.caption = String(it.caption || '').includes('{LINK}') ? it.caption.replace(/\{LINK\}/g, it.prop.link ? `🛒 ${it.prop.link}` : '') : `${it.caption}${it.prop.link ? `\n🛒 ${it.prop.link}` : ''}`;
+    it.caption = `${it.caption.trim()}\n(คลิปนี้สร้างด้วย AI)`; if (!it.tags.includes('#สร้างด้วยAI')) it.tags = [...it.tags, '#สร้างด้วยAI'].slice(0, 8);
+    it.status = 'done'; it.done = Date.now(); saveItem(it);
+    notify?.(it.uid, `🛍️ คลิปพร้อมโพสต์: ${it.title} (${Math.round(it.dur)} วิ)${link ? `\n${link}` : ''}`).catch(() => {});
+  }
+
+  // ---- ดู/จัดการ ----
+  const view = (it) => ({ id: it.id, at: it.at, mode: it.mode, modeLabel: MODES[it.mode], title: it.title, chars: it.chars.map((c) => ({ slug: c.slug, name: c.name })), prop: it.prop, loc: it.loc, dur: it.dur, len: it.len,
+    status: it.status, err: it.err || '', keys: (it.keys || []).map((k, i) => ({ char: k.char, status: k.status, img: k.file ? `api/promo/${it.id}/key/${i}` : '' })), parts: (it.parts || []).map((p) => ({ char: p.char, status: p.status })),
+    lines: (it.lines || []).map((l) => ({ who: it.chars[l.who]?.name || '', text: l.text })), out: it.out || null, caption: it.status === 'done' ? it.caption : '', tags: it.tags || [], planned: it.planned || null,
+    thumb: it.status === 'done' ? `api/promo/${it.id}/file/thumb.jpg` : (it.keys?.[0]?.file ? `api/promo/${it.id}/key/0` : '') });
+  app.get('/api/promo', auth, admin(async (req, res) => {
+    const items = fs.readdirSync(ITEMS).filter((f) => f.endsWith('.json')).map((f) => readJ(path.join(ITEMS, f))).filter((it) => it && it.uid === Number(req.uid)).sort((a, b) => b.at - a.at).slice(0, 60);
+    res.json({ items: items.map(view) });
+  }));
+  app.get('/api/promo/:id/key/:k', auth, admin(async (req, res) => {
+    const it = getItem(req.uid, req.params.id); const k = it?.keys?.[Number(req.params.k)];
+    if (!k?.file || !fs.existsSync(k.file)) return res.status(404).json({ error: 'ยังไม่มีภาพ' }); res.sendFile(k.file);
+  }));
+  app.get('/api/promo/:id/file/:name', auth, admin(async (req, res) => {
+    const it = getItem(req.uid, req.params.id); const nm = String(req.params.name);
+    if (!it || !/^(final|silent|audio)\.mp4$|^thumb\.jpg$/.test(nm)) return res.status(404).json({ error: 'ไม่พบไฟล์' });
+    const f = path.join(dirOf(it), nm); if (!fs.existsSync(f)) return res.status(404).json({ error: 'ยังไม่มีไฟล์' });
+    if (req.query.dl) res.setHeader('content-disposition', `attachment; filename="promo-${it.id}-${nm === 'silent.mp4' ? 'no-music.mp4' : nm}"`);
+    res.sendFile(f);
+  }));
+  app.delete('/api/promo/:id', auth, admin(async (req, res) => {
+    const it = getItem(req.uid, req.params.id); if (!it) return res.status(404).json({ error: 'ไม่พบ' });
+    fs.rmSync(dirOf(it), { recursive: true, force: true }); fs.rmSync(itemF(it.id), { force: true }); res.json({ ok: true });
+  }));
+  // 🔄 ทำภาพหลัก + คลิปใหม่ (บท/เสียงเดิม) · ใช้ตอนภาพไม่สวยหรืองานล้ม
+  app.post('/api/promo/:id/redo', auth, admin(async (req, res) => {
+    const it = getItem(req.uid, req.params.id); if (!it) return res.status(404).json({ error: 'ไม่พบ' });
+    if (['writing', 'making'].includes(it.status)) return res.status(409).json({ error: 'กำลังทำอยู่ รอสักครู่' });
+    it.err = ''; it.out = null; it.planned = null;
+    if (it.mode === 'talk' && !it.segs?.length) { it.status = 'writing'; saveItem(it); res.json({ item: view(it) }); return build(it.id).catch((e) => { const x = readJ(itemF(it.id)); if (x) fail(x, e.message); }); }
+    if (it.mode !== 'talk' && !fs.existsSync(path.join(dirOf(it), 'cut.mp4'))) { it.status = 'writing'; saveItem(it); res.json({ item: view(it) }); return build(it.id).catch((e) => { const x = readJ(itemF(it.id)); if (x) fail(x, e.message); }); }
+    const chars = it.chars.map((c) => ({ ...charOf(it.uid, c.slug, it.mode), voice: c.voice })); const prop = await propOf(it.uid, it.prop.slug);
+    if (chars.some((c) => !c.file) || !prop) return res.status(400).json({ error: 'ไม่พบตัวละครหรือสินค้าในคลังแล้ว' });
+    if (it.caption?.includes('(คลิปนี้สร้างด้วย AI)')) it.caption = it.caption.replace(/\n?🛒 \S+/g, '\n{LINK}').replace(/\n\(คลิปนี้สร้างด้วย AI\)$/, '');
+    try { await sendKeys(it, chars, prop); res.json({ item: view(it) }); } catch (e) { fail(it, e.message); res.status(502).json({ error: e.message }); }
+  }));
+  // ใส่แผนโพสต์
+  app.post('/api/promo/:id/plan', auth, admin(async (req, res) => {
+    const it = getItem(req.uid, req.params.id); if (!it) return res.status(404).json({ error: 'ไม่พบ' });
+    if (it.status !== 'done') return res.status(400).json({ error: 'คลิปยังไม่เสร็จ' });
+    const b = req.body || {}; const PL = ['tiktok', 'fb', 'ig', 'yts', 'shopee', 'thaimart', 'fbgroup', 'lemon8'];
+    const plats = (Array.isArray(b.platforms) ? b.platforms : []).filter((p) => PL.includes(p)); if (!plats.length) return res.status(400).json({ error: 'เลือกแพลตฟอร์ม' });
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(b.date || '') ? b.date : null; const time = /^\d{1,2}:\d{2}$/.test(b.time || '') ? b.time.padStart(5, '0') : '19:00';
+    const when = date ? new Date(`${date}T${time}:00+07:00`) : null;
+    const series = clean(b.series, 80) || 'ตัวละครขายของ'; const ep = clean(it.title, 40) || `promo ${it.id.slice(0, 4)}`;
+    let n = 0; for (const p of plats) n += (await q(`INSERT INTO post_plan(user_id,series,ep,platform,plan_at,note) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT (user_id,series,ep,platform,channel) DO NOTHING`, [req.uid, series, ep, p, when, `ตัวละครขายของ · ${it.prop.title.slice(0, 40)}`])).rowCount;
+    it.planned = { series, ep, at: Date.now(), n }; saveItem(it);
+    res.json({ ok: true, n });
+  }));
+  setInterval(() => { const cut = Date.now() - 30 * 864e5; try { for (const f of fs.readdirSync(ITEMS)) { const it = readJ(path.join(ITEMS, f)); if (it && it.at < cut) { fs.rmSync(path.join(ROOT, it.id), { recursive: true, force: true }); fs.rmSync(path.join(ITEMS, f), { force: true }); } } } catch {} }, 6 * 3600e3).unref();
+  return { finish };
+}

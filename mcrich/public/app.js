@@ -452,7 +452,7 @@ const PS_GROUPS = () => { const A = !!SCV?.admin; return [
   ['make', 'ผลิต', [A && ['board', 'บอร์ดผลิต'], A && ['comfy', 'ComfyUI']]],
   ['write', 'เขียน', [['story', 'เขียนเรื่อง'], ['script', 'บทละคร']]],
   ['lib', 'คลัง', [['char', 'ตัวละคร'], ['scene', 'ฉาก'], A && ['prop', 'สินค้า'], ['lib', 'โฟลเดอร์']]],
-  ['gen', 'สร้าง', [A && ['img', 'สร้างภาพ'], A && ['trend', 'คลิปเทรนด์'], A && ['avatar', 'รีวิวอวตาร']]],
+  ['gen', 'สร้าง', [A && ['img', 'สร้างภาพ'], A && ['promo', 'ตัวละครขายของ'], A && ['trend', 'คลิปเทรนด์'], A && ['avatar', 'รีวิวอวตาร']]],
 ].map(([k, l, it]) => [k, l, it.filter(Boolean)]).filter((g) => g[2].length); };
 const PS_TABS = (cur) => {
   const G = PS_GROUPS(); const g = G.find((x) => x[2].some(([k]) => k === cur)) || G[0];
@@ -2870,6 +2870,106 @@ function drawTrend(keep = false) {
     const body = { platforms: [...app.querySelectorAll(`[data-trpl="${id}"] [aria-pressed="true"]`)].map((x) => x.dataset.p), date: $(`[data-trd="${id}"]`).value, time: $(`[data-trt="${id}"]`).value, series: $(`[data-trse="${id}"]`).value };
     try { const r = await api(`api/trend/${id}/plan`, { method: 'POST', body }); const it = TR.items.find((x) => x.id === id); it.planned = { series: body.series, ep: it.title }; toast(`เพิ่มเข้าแผนโพสต์ ${r.n} รายการ`); re(); } catch (e) { toast(e.message); } });
 }
+// ===== 🛍️ ตัวละครขายของ: ตัวละคร 1–2 ตัว (เรื่องไหนก็ได้) + สินค้าจากคลัง + ฉาก → คลิปพร้อมโพสต์ · สั่งหลายสินค้าทิ้งไว้ได้ (pod ปิด = รอคิว) =====
+let PM = { setup: null, items: [], props: [], mode: 'talk', chars: [], picks: [], loc: '', len: 30, tone: 'fun', note: '', voices: {}, src: null, start: 0, end: 0, busy: false, pf: '', poll: 0 };
+const PM_ST = { writing: 'เขียนบท/ทำเสียง', keys: 'ทำภาพหลัก', clips: 'ทำคลิป', making: 'ประกอบคลิป', done: 'พร้อมโพสต์', error: 'ไม่สำเร็จ' };
+const PM_HINT = { talk: 'AI เขียนบทรีวิวจากข้อมูลสินค้า → เสียงประจำตัวละคร → ภาพตัวละครถือสินค้าในฉาก → คลิปพูดหน้ากล้อง · 2 ตัว = คุยกัน ตัดสลับคนพูด', dance: 'ภาพตัวละครเต็มตัวถือสินค้าในฉาก + คลิปเต้นต้นแบบ → ตัวละครเต้นตามพร้อมสินค้า · 2 ตัว = ซ้าย-ขวา', replace: 'ภาพตัวละครถือสินค้า + คลิปต้นแบบ (คลิปรีวิวที่ถ่ายเอง/คลิปเทรนด์) → เปลี่ยนคนในคลิปเป็นตัวละคร ฉากหลังเดิม · ทีละ 1 ตัว' };
+async function promoView() {
+  await scVoiceInit();
+  if (!SCV?.admin) { app.innerHTML = `${topbar('Studio', 'home')}<main>${PS_TABS('promo')}<section class="card"><b>เฉพาะแอดมิน</b></section></main>${nav('profile')}`; return; }
+  app.innerHTML = `${topbar('Studio', 'home')}<main>${PS_TABS('promo')}${LOAD()}</main>${nav('profile')}`;
+  const [s, l, p] = await Promise.all([api('api/promo/setup'), api('api/promo'), api('api/drama/products')]);
+  PM.setup = s; PM.items = l.items; PM.props = p.items.filter((x) => x.imgs.length);
+  drawPromo(); promoPoll();
+}
+function promoPoll() {
+  clearTimeout(PM.poll);
+  if (!PM.items.some((x) => !['done', 'error'].includes(x.status))) return;
+  PM.poll = setTimeout(async () => { if (!location.hash.includes('tab=promo')) return; try { PM.items = (await api('api/promo')).items; drawPromo(true); } catch {} promoPoll(); }, 10000);
+}
+function drawPromo(keep = false) {
+  if (!location.hash.includes('tab=promo')) return;
+  const S = PM.setup; const r = S.roles[PM.mode]; const talk = PM.mode === 'talk'; const maxC = PM.mode === 'replace' ? 1 : 2;
+  const sec = (v) => `${Math.round(v * 10) / 10} วิ`;
+  const folders = [...new Set(PM.props.map((p) => p.folder).filter(Boolean))]; if (PM.pf && !folders.includes(PM.pf)) PM.pf = '';
+  const props = PM.props.filter((p) => !PM.pf || p.folder === PM.pf);
+  const noVoice = talk ? PM.chars.map((sl) => S.chars.find((c) => c.slug === sl)).filter((c) => c && !c.voice) : [];
+  const ready = r && PM.chars.length && PM.picks.length && (talk ? noVoice.every((c) => PM.voices[c.slug]) : !!PM.src) && !PM.busy;
+  const src = PM.src;
+  const form = `<section class="card" style="gap:10px"><b>1) แบบงาน</b>
+      <div class="chips">${Object.entries(S.modes).map(([k, l]) => `<button type="button" class="chip" data-pmm="${k}" aria-pressed="${PM.mode === k}">${l}${S.roles[k] ? '' : ' ⚠️'}</button>`).join('')}</div>
+      <span class="muted" style="font-size:12px">${PM_HINT[PM.mode]}</span>
+      ${r ? `<span style="font-size:13px">workflow: <b>${esc(r.name)}</b>${r.cap ? ` · ยาวสุด ${sec(r.cap)}` : ''}</span>` : `<span class="cal-warn">ยังไม่ได้ตั้ง workflow "${talk ? 'คลิปพูด' : S.modes[PM.mode]}" · ไปตั้งที่แท็บ ComfyUI</span>`}</section>
+    <section class="card" style="gap:10px"><b>2) ตัวละคร (เลือก ${maxC === 1 ? '1 ตัว' : '1–2 ตัว'})</b>
+      ${S.chars.length ? `<div class="tr-chars">${S.chars.map((c) => `<button type="button" class="tr-ch" data-pmc="${c.slug}" aria-pressed="${PM.chars.includes(c.slug)}"><img src="${c.img}" alt="" loading="lazy"><span>${esc(c.name)}</span>${talk ? (c.voice ? '<small>🎙️ มีเสียง</small>' : '<small>ยังไม่มีเสียง</small>') : (c.full ? '' : '<small>ไม่มีภาพเต็มตัว</small>')}</button>`).join('')}</div>` : '<span class="muted">ยังไม่มีตัวละครในคลัง</span>'}
+      ${noVoice.map((c) => `<label class="f">เสียงของ ${esc(c.name)}<select data-pmv="${c.slug}"><option value="">— เลือกเสียง —</option>${scVoiceList(PM.voices[c.slug]).map((v) => `<option value="${v.id}"${PM.voices[c.slug] === v.id ? ' selected' : ''}>${esc(scVName(v))}</option>`).join('')}</select></label>`).join('')}
+      ${talk && PM.chars.length === 2 ? '<span class="muted" style="font-size:12px">ตัวแรกที่เลือกพูดเปิดก่อน</span>' : ''}</section>
+    <section class="card" style="gap:10px"><b>3) สินค้า <span class="muted" style="font-weight:400;font-size:13px">เลือกได้หลายตัว = 1 คลิปต่อสินค้า (สั่งทิ้งไว้ได้)</span></b>
+      ${folders.length > 1 ? `<div class="chips"><button type="button" class="chip" data-pmf="" aria-pressed="${!PM.pf}">ทั้งหมด</button>${folders.map((f) => `<button type="button" class="chip" data-pmf="${esc(f)}" aria-pressed="${PM.pf === f}">📁 ${esc(f)}</button>`).join('')}</div>` : ''}
+      ${props.length ? `<div class="lp-grid">${props.map((p) => { const m = prMain(p); return `<button type="button" class="lp-it" data-pmp="${esc(p.slug)}" aria-pressed="${PM.picks.includes(p.slug)}"><img src="${m.url}" alt="" loading="lazy"><span>${esc(p.title)}</span>${prAffLine(p)}</button>`; }).join('')}</div>` : '<span class="muted">ยังไม่มีสินค้าที่มีภาพ · <a href="#prompts?tab=prop&imp=1">นำเข้าสินค้า Affiliate</a></span>'}
+      ${PM.picks.length ? `<div class="row between"><span style="font-size:13px">เลือกแล้ว ${PM.picks.length} สินค้า</span><button type="button" class="linkbtn" id="pmclr">ล้าง</button></div>` : ''}</section>
+    <section class="card" style="gap:10px"><b>4) ฉาก <span class="muted" style="font-weight:400;font-size:13px">ไม่บังคับ</span></b>
+      <div class="chips"><button type="button" class="chip" data-pml="" aria-pressed="${!PM.loc}">✨ ให้ AI เลือกฉากที่เข้ากับสินค้า</button>${S.locs.map((l) => `<button type="button" class="chip" data-pml="${esc(l.slug)}" aria-pressed="${PM.loc === l.slug}">🏞️ ${esc(l.name)}</button>`).join('')}</div>
+      ${PM.loc ? (() => { const l = S.locs.find((x) => x.slug === PM.loc); return l ? `<img src="${l.img}" alt="" style="width:96px;border-radius:10px">` : ''; })() : ''}</section>
+    ${talk ? `<section class="card" style="gap:10px"><b>5) บทพูด</b>
+      <div class="chips">${[15, 30, 45].map((n) => `<button type="button" class="chip" data-pmlen="${n}" aria-pressed="${PM.len === n}">${n} วิ</button>`).join('')}</div>
+      <div class="chips">${Object.entries(S.tones).map(([k, l]) => `<button type="button" class="chip" data-pmt="${k}" aria-pressed="${PM.tone === k}">${esc(l)}</button>`).join('')}</div>
+      <label class="f">อยากให้พูด/เน้นอะไร (ไม่บังคับ)<input type="text" id="pmnote" maxlength="300" value="${esc(PM.note)}" placeholder="เช่น เน้นว่าทนมือ ใช้ได้ทุกวัน"></label></section>`
+    : `<section class="card" style="gap:10px"><b>5) คลิปต้นแบบ</b>
+      ${src ? `<div class="row" style="gap:10px;align-items:flex-start"><img src="${src.thumb}" alt="" style="width:84px;border-radius:10px"><div style="display:flex;flex-direction:column;gap:4px;font-size:14px"><span>ยาว ${sec(src.dur)}${src.audio ? ' · มีเสียง' : ''}</span><button type="button" class="linkbtn" id="pmsclr">เปลี่ยนคลิป</button></div></div>
+        <div class="grid2"><label class="f">เริ่มวินาทีที่<input type="number" inputmode="decimal" step="0.1" min="0" id="pms" value="${PM.start}"></label><label class="f">ถึงวินาทีที่<input type="number" inputmode="decimal" step="0.1" min="0" id="pme" value="${PM.end || src.dur}"></label></div>`
+      : `<label class="f">วางลิงก์ TikTok / IG / FB / YouTube<input type="url" id="pmurl" placeholder="https://www.tiktok.com/@.../video/..."></label>
+        <button type="button" class="btn dark sm" id="pmlink" ${PM.busy ? 'disabled' : ''}>${PM.busy === 'link' ? 'กำลังดึงคลิป…' : 'ดึงคลิปจากลิงก์'}</button>
+        <label class="btn sm" style="text-align:center">${PM.busy === 'up' ? 'กำลังอัป…' : '📁 อัปไฟล์คลิป'}<input type="file" id="pmfile" accept="video/*" hidden></label>`}</section>`}
+    <section class="card" style="gap:8px"><button type="button" class="btn" id="pmgo" ${ready ? '' : 'disabled'}>${PM.busy === 'go' ? 'กำลังสั่งงาน…' : `🚀 สั่งทำ ${PM.picks.length > 1 ? `${PM.picks.length} คลิป` : 'คลิป'}`}</button>
+      <span class="muted" style="font-size:12px">pod ปิดอยู่ก็สั่งได้ งานจะรอคิว พอเปิด pod ระบบทำต่อเองจนเสร็จ แล้วแจ้ง LINE · ได้คลิป 9:16 พร้อมซับ ป้ายราคา ป้าย "สร้างด้วย AI" และแคปชั่นที่มีลิงก์ Affiliate</span></section>`;
+  const badge = (it) => `<span class="badge ${it.status === 'done' ? 'b-ok' : it.status === 'error' ? 'b-warn' : 'b-lime'}" style="align-self:flex-start">${PM_ST[it.status] || it.status}${it.status === 'keys' ? ` ${it.keys.filter((k) => k.status === 'done').length}/${it.keys.length}` : it.status === 'clips' ? ` ${it.parts.filter((p) => p.status === 'done').length}/${it.parts.length}` : ''}${[...it.keys, ...it.parts].some((x) => x.status === 'waiting') ? ' · รอเปิด pod' : ''}</span>`;
+  const list = PM.items.length ? PM.items.map((it) => `<article class="card" style="gap:8px"><div class="row" style="gap:10px;align-items:flex-start">${it.thumb ? `<img src="${it.thumb}" alt="" style="width:64px;border-radius:8px">` : ''}
+      <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:3px"><b style="font-size:14px">${esc(it.title)}</b><span class="muted" style="font-size:12px">${esc(it.modeLabel)}${it.dur ? ` · ${Math.round(it.dur)} วิ` : ''} · ${it.chars.map((c) => esc(c.name)).join(' & ')}</span>${badge(it)}</div>
+      <button type="button" class="linkbtn" data-pmdel="${it.id}" aria-label="ลบ ${esc(it.title)}">ลบ</button></div>
+      ${it.err ? `<span class="cal-warn">${esc(it.err)}</span>` : ''}
+      ${it.keys.some((k) => k.img) && it.status !== 'done' ? `<div class="row" style="gap:6px">${it.keys.filter((k) => k.img).map((k) => `<img src="${k.img}" alt="ภาพหลัก ${esc(k.char)}" style="width:72px;border-radius:8px">`).join('')}</div>` : ''}
+      ${it.lines.length ? `<details><summary class="muted" style="font-size:13px">บทพูด ${it.lines.length} ประโยค</summary><ol style="margin:6px 0 0;padding-inline-start:20px;font-size:13px">${it.lines.map((l) => `<li>${it.chars.length > 1 ? `<b>${esc(l.who)}:</b> ` : ''}${esc(l.text)}</li>`).join('')}</ol></details>` : ''}
+      ${it.status === 'done' ? `<video src="api/promo/${it.id}/file/${it.out?.final ? 'final' : it.out?.audio ? 'audio' : 'silent'}.mp4" controls playsinline style="width:100%;max-height:420px;border-radius:12px;background:#000"></video>
+        <div class="row" style="gap:6px;flex-wrap:wrap">${it.out?.final ? `<a class="btn sm" href="api/promo/${it.id}/file/final.mp4?dl=1">⬇️ ดาวน์โหลดคลิป</a>` : `<a class="btn sm" href="api/promo/${it.id}/file/silent.mp4?dl=1">⬇️ ไม่มีเพลง (โพสต์)</a>${it.out?.audio ? `<a class="btn dark sm" href="api/promo/${it.id}/file/audio.mp4?dl=1">⬇️ มีเสียงต้นฉบับ</a>` : ''}`}<button type="button" class="btn dark sm" data-pmcp="${it.id}">📋 แคปชั่น + ลิงก์</button></div>
+        ${it.planned ? `<span class="muted" style="font-size:12px">✅ อยู่ในแผนโพสต์: ${esc(it.planned.series)} · ${esc(it.planned.ep)}</span>` : `<details class="card" style="padding:10px;background:var(--s2)"><summary><b>📅 ใส่แผนโพสต์</b></summary>
+          <div class="chips" data-pmpl="${it.id}">${[['tiktok', 'TikTok'], ['shopee', 'Shopee Video'], ['ig', 'IG Reels'], ['fb', 'FB Reels'], ['fbgroup', 'FB กลุ่ม'], ['thaimart', 'Thaimart']].map(([k, l]) => `<button type="button" class="chip" data-p="${k}" aria-pressed="${['tiktok', 'shopee'].includes(k)}">${l}</button>`).join('')}</div>
+          <div class="grid2"><label class="f">วัน<input type="date" data-pmd="${it.id}" value="${ppToday()}"></label><label class="f">เวลา<input type="time" data-pmtm="${it.id}" value="19:00"></label></div>
+          <button type="button" class="btn sm" data-pmplan="${it.id}">เพิ่มเข้าแผน</button></details>`}` : ''}
+      ${['done', 'error'].includes(it.status) ? `<button type="button" class="linkbtn" data-pmredo="${it.id}" style="align-self:flex-start">🔄 ทำภาพหลักและคลิปใหม่ (บทเดิม)</button>` : ''}</article>`).join('') : '<p class="muted">ยังไม่มีงาน</p>';
+  const y = keep ? window.scrollY : 0;
+  app.innerHTML = `${topbar('Studio', 'home')}<main>${PS_TABS('promo')}<h2>🛍️ ตัวละครขายของ</h2>${form}<h2>งานของฉัน</h2>${list}</main>${nav('profile')}`;
+  if (keep) window.scrollTo(0, y);
+  const re = () => drawPromo(true);
+  const sv = () => { const g = (id) => $(`#${id}`); if (g('pmnote')) PM.note = g('pmnote').value; if (g('pms')) PM.start = Math.max(0, Number(g('pms').value) || 0); if (g('pme')) PM.end = Number(g('pme').value) || 0; };
+  app.querySelectorAll('[data-pmm]').forEach((b) => b.onclick = () => { sv(); PM.mode = b.dataset.pmm; if (PM.mode === 'replace') PM.chars = PM.chars.slice(0, 1); re(); });
+  app.querySelectorAll('[data-pmc]').forEach((b) => b.onclick = () => { sv(); const s = b.dataset.pmc; if (PM.chars.includes(s)) PM.chars = PM.chars.filter((x) => x !== s); else { if (PM.chars.length >= maxC) PM.chars.shift(); PM.chars.push(s); } re(); });
+  app.querySelectorAll('[data-pmv]').forEach((x) => x.onchange = () => { PM.voices[x.dataset.pmv] = x.value; re(); });
+  app.querySelectorAll('[data-pmf]').forEach((b) => b.onclick = () => { sv(); PM.pf = b.dataset.pmf; re(); });
+  app.querySelectorAll('[data-pmp]').forEach((b) => b.onclick = () => { sv(); const s = b.dataset.pmp; PM.picks = PM.picks.includes(s) ? PM.picks.filter((x) => x !== s) : [...PM.picks, s].slice(-10); re(); });
+  const cl = $('#pmclr'); if (cl) cl.onclick = () => { PM.picks = []; re(); };
+  app.querySelectorAll('[data-pml]').forEach((b) => b.onclick = () => { sv(); PM.loc = b.dataset.pml; re(); });
+  app.querySelectorAll('[data-pmlen]').forEach((b) => b.onclick = () => { sv(); PM.len = Number(b.dataset.pmlen); re(); });
+  app.querySelectorAll('[data-pmt]').forEach((b) => b.onclick = () => { sv(); PM.tone = b.dataset.pmt; re(); });
+  const got = (s) => { PM.src = s; PM.start = 0; PM.end = Math.min(s.dur, PM.setup.roles[PM.mode]?.cap || 10); PM.busy = false; re(); };
+  const fi = $('#pmfile'); if (fi) fi.onchange = async () => { const f = fi.files[0]; if (!f) return; PM.busy = 'up'; re(); const fd = new FormData(); fd.append('file', f); try { got(await api('api/trend/source', { method: 'POST', body: fd })); } catch (e) { PM.busy = false; toast(e.message); re(); } };
+  const lk = $('#pmlink'); if (lk) lk.onclick = async () => { const u = $('#pmurl').value.trim(); if (!u) return toast('วางลิงก์ก่อน'); PM.busy = 'link'; re(); try { got(await api('api/trend/source', { method: 'POST', body: { url: u } })); } catch (e) { PM.busy = false; toast(e.message); re(); } };
+  const sc = $('#pmsclr'); if (sc) sc.onclick = () => { PM.src = null; re(); };
+  const go1 = $('#pmgo'); if (go1) go1.onclick = async () => { sv(); PM.busy = 'go'; re(); let ok = 0; const errs = [];
+    for (const slug of PM.picks) {
+      try { const x = await api('api/promo', { method: 'POST', body: { mode: PM.mode, chars: PM.chars, prop: slug, loc: PM.loc, len: PM.len, tone: PM.tone, note: PM.note, voices: PM.voices, srcId: PM.src?.id, start: PM.start, end: PM.end } }); PM.items = [x.item, ...PM.items]; ok++; }
+      catch (e) { errs.push(`${(PM.props.find((p) => p.slug === slug)?.title || slug).slice(0, 24)}: ${e.message}`); }
+    }
+    PM.busy = false; if (ok) PM.picks = [];
+    toast(errs.length ? `สั่งได้ ${ok} · ไม่สำเร็จ ${errs.length}: ${errs[0]}` : `สั่งแล้ว ${ok} คลิป · เสร็จแล้วแจ้ง LINE`); re(); promoPoll(); };
+  app.querySelectorAll('[data-pmdel]').forEach((b) => b.onclick = async () => { if (!confirm('ลบงานนี้?')) return; try { await api(`api/promo/${b.dataset.pmdel}`, { method: 'DELETE' }); PM.items = PM.items.filter((x) => x.id !== b.dataset.pmdel); re(); } catch (e) { toast(e.message); } });
+  app.querySelectorAll('[data-pmredo]').forEach((b) => b.onclick = async () => { try { const x = await api(`api/promo/${b.dataset.pmredo}/redo`, { method: 'POST', body: {} }); PM.items = PM.items.map((i) => (i.id === x.item.id ? x.item : i)); toast('สั่งทำใหม่แล้ว'); re(); promoPoll(); } catch (e) { toast(e.message); } });
+  app.querySelectorAll('[data-pmcp]').forEach((b) => b.onclick = () => { const it = PM.items.find((x) => x.id === b.dataset.pmcp); copyTxt(`${it.caption}\n${it.tags.join(' ')}`); });
+  app.querySelectorAll('[data-pmpl] [data-p]').forEach((b) => b.onclick = () => b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') === 'true' ? 'false' : 'true'));
+  app.querySelectorAll('[data-pmplan]').forEach((b) => b.onclick = async () => { const id = b.dataset.pmplan;
+    const body = { platforms: [...app.querySelectorAll(`[data-pmpl="${id}"] [aria-pressed="true"]`)].map((x) => x.dataset.p), date: $(`[data-pmd="${id}"]`).value, time: $(`[data-pmtm="${id}"]`).value };
+    try { const r = await api(`api/promo/${id}/plan`, { method: 'POST', body }); const it = PM.items.find((x) => x.id === id); it.planned = { series: 'ตัวละครขายของ', ep: it.title }; toast(`เพิ่มเข้าแผนโพสต์ ${r.n} รายการ`); re(); } catch (e) { toast(e.message); } });
+}
 // ===== 🧑 คลังตัวละคร: รายชื่อตัวละครกลาง + โปรไฟล์ (ชุดประจำตัวแบบล็อก · ของติดตัว · นิสัย · วิธีพูด · เป้าหมาย) =====
 const clFilled = (pf) => ({ outfit: !!(pf?.outfit || pf?.outfitEn), persona: !!(pf?.traits || pf?.speech || pf?.goal), props: !!pf?.props?.length });
 function clProfileLink(slug) {
@@ -2946,6 +3046,7 @@ function promptsView(qs) {
   if (PS.tab === 'img') return imgView().catch((e) => toast(e.message));
   if (PS.tab === 'avatar') return avrView().catch((e) => toast(e.message));
   if (PS.tab === 'trend') return trendView().catch((e) => toast(e.message));
+  if (PS.tab === 'promo') return promoView().catch((e) => toast(e.message));
   if (PS.tab === 'prop') return propView(q).catch((e) => toast(e.message));
   if (PS.tab === 'script') return (q.get('id') ? scriptEdit(q.get('id'), q.get('ep'), q.get('sc'), q.get('sub')) : scriptList()).catch((e) => toast(e.message));
   if (PS.tab === 'char' && SCV?.admin) return charLibView(q).catch((e) => toast(e.message));

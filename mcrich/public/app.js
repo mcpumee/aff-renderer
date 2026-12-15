@@ -869,7 +869,8 @@ function stRevHtml(D, B, r) {
         return o ? `<button type="button" class="rv-im" data-rvpick="${L.id}|${j.id}" aria-pressed="${pick?.id === j.id}" ${j.chained ? 'disabled' : ''} aria-label="เลือกภาพนี้ทำคลิป"><img src="api/comfy/out/${j.id}/${o.f}" alt="" loading="lazy">${j.chained ? '<i>ส่งทำคลิปแล้ว</i>' : ''}</button>`
           : `<span class="rv-wait">${act(j) ? (j.status === 'running' ? 'กำลังทำ…' : 'รอคิว') : j.status === 'error' ? 'ไม่สำเร็จ' : '…'}</span>`; }).join('')}</div>
       <div class="rv-acts"><a href="api/comfy/out/${pick?.id || ''}/${(pick?.outputs || []).find((x) => x.kind === 'image')?.f || ''}" target="_blank" rel="noopener" class="btn ghost sm" ${pick ? '' : 'hidden'}>ดูภาพใหญ่</a>
-        <button type="button" class="btn ghost sm" data-rvredo="${B.id}|${L.id}" ${mine.some(act) ? 'disabled' : ''}>🔁 ทำภาพใหม่</button></div></div>` };
+        <button type="button" class="btn ghost sm" data-rvredo="${B.id}|${L.id}" ${mine.some(act) ? 'disabled' : ''}>🔁 ทำภาพใหม่</button>
+        ${sent && !pick ? `<button type="button" class="btn ghost sm" data-rvclip="${L.id}|${sent.id}">${ST_ARM === `rvclip:${L.id}` ? 'กดอีกครั้ง: ทำคลิปใหม่' : '🎙️ ทำคลิปใหม่ด้วยภาพเดิม (หลังแก้เสียง)'}</button>` : ''}</div></div>` };
   });
   const ready = rows.filter((x) => x.pick); const wait = js.some((j) => act(j)); const left = rows.filter((x) => !x.pick && !x.sent).length;
   return `<div class="st-rev"><div class="bd-row"><b>✅ ตรวจภาพช็อตก่อนทำคลิป</b>${wait ? '<span class="bd-tag">กำลังทำภาพ</span>' : ''}</div>
@@ -1025,6 +1026,15 @@ function stDramaBind(keep = () => {}) {
   });
   app.querySelectorAll('[data-rvredo]').forEach((b) => b.onclick = async () => { const [sid, lid] = b.dataset.rvredo.split('|'); b.disabled = true;
     try { await runRev(sid, [lid]); } catch (e) { toast(e.message); } redraw(); stPoll(); });
+  // ทำคลิปพูดบรรทัดเดียวใหม่จากภาพที่ใช้ไปแล้ว (เช่น แก้เสียงพากย์แล้ว) · ไม่ต้องทำภาพใหม่
+  app.querySelectorAll('[data-rvclip]').forEach((b) => b.onclick = async () => {
+    const [lid, jid] = b.dataset.rvclip.split('|'); const k = `rvclip:${lid}`;
+    if (ST_ARM !== k) { ST_ARM = k; redraw(); setTimeout(() => { if (ST_ARM === k) { ST_ARM = ''; if (onBoard()) redraw(); } }, 6000); return; }
+    ST_ARM = ''; b.disabled = true;
+    try { const r = await api('api/comfy/run-sub-clips', { method: 'POST', body: { itemId: ST.drama.id, picks: [{ lineId: lid, job: jid }] } });
+      for (const j of r.jobs) ST_JOBS[j.id] = j; if (ST_JOBS[jid]) ST_JOBS[jid].chained = r.jobs[0]?.id || ST_JOBS[jid].chained;
+      toast(r.jobs.length ? 'ส่งทำคลิปใหม่แล้ว · เสร็จแล้วระบบต่อคลิปฉากย่อยให้ใหม่' : `ไม่สำเร็จ: ${r.errors[0] || ''}`);
+    } catch (e) { toast(e.message); } redraw(); stPoll(); });
   app.querySelectorAll('[data-rvpick]').forEach((b) => b.onclick = () => { const [lid, jid] = b.dataset.rvpick.split('|'); ST_PICK[lid] = jid; redraw(); });
   app.querySelectorAll('[data-rvgo]').forEach((b) => b.onclick = async () => {
     const id = b.dataset.rvgo; const k = `rvgo:${id}`; if (ST_ARM !== k) { ST_ARM = k; redraw(); setTimeout(() => { if (ST_ARM === k) { ST_ARM = ''; if (onBoard()) redraw(); } }, 6000); return; }

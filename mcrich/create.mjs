@@ -202,6 +202,14 @@ export async function gpost(url, body, timeoutMs) {
   throw last;
 }
 // แปลสาเหตุ Gemini ล่มเป็นภาษาคน (ให้แอดมินเห็นในหลังบ้าน/หน้าผลงาน)
+// ปัญหาฝั่งระบบ (เครดิต/คีย์/โควตา Gemini) → บอกผู้ใช้ตรงๆ แทน "อ่านภาพไม่สำเร็จ" ที่ทำให้เข้าใจผิดว่าเป็นที่ภาพ
+export function sysAiErr(e) {
+  const m = String(e?.message || ''), st = e?.status || Number((m.match(/gemini (\d{3})/) || [])[1]) || 0;
+  if (st === 402 || /prepayment|depleted/i.test(m)) return 'ระบบ AI ใช้ไม่ได้ชั่วคราว: เครดิต Gemini หมด (แอดมินเติมเงินที่ aistudio.google.com/projects โปรเจกต์ mc-rich-515413)';
+  if (st === 401 || st === 403 || /API key/i.test(m)) return 'ระบบ AI ใช้ไม่ได้ชั่วคราว: คีย์ Gemini มีปัญหา (แอดมินเช็กคีย์/บัญชีบิล)';
+  if (st === 429 && /quota|exhaust|billing|credit|spend|limit/i.test(m)) return 'ระบบ AI ใช้ไม่ได้ชั่วคราว: โควตา Gemini เต็ม ลองใหม่ภายหลัง';
+  return '';
+}
 export function aiWhy(e) {
   const m = String(e?.message || ''), st = e?.status || Number((m.match(/gemini (\d{3})/) || [])[1]) || 0;
   if (st === 402 || /prepayment|depleted/i.test(m)) return 'เครดิตเติมล่วงหน้าของ Gemini หมด → เติมเงินที่ ai.studio/projects (โปรเจกต์ mc-rich-515413)';
@@ -1337,7 +1345,7 @@ JSON shape:
           generationConfig: { responseMimeType: 'application/json', temperature: write ? 0.7 : 0.3 },
         }, 90000);
         o = JSON.parse(findText(j.candidates?.[0]?.content || j).replace(/^```(json)?|```$/g, '').trim());
-      } catch (e) { SCENE_USE.set(req.uid, { day, n: used }); log('scene analyze fail', String(e.message).slice(0, 160)); return res.status(502).json({ error: write ? 'AI สร้างฉากไม่สำเร็จ ลองใหม่อีกครั้ง' : 'AI อ่านภาพไม่สำเร็จ ลองใหม่ หรือใช้ภาพที่ชัดขึ้น' }); }
+      } catch (e) { SCENE_USE.set(req.uid, { day, n: used }); log('scene analyze fail', String(e.message).slice(0, 160)); return res.status(502).json({ error: sysAiErr(e) || (write ? 'AI สร้างฉากไม่สำเร็จ ลองใหม่อีกครั้ง' : 'AI อ่านภาพไม่สำเร็จ ลองใหม่ หรือใช้ภาพที่ชัดขึ้น') }); }
       const S = (v, n = 1500) => clean(typeof v === 'string' ? v : Array.isArray(v) ? v.join(', ') : v == null ? '' : JSON.stringify(v), n);
       const obj = (v, keys, n) => Object.fromEntries(keys.map((k) => [k, S(v?.[k], n)]));
       // พรอมต์อย่างเดียว (เร็วกว่าเดิมมาก) · โครงผลลัพธ์เหมือนเดิม ช่องที่ไม่ใช้แล้วเว้นว่าง
@@ -1551,7 +1559,7 @@ ${draft ? `ร่างที่ผู้เขียนพิมพ์ไว้
       const en = String(findText(j.candidates?.[0]?.content || j) || '').split('\n').map((x) => x.trim()).filter(Boolean)[0]?.replace(/^["'“”]+|["'“”.]+$/g, '').slice(0, 300) || '';
       if (!en) return res.status(502).json({ error: 'AI ตอบว่างเปล่า ลองใหม่อีกครั้ง' });
       res.json({ text: en });
-    } catch (e) { log('outfit-en fail', String(e.message).slice(0, 160)); res.status(502).json({ error: 'AI ตอบไม่สำเร็จ ลองใหม่อีกครั้ง' }); }
+    } catch (e) { log('outfit-en fail', String(e.message).slice(0, 160)); res.status(502).json({ error: sysAiErr(e) || 'AI ตอบไม่สำเร็จ ลองใหม่อีกครั้ง' }); }
   }));
 
   // ---------- บทละคร: พล็อต → Storyboard (EP/ฉาก/ภาพ/บทพูด) ให้ตรวจก่อนอนุมัติ ----------

@@ -781,3 +781,14 @@ main:has(> .ps-nav) details.card:not([open]) { gap: 0; }
 .lp-k { position: relative; flex: none; }
 .lp-k .btn { position: absolute; right: 4px; bottom: 4px; min-width: 0; padding: 4px 8px; }
 .lp-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+/* ตรวจภาพช็อตก่อนทำคลิป */
+.st-rev { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--line2); border-radius: 12px; background: var(--s2); margin-top: 8px; }
+.rv-row { display: flex; flex-direction: column; gap: 6px; padding-bottom: 10px; border-bottom: 1px solid var(--line2); }
+.rv-t { font-size: 13px; }
+.rv-imgs { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; }
+.rv-im { position: relative; padding: 0; border: 3px solid transparent; border-radius: 10px; background: none; flex: none; cursor: pointer; }
+.rv-im[aria-pressed="true"] { border-color: var(--lime-text); }
+.rv-im img { width: 92px; aspect-ratio: 9 / 16; object-fit: cover; border-radius: 7px; display: block; }
+.rv-im i { position: absolute; left: 4px; right: 4px; bottom: 4px; font-style: normal; font-size: 11px; background: rgba(0,0,0,.65); color: #fff; border-radius: 6px; padding: 2px 4px; }
+.rv-wait { width: 92px; aspect-ratio: 9 / 16; display: grid; place-items: center; border: 1px dashed var(--line2); border-radius: 10px; font-size: 12px; color: var(--muted); flex: none; }
+.rv-acts { display: flex; gap: 8px; flex-wrap: wrap; }

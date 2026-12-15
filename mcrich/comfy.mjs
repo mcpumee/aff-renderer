@@ -386,12 +386,14 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
     if (!at) return res.status(404).json({ error: 'ไม่พบฉากย่อยนี้' });
     const { B } = at;
     if (!B.shots?.ok) return res.status(400).json({ error: 'อนุมัติพรอมต์ช็อตของฉากย่อยนี้ก่อน' });
+    // review = ทำภาพช็อตอย่างเดียว (ยังไม่ทำคลิป) ให้ตรวจตัวละคร/สินค้า/องค์ประกอบก่อน → อนุมัติที่ /run-sub-clips · lineIds = ทำใหม่เฉพาะบางบรรทัด
+    const review = b.review === true; const only = Array.isArray(b.lineIds) && b.lineIds.length ? new Set(b.lineIds.slice(0, 60).map(String)) : null;
     // โหมดเล่าเรื่อง (D.mode = narrate): บรรทัดบรรยายได้ภาพช็อตด้วย → ภาพเคลื่อนไหว (ถ้าตั้ง workflow) แทนคลิปพูด
     const tell = D.mode === 'narrate';
     const isNar = (L) => !L.c || L.c === '_nar';
-    const lines = (B.lines || []).filter((L) => String(L.text || '').trim() && (!isNar(L) || tell));
+    const lines = (B.lines || []).filter((L) => String(L.text || '').trim() && (!isNar(L) || tell) && (!only || only.has(String(L.id))));
     if (!lines.length) return res.status(400).json({ error: tell ? 'ฉากย่อยนี้ยังไม่มีบท' : 'ฉากย่อยนี้ไม่มีบทพูดของตัวละคร' });
-    if (lines.some((L) => !isNar(L)) && !wfGet(cfg().lipsync)) return res.status(400).json({ error: 'ยังไม่ได้เลือก workflow คลิปพูด (ตั้งในหน้า ComfyUI)' });
+    if (!review && lines.some((L) => !isNar(L)) && !wfGet(cfg().lipsync)) return res.status(400).json({ error: 'ยังไม่ได้เลือก workflow คลิปพูด (ตั้งในหน้า ComfyUI)' });
     const loc = B.loc?.slug ? drama?.locFor?.(req.uid, String(B.loc.slug), String(B.loc.id || '')) : null;
     const chars = new Map((drama?.charList?.(req.uid) || []).map((m) => [m.slug, m]));
     const plan = []; const miss = [];
@@ -429,11 +431,33 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
       const code = storyCode(D) ? lineCode(D, at.ei, at.si, at.bi, (B.lines || []).indexOf(x.L), x.slug) : '';
       const api = qwenGraph({ prompt: x.prompt, refs: names, ratio: '9:16', batch: 1, seed, prefix: code ? `${subDir(D, at.ei, at.si, at.bi)}/${code}_shot` : `mcrich/img/${day}/shot` });
       const w = { id: 'imagine', name: '🎨 ภาพช็อต → 🎬 คลิปพูด', api, inputs: [] };
-      const chain = x.nar ? (wfGet(cfg().motion) ? 'motion' : 'nar') : 'talk';
-      if (x.nar) w.name = chain === 'motion' ? '🎨 ภาพช็อต → 🌫️ ภาพเคลื่อนไหว (บรรยาย)' : '🎨 ภาพช็อต (บรรยาย)';
-      jobs.push(await submitOrWait({ w, uploads, ref: { kind: 'imagine', hint: 'shot', prompt: x.prompt.slice(0, 4000), refs: x.refs.map((r) => r.label), ratio: '9:16', count: 1, seed, src: 'run-sub', chain, ctx: { itemId: String(it.id), lineId: x.L.id, slug: x.slug, mood: B.loc?.slug || '', subId: B.id } }, label: `${code || 'shot'} · ภาพช็อต`, uid: req.uid, code }));
+      const next = x.nar ? (wfGet(cfg().motion) ? 'motion' : 'nar') : 'talk'; const chain = review ? 'hold' : next;
+      if (x.nar) w.name = next === 'motion' ? '🎨 ภาพช็อต → 🌫️ ภาพเคลื่อนไหว (บรรยาย)' : '🎨 ภาพช็อต (บรรยาย)';
+      if (review) w.name = '🎨 ภาพช็อต (รอตรวจก่อนทำคลิป)';
+      jobs.push(await submitOrWait({ w, uploads, ref: { kind: 'imagine', hint: 'shot', prompt: x.prompt.slice(0, 4000), refs: x.refs.map((r) => r.label), ratio: '9:16', count: 1, seed, src: 'run-sub', chain, ctx: { itemId: String(it.id), lineId: x.L.id, slug: x.slug, mood: B.loc?.slug || '', subId: B.id, next } }, label: `${code || 'shot'} · ภาพช็อต`, uid: req.uid, code }));
+    }
+    if (review) { // จำภาพที่ลองไว้ในบท (4 ล่าสุด/บรรทัด) ให้เปิดดูได้แม้รายการงานเลื่อนหาย · อ่านบทล่าสุดก่อนเขียน
+      const fresh = (await q('SELECT data FROM prompt_items WHERE id=$1 AND user_id=$2', [it.id, req.uid])).rows[0]?.data;
+      if (fresh) { for (let i = 0; i < plan.length; i++) { const a = locate(fresh, plan[i].L.id); if (a && jobs[i]?.id) a.L.shotTry = [...(Array.isArray(a.L.shotTry) ? a.L.shotTry : []), jobs[i].id].slice(-4); }
+        await q('UPDATE prompt_items SET data=$3 WHERE id=$1 AND user_id=$2', [it.id, req.uid, fresh]); }
     }
     res.json({ jobs: jobs.map(jobView) });
+  }));
+  // ✅ ตรวจภาพช็อตแล้ว → ทำคลิปตามบทจากภาพที่เลือก (บรรทัดละ 1 ภาพ) · picks = [{ lineId, job }]
+  app.post('/api/comfy/run-sub-clips', auth, admin(async (req, res) => {
+    const b = req.body || {}; const picks = (Array.isArray(b.picks) ? b.picks : []).slice(0, 60);
+    if (!picks.length) return res.status(400).json({ error: 'ยังไม่ได้เลือกภาพ' });
+    const out = []; const errs = [];
+    for (const p of picks) {
+      const j = jobGet(String(p?.job || '')); const c = j?.ref?.ctx || {};
+      if (!j || j.uid !== req.uid || c.itemId !== String(b.itemId) || c.lineId !== String(p.lineId) || j.ref?.chain !== 'hold') { errs.push('ภาพไม่ตรงบรรทัด'); continue; }
+      if (j.status !== 'done') { errs.push('ภาพยังไม่เสร็จ'); continue; }
+      const next = ['talk', 'motion', 'nar'].includes(c.next) ? c.next : 'talk';
+      if (next === 'talk' && !wfGet(cfg().lipsync)) return res.status(400).json({ error: 'ยังไม่ได้เลือก workflow คลิปพูด (ตั้งในหน้า ComfyUI)' });
+      try { const t = next === 'talk' ? await chainTalk(j) : next === 'motion' ? await chainMotion(j) : await chainNar(j); j.chained = t.id || '-'; j.chainErr = ''; writeJ(path.join(JOBS, `${j.id}.json`), j); if (t.id) out.push(jobView(jobGet(t.id)) || { id: t.id, status: t.status || 'queued' }); }
+      catch (e) { errs.push(clean(e.message, 120)); }
+    }
+    res.json({ jobs: out, errors: errs });
   }));
   // ภาพช็อตเสร็จ → ส่งคลิปพูดของบรรทัดนั้นต่อ + บันทึก L.clip ลงบท
   async function chainTalk(j) {

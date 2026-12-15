@@ -860,6 +860,7 @@ function stSubHtml(D, S, B, si, bi, code) {
         <button type="button" class="btn ghost sm" data-stuse="${B.id}" ${P?.ok ? '' : 'disabled title="อนุมัติเหตุการณ์ก่อน"'}>ส่งไปหน้าเขียนเรื่อง</button></div></details>
       ${stBridgeHtml(D, B)}
       ${stShotsHtml(D, B, r, true)}
+      ${SCV?.admin && (B.shots || (B.lines || []).some((L) => L.clip)) ? `<button type="button" class="btn ghost sm" data-streset="${B.id}" style="align-self:flex-start">${ST_ARM === `reset:${B.id}` ? 'แตะอีกครั้ง: ล้างภาพ+คลิปของฉากย่อยนี้ (พรอมต์ยังอยู่)' : '🔄 เริ่มฉากย่อยนี้ใหม่ (ล้างภาพ+คลิป)'}</button>` : ''}
       ${stAmbHtml(D, B)}
       ${runs.length ? `<details class="st-shots bd-sec" data-stsec="${B.id}|runs"${stSecOpen(B, 'runs') ? ' open' : ''}><summary class="bd-row"><b>🖥️ งานบน pod (${runs.length})</b>${busy ? '<span class="bd-tag">กำลังทำ</span>' : ''}</summary><div class="st-runs">${runs.map((x) => `<div><span>${esc(x.who)}: ${esc(x.text.slice(0, 26))}</span> <span>ภาพ ${x.shot ? stSt(x.shot) : '—'}</span> <span>คลิป ${x.clip ? `${stSt(x.clip)}${x.clip.status === 'done' && x.clip.outputs?.[0] ? ` <a href="api/comfy/out/${x.clip.id}/${x.clip.outputs[0].f}" target="_blank" rel="noopener">ดู</a>` : ''}` : x.shot?.chainErr ? `ไม่สำเร็จ: ${esc(x.shot.chainErr)}` : '—'}</span></div>`).join('')}</div></details>` : ''}
       <div class="bd-row"><span>คลิปฉากย่อย</span>${stAsmLine(am, `sub-${B.id}`, `${code}-e${p2c(ST.dEp + 1)}-sc${p2c(si + 1)}-sub${p2c(bi + 1)}-full`) || '<span class="muted">ยังไม่ได้ต่อ</span>'}
@@ -1017,6 +1018,11 @@ function stDramaBind(keep = () => {}) {
   });
   app.querySelectorAll('[data-stsp]').forEach((t) => t.onchange = async () => { const [bid, lid] = t.dataset.stsp.split('|'); const x = find(bid); if (!x?.B.shots) return;
     const lines = { ...x.B.shots.lines, [lid]: t.value }; try { await saveShots(bid, { ok: false, lines }); toast('บันทึกพรอมต์แล้ว · ต้องกดอนุมัติใหม่'); } catch (e) { toast(e.message); } redraw(); });
+  // 🔄 เริ่มฉากย่อยใหม่: ล้างคลิป/ภาพที่ลองทุกบรรทัด · พรอมต์กลับเป็นรออนุมัติ (แก้/รวมเฟรม/จัดมุม แล้วอนุมัติ → ทำภาพใหม่)
+  app.querySelectorAll('[data-streset]').forEach((b) => b.onclick = async () => {
+    const id = b.dataset.streset; const k = `reset:${id}`; if (ST_ARM !== k) { ST_ARM = k; redraw(); setTimeout(() => { if (ST_ARM === k) { ST_ARM = ''; if (onBoard()) redraw(); } }, 6000); return; }
+    ST_ARM = ''; try { await put({ reset: { [id]: true } }); const x = find(id); if (x) { for (const L of x.B.lines || []) { delete L.clip; delete L.shotTry; } if (x.B.shots) x.B.shots = { ...x.B.shots, ok: false, at: Date.now() }; if (x.B.bridge) { delete x.B.bridge.shot; delete x.B.bridge.clip; delete x.B.bridge.tries; } ST.sec = { ...(ST.sec || {}), [`${id}|shot`]: true }; }
+      toast('ล้างแล้ว · ตรวจพรอมต์ (รวมเฟรม 🎭 / จัดมุม 🎥 ได้) แล้วกดอนุมัติ → 🎨 ทำภาพช็อต'); } catch (e) { toast(e.message); } redraw(); });
   // 🚶 ช็อตเชื่อมฉาก
   const saveBr = async (bid, v) => { await put({ bridge: { [bid]: v } }); const x = find(bid); if (!x) return; if (!v) { delete x.B.bridge; return; }
     const k = x.B.bridge || {}; const nb = { ...k, ...v }; if (v.img !== undefined && v.img !== k.img) { delete nb.shot; delete nb.clip; } if (v.mo !== undefined && v.mo !== k.mo) delete nb.clip; x.B.bridge = nb; };

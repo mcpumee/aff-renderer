@@ -106,6 +106,8 @@ export function registerPromptLib(app, { q, auth, wrap, onScript }) {
     const bridges = req.body?.bridge && typeof req.body.bridge === 'object' ? req.body.bridge : {};
     // 🎭 เข้าเฟรมรวม: { lineId: true|false } = บรรทัดนี้ + บรรทัดถัดไป ถ่ายเป็นภาพ 2 คนในเฟรมเดียว
     const twos = req.body?.two && typeof req.body.two === 'object' ? req.body.two : {};
+    // 🔄 เริ่มฉากย่อยใหม่: { subId: true } = ล้างคลิป/ภาพที่ลองของทุกบรรทัด + พรอมต์ช็อตกลับเป็นรออนุมัติ (เก็บข้อความพรอมต์ไว้) · ไฟล์งานเดิมไม่ลบ
+    const resets = req.body?.reset && typeof req.body.reset === 'object' ? req.body.reset : {};
     const data = cur.data || {}; let n = 0;
     for (const E of data.eps || []) for (const S of E.scenes || []) for (const B of S.subs || []) {
       if (Object.prototype.hasOwnProperty.call(ambs, B.id)) {
@@ -114,6 +116,7 @@ export function registerPromptLib(app, { q, auth, wrap, onScript }) {
         else { const t = x.text !== undefined ? clean(String(x.text).replace(/[\u0E00-\u0E7F]+/g, ' '), 300) : B.amb?.text || ''; const same = t === (B.amb?.text || '');
           B.amb = { text: t, ...(same && B.amb?.f ? { f: B.amb.f, at: B.amb.at } : {}), lvl: ['low', 'mid', 'high'].includes(x.lvl) ? x.lvl : B.amb?.lvl || 'mid' }; }
       }
+      if (resets[B.id]) { n++; for (const L of B.lines || []) { delete L.clip; delete L.shotTry; } if (B.shots) B.shots = { ...B.shots, ok: false, at: Date.now() }; if (B.bridge) { delete B.bridge.shot; delete B.bridge.clip; delete B.bridge.tries; } }
       if (Object.prototype.hasOwnProperty.call(bridges, B.id)) {
         const x = bridges[B.id]; n++;
         if (!x || typeof x !== 'object') delete B.bridge;

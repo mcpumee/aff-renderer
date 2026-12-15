@@ -396,6 +396,17 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
     if (!review && lines.some((L) => !isNar(L)) && !wfGet(cfg().lipsync)) return res.status(400).json({ error: 'ยังไม่ได้เลือก workflow คลิปพูด (ตั้งในหน้า ComfyUI)' });
     const loc = B.loc?.slug ? drama?.locFor?.(req.uid, String(B.loc.slug), String(B.loc.id || '')) : null;
     const chars = new Map((drama?.charList?.(req.uid) || []).map((m) => [m.slug, m]));
+    // ภาพฉากมุมอื่นของคนพูดคนที่ 2+ · ต้องตรงกับแอป (stLocAlt): ภาพอื่นใน slug เดิม → สถานที่ตระกูลเดียวกัน (ตัด -คำท้าย) เรียงตามชื่อ
+    const talkOrder = [...new Set((B.lines || []).filter((L) => L.c && L.c !== '_nar' && String(L.text || '').trim()).map((L) => L.c))];
+    const fam = (sl) => String(sl).replace(/-[a-z0-9]+$/, '');
+    const locAlt = (L) => {
+      if (!loc) return null; const k = talkOrder.indexOf(L.c); if (k < 1) return { ...loc, label: B.loc.slug };
+      const all = drama?.locList?.(req.uid) || []; const bm = all.find((m) => m.slug === B.loc.slug);
+      const cand = [...(bm?.imgs || []).filter((x) => x.id !== loc.id).map((im) => [bm.slug, im.id]),
+        ...all.filter((m) => m.slug !== B.loc.slug && fam(m.slug) === fam(B.loc.slug) && fam(m.slug) !== m.slug).sort((a, b) => (a.slug < b.slug ? -1 : 1)).map((m) => [m.slug, (m.imgs.find((x) => x.id === m.main) || m.imgs[0])?.id]).filter((x) => x[1])];
+      if (!cand.length) return { ...loc, label: B.loc.slug };
+      const [sl, id] = cand[(k - 1) % cand.length]; const r = drama?.locFor?.(req.uid, sl, id); return r ? { ...r, label: sl } : { ...loc, label: B.loc.slug };
+    };
     const plan = []; const miss = [];
     for (const L of lines) {
       const n = (B.lines || []).indexOf(L) + 1; const prompt = String(B.shots.lines?.[L.id] ?? '').slice(0, 8000);
@@ -419,7 +430,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
       for (const [ps, x] of props) if (!x) miss.push(`บรรทัด ${n}: สินค้า ${ps} ยังไม่มีภาพ`);
       // ภาพมือถือสินค้า (บอกขนาดจริง) ต่อท้ายสินค้าที่ตัวละครใช้ · ลำดับต้องตรงกับแอป (stShotRefs)
       const held = L.prop?.slug && L.prop.use !== 'place' ? drama?.propRole?.(req.uid, String(L.prop.slug), 'hand') : null;
-      const refs = [pose && { ...pose, label: slug }, loc && { ...loc, label: B.loc.slug }, ...props.flatMap(([ps, x]) => [x && { ...x, label: ps }, ps === L.prop?.slug && held && held.id !== x?.id ? { ...held, label: `${ps}-hand` } : null])].filter(Boolean).slice(0, 4);
+      const refs = [pose && { ...pose, label: slug }, locAlt(L), ...props.flatMap(([ps, x]) => [x && { ...x, label: ps }, ps === L.prop?.slug && held && held.id !== x?.id ? { ...held, label: `${ps}-hand` } : null])].filter(Boolean).slice(0, 4);
       plan.push({ L, prompt, slug, refs });
     }
     if (miss.length) return res.status(400).json({ error: `ยังไม่พร้อม: ${miss.slice(0, 6).join(' · ')}${miss.length > 6 ? ` (+${miss.length - 6})` : ''}` });

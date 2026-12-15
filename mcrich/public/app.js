@@ -646,6 +646,15 @@ const stTalk = (B) => (B.lines || []).filter((L) => L.c && L.c !== '_nar' && Str
 // โหมดเล่าเรื่อง (D.mode = narrate): บรรทัดบรรยายได้ภาพช็อต/ภาพเคลื่อนไหวด้วย · ปิดโหมด = แบบเดิม (เฉพาะบทพูดตัวละคร)
 const stIsNar = (L) => !L.c || L.c === '_nar';
 const stVis = (D, B) => (D?.mode === 'narrate' ? (B.lines || []).filter((L) => String(L.text || '').trim()) : stTalk(B));
+// ภาพฉากมุมอื่นของคนพูดคนที่ 2+ (ฉากเดียวกัน): ภาพอื่นใน slug เดิมก่อน แล้วค่อยสถานที่ตระกูลเดียวกัน (เช่น uncle-pub-wide / -corner / -bar) · ต้องตรงกับเซิร์ฟเวอร์ (run-sub locAlt)
+function stLocAlt(B, L) {
+  const base = stLocImg(B); if (!base || stIsNar(L)) return base;
+  const order = [...new Set(stTalk(B).map((x) => x.c))]; const k = order.indexOf(L.c); if (k < 1) return base;
+  const fam = (sl) => sl.replace(/-[a-z0-9]+$/, '');
+  const cand = [...base.m.imgs.filter((x) => x.id !== base.im.id).map((im) => ({ m: base.m, im })),
+    ...(DM.locs || []).filter((m) => m.slug !== base.m.slug && fam(m.slug) === fam(base.m.slug) && fam(m.slug) !== m.slug).sort((a, b) => (a.slug < b.slug ? -1 : 1)).map((m) => ({ m, im: m.imgs.find((x) => x.id === m.main) || m.imgs[0] })).filter((x) => x.im)];
+  return cand.length ? { ...cand[(k - 1) % cand.length], alt: true } : base;
+}
 const stLocImg = (B) => { const m = B.loc && (DM.locs || []).find((x) => x.slug === B.loc.slug); const im = m?.imgs.find((x) => x.id === B.loc.id); return im ? { m, im } : null; };
 const stProp = (slug) => (DM.props || ST_PROPS || []).find((p) => p.slug === slug);
 const stPose = (D, cid) => { const slug = dmCast(D, cid); const ch = DM.chars?.[slug]; const P = ch?.poses || []; return { slug, pose: P.find((p) => p.id === ch?.main) || P.find((p) => p.view === 'front') || P[0] || null }; };
@@ -654,8 +663,8 @@ function stShotRefs(D, B, L) {
   const loc = stLocImg(B);
   // บรรทัดบรรยาย: ตัวละครที่เห็นในภาพ (≤2) + ภาพฉาก · ลำดับต้องตรงกับเซิร์ฟเวอร์ (run-sub)
   if (stIsNar(L)) return [...(L.see || []).slice(0, 2).map((cid) => { const { slug, pose } = stPose(D, cid); return pose && { t: 'pose', slug, url: pose.url }; }), loc && { t: 'loc', slug: loc.m.slug, url: loc.im.url }].filter(Boolean).slice(0, 4);
-  const { slug, pose } = stPose(D, L.c);
-  const refs = [pose && { t: 'pose', slug, url: pose.url }, loc && { t: 'loc', slug: loc.m.slug, url: loc.im.url }];
+  const { slug, pose } = stPose(D, L.c); const la = stLocAlt(B, L);
+  const refs = [pose && { t: 'pose', slug, url: pose.url }, la && { t: 'loc', slug: la.m.slug, url: la.im.url }];
   const ps = [...new Set([L.prop?.slug, B.prop].filter(Boolean))].flatMap((x) => { const p = stProp(x); const m = prMain(p); if (!m) return [];
     const use = L.prop?.slug === x ? L.prop.use : 'place'; const hand = use !== 'place' ? p.imgs.find((im) => im.role === 'hand' && im.id !== m.id) : null;
     return [{ t: 'prop', slug: x, url: m.url, use, title: p.title, sz: prSize(p) }, ...(hand ? [{ t: 'prop', slug: x, id: hand.id, url: hand.url, hand: true, title: p.title }] : [])]; });
@@ -668,20 +677,25 @@ function stAngle(B, L) {
   if (k < 0 || order.length < 2) return null;
   const scale = 'Eye-level camera at seated head height, natural real-life body proportions relative to the table, chairs and room; the person is not standing in the same spot as the other speaker.';
   if (k === 0) return { loc: 'Keep the same location, decor, materials and lighting as image2.', line: `Camera angle A (this character's fixed angle for the whole scene): the person is on the LEFT side of the shared table or space (sitting or standing as the action says), body turned three-quarters to the right, looking toward frame right at their conversation partner just off-camera; the camera is slightly to the right of the partner's position. ${scale}` };
-  if (k === 1) return { loc: 'Use the same location as image2 seen from the opposite direction (reverse angle): same decor, materials and lighting, but showing the other side of the room behind this person.', line: `Camera angle B (reverse shot, this character's fixed angle for the whole scene): the person is on the RIGHT side of the shared table or space, opposite the first speaker (sitting or standing as the action says), body turned three-quarters to the left, looking toward frame left at their conversation partner just off-camera. ${scale}` };
-  return { loc: 'Use the same location as image2 seen from the side, from the end of the table: same decor, materials and lighting.', line: `Camera angle ${String.fromCharCode(65 + Math.min(k, 6))} (side angle, this character's fixed angle for the whole scene): profile three-quarter view from the end of the table, the person looks toward the other people off-camera. ${scale}` };
+  const alt = stLocAlt(B, L)?.alt; const same = 'Keep the same location, decor, materials and lighting as image2.';
+  if (k === 1) return { loc: alt ? same : 'Use the same location as image2 seen from the opposite direction (reverse angle): same decor, materials and lighting, but showing the other side of the room behind this person.', line: `Camera angle B (reverse shot, this character's fixed angle for the whole scene): the person is on the RIGHT side of the shared table or space, opposite the first speaker (sitting or standing as the action says), body turned three-quarters to the left, looking toward frame left at their conversation partner just off-camera. ${scale}` };
+  return { loc: alt ? same : 'Use the same location as image2 seen from the side, from the end of the table: same decor, materials and lighting.', line: `Camera angle ${String.fromCharCode(65 + Math.min(k, 6))} (side angle, this character's fixed angle for the whole scene): profile three-quarter view from the end of the table, the person looks toward the other people off-camera. ${scale}` };
 }
 // ใส่/เปลี่ยนมุมกล้องในพรอมต์เดิม (ไม่ต้องใช้ AI) · ลบบรรทัดมุมเดิมก่อน
+// ภาพสินค้าจากร้านค้ามักมีเส้นบอกขนาด ตัวเลข โลโก้ร้าน → สั่งไม่ให้วาดลงฉาก (เพิ่มบรรทัดเดียว ไม่ซ้ำ)
+const ST_NOTXT = 'Draw the product as a real physical object only: do not copy any text, numbers, measurement lines, arrows, watermarks or shop logos from the product photos.';
+const stNoPropText = (ls) => (ls.some((x) => /from image\d/.test(x) && /\bproduct\b|The .+ from image[3-4]/.test(x)) && !ls.includes(ST_NOTXT) ? [...ls, ST_NOTXT] : ls);
 function stApplyAngle(B, L, text) {
   const a = stAngle(B, L); let ls = String(text || '').split('\n').filter((x) => !/^Camera angle [A-Z]\b/.test(x));
   ls = ls.map((x) => x.replace(' Keep the room, furniture and lighting exactly as in image2.', '').replace(/ Use the same location as image2 seen from[^.]*\./, '').replace(' Keep the same location, decor, materials and lighting as image2.', ''));
-  if (!a) return ls.join('\n');
+  if (!a) return stNoPropText(ls).join('\n');
   // ทิศซ้าย/ขวาที่ AI เขียนในท่าทาง ขัดกับมุมที่ตรึงไว้ → ให้มุมกล้องเป็นตัวกำหนดทิศเพียงที่เดียว
   ls = ls.map((x, n) => (n === 0 || /^(Only one person|The .+ from image\d)/.test(x) ? x : x
     .replace(/\b(off[- ]?(?:screen|camera))\s+(?:to the\s+)?(?:left|right)\b/gi, '$1')
     .replace(/\b(facing|turned|turning|looking|looks|glancing|glances|gazing|gazes)\s+(?:to(?:ward)?\s+)?(?:the\s+)?(?:frame\s+)?(?:left|right)\b/gi, '$1 toward the conversation partner')));
   const i = ls.findIndex((x) => /inside the location from image2/.test(x));
   if (i >= 0) ls[i] = `${ls[i]} ${a.loc}`;
+  ls = stNoPropText(ls);
   const j = ls.findIndex((x) => /^Only one person in the frame/.test(x));
   ls.splice(j >= 0 ? j : Math.min(ls.length, 2), 0, a.line);
   return ls.join('\n');

@@ -766,3 +766,4 @@ main:has(> .ps-nav) h2 { font-size: 16px; }
 .cl-link { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px; border: 1px solid var(--line2); border-radius: 12px; color: inherit; text-decoration: none; }
 .cl-link .muted { font-size: 12.5px; }
 main:has(> .ps-nav) details.card:not([open]) { gap: 0; }
+.ig-poses { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line2); }

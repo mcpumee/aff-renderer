@@ -2055,6 +2055,41 @@ const igFinal = () => igOn().flatMap((c) => (c.prop && IG.angles.some((a) => a.s
   : c.char && IG.angles.some((a) => CPS[a])
   ? [...IG_ANG.map(([k]) => k), ...IG.angleX].filter((a) => IG.angles.includes(a) && CPS[a]).map((a) => ({ text: cpOut({ result: c.text, picks: [a] }), label: `${c.label} · ${igAngLabel(a)}`.slice(0, 80), hint: a, ...(c.ctx ? { ctx: c.ctx } : {}) }))
   : [{ text: c.text, label: c.label, hint: c.hint, ...(c.ctx ? { ctx: c.ctx } : {}) }]));
+// 🧍 ท่าสำเร็จรูปจาก image1 (หน้าเดิม): แตะท่า = เพิ่มการ์ดพรอมต์ให้เอง (แก้ได้ · ยังต้องยืนยันก่อนส่ง)
+const IG_POSES = [
+  ['talk', 'คุยครึ่งตัว', 'medium shot from the waist up, talking naturally, slight hand gesture, looking slightly off-camera'],
+  ['close', 'หน้าใกล้', 'close-up of the face, calm expression, looking at the camera'],
+  ['front', 'เต็มตัวหน้าตรง', 'full body standing straight, facing the camera, arms relaxed'],
+  ['q3', 'สามส่วนสี่', 'three-quarter view facing left, standing, relaxed posture'],
+  ['side', 'ด้านข้าง', 'full body side profile facing right, standing'],
+  ['back', 'ด้านหลัง', 'full body seen from behind, standing'],
+  ['sit', 'นั่ง', 'sitting on a chair, hands resting on knees, looking forward'],
+  ['walk', 'เดิน', 'full body walking toward the camera, mid-stride'],
+  ['phone', 'คุยโทรศัพท์', 'medium shot, holding a phone to the ear, talking'],
+  ['point', 'ชี้', 'medium shot, pointing forward with one hand, serious expression'],
+  ['smile', 'ยิ้ม', 'medium shot, warm genuine smile, arms relaxed'],
+  ['worry', 'กังวล', 'medium shot, worried expression, brows furrowed, hand on the back of the neck'],
+  ['angry', 'โกรธ', 'medium shot, angry expression, jaw clenched'],
+  ['sad', 'เศร้า', 'medium shot, sad expression, eyes looking down'],
+  ['shock', 'ตกใจ', 'medium shot, shocked expression, eyes wide, mouth slightly open'],
+  ['laugh', 'หัวเราะ', 'medium shot, laughing out loud, head tilted back slightly'],
+];
+const igPersonRef = () => { const r = IG.refs[0]; return r && ['pose', 'job', 'up'].includes(r.t) ? r : null; };
+function igPoseText(k) {
+  const p = IG_POSES.find(([x]) => x === k); const r = igPersonRef(); if (!p || !r) return '';
+  const li = IG.refs.findIndex((x, i) => i > 0 && x.t === 'loc');
+  const where = li > 0 ? `In the place from image${li + 1}, matching its lighting and perspective.` : 'Plain neutral background, soft studio lighting.';
+  const outfit = r.t === 'pose' ? dmOutfit(r.slug, 'The person') : '';
+  return [`The same person from image1, keeping the exact face, hair, skin tone and outfit from image1. Now ${p[2]}.`, outfit, where, 'Only one person in the frame. Photorealistic, vertical 9:16.'].filter(Boolean).join(' ');
+}
+function igPoseHtml() {
+  const r = igPersonRef(); if (!r) return '';
+  const who = r.t === 'pose' ? (DM.chars?.[r.slug]?.name || r.slug) : 'คนใน image1';
+  const used = (k) => IG.cards.filter((c) => c.poseKey === k && c.poseRef === (r.url || '')).length;
+  return `<div class="ig-poses"><span class="ig-cap">🧍 ท่าใหม่ของ ${esc(who)} (หน้าเดิมจาก image1) · แตะได้หลายท่า</span>
+    <div class="chips">${IG_POSES.map(([k, l]) => { const n = used(k); return `<button type="button" class="chip" data-igpose="${k}" aria-pressed="${n > 0}">${l}${n > 1 ? ` ×${n}` : ''}</button>`; }).join('')}</div>
+    <span class="muted" style="font-size:12px">แต่ละท่าได้ 1 การ์ดในข้อ 2 · แก้ข้อความได้ก่อนส่ง${r.t === 'job' || r.t === 'up' ? '' : ' · ใช้ภาพเต็มตัวหน้าตรงเป็น image1 หน้าจะนิ่งที่สุด'}</span></div>`;
+}
 function igRefsHtml() {
   const chars = Object.values(DM.chars || {}).filter((c) => c.poses.length);
   const has = (t, slug, id) => IG.refs.some((r) => r.t === t && r.slug === slug && r.id === id);
@@ -2092,7 +2127,7 @@ function drawImg() {
         <div class="row between"><span class="muted" data-len="${c.id}">${c.text.length} ตัวอักษร${c.orig !== undefined && c.text !== c.orig ? ' · แก้แล้ว' : ''}</span>${c.char && IG.angles.some((a) => CPS[a]) ? `<span class="muted">+ มุมภาพตัวละคร (${IG.angles.filter((a) => CPS[a]).length})</span>` : c.prop && IG.angles.some((a) => a.startsWith('p_')) ? `<span class="muted">+ มุมภาพสินค้า (${IG.angles.filter((a) => a.startsWith('p_')).length})</span>` : ''}${c.orig !== undefined ? `<button type="button" class="btn ghost sm" data-undo="${c.id}">↺ คืนค่าเดิม</button>` : ''}</div></div>`).join('') : '<span class="muted">กดเลือกจากข้อ 1 หรือ ✏️ เขียนเอง</span>'}</section>
     <section class="ig-step"><h2><span class="ig-no">3</span>ภาพอ้างอิง <span class="muted">ไม่บังคับ · สูงสุด 4</span></h2>
       <span class="bd-hint">ในพรอมต์เรียกภาพตามลำดับ เช่น "the character from image1 in the room from image2"</span>
-      ${igRefsHtml()}</section>
+      ${igRefsHtml()}${igPoseHtml()}</section>
     <section class="ig-step"><h2><span class="ig-no">4</span>ขนาดและจำนวน</h2>
       <div class="chips">${IG_RATIO.map(([k, l]) => `<button type="button" class="chip" data-ratio="${k}" aria-pressed="${IG.ratio === k}">${l}</button>`).join('')}</div>
       <div class="chips">${[1, 2, 4].map((k) => `<button type="button" class="chip" data-count="${k}" aria-pressed="${IG.count === k}">${k} ภาพ/พรอมต์</button>`).join('')}</div>
@@ -2133,6 +2168,12 @@ function igBind() {
     if (i >= 0) IG.refs.splice(i, 1); else { if (IG.refs.length >= 4) return toast('ภาพอ้างอิงได้สูงสุด 4 ภาพ'); IG.refs.push({ t, slug, id, url: x.querySelector('img').src }); }
     drawImg();
   });
+  q('[data-igpose]').forEach((x) => x.onclick = () => {
+    const k = x.dataset.igpose, r = igPersonRef(); const text = igPoseText(k); if (!text || !r) return;
+    const l = IG_POSES.find(([y]) => y === k)[1]; const who = r.t === 'pose' ? (DM.chars?.[r.slug]?.name || r.slug) : 'image1';
+    IG.cards.push({ id: igId(), on: true, label: `${who} · ท่า${l}`.slice(0, 80), hint: 'pose', text, orig: text, poseKey: k, poseRef: r.url || '' });
+    IG.focus = 'last'; drawImg(); toast(`เพิ่มการ์ด "ท่า${l}" ในข้อ 2 แล้ว`);
+  });
   q('[data-unref]').forEach((x) => x.onclick = () => { const r = IG.refs.splice(Number(x.dataset.unref), 1)[0]; if (r?.t === 'up') URL.revokeObjectURL(r.url); drawImg(); });
   $('#igup')?.addEventListener('change', (e) => { const f = e.target.files[0]; if (!f) return; if (IG.refs.length >= 4) return toast('ภาพอ้างอิงได้สูงสุด 4 ภาพ'); if (f.size > 20e6) return toast('ไฟล์ใหญ่เกิน 20MB'); IG.refs.push({ t: 'up', key: igId(), file: f, url: URL.createObjectURL(f) }); drawImg(); });
   q('[data-ratio]').forEach((x) => x.onclick = () => { IG.ratio = x.dataset.ratio; drawImg(); });
@@ -2153,9 +2194,7 @@ function igBindJobs() {
     // ภาพนี้เป็น image1 · เก็บภาพฉาก (ถ้ามี) ไว้ต่อท้าย · การ์ดเดิมปิดไว้ไม่ส่ง
     IG.refs = [{ t: 'job', job: jid, f, url: `api/comfy/out/${jid}/${f}` }, ...IG.refs.filter((r) => r.t === 'loc').slice(0, 3)];
     IG.cards.forEach((c) => { c.on = false; });
-    const text = 'The same person from image1, keeping the exact face, hair, glasses, skin tone and outfit from image1. Now [describe the new pose / angle / expression here]. Plain neutral background, soft studio lighting. Photorealistic, vertical 9:16.';
-    IG.cards.push({ id: igId(), on: true, label: `ท่าใหม่จาก: ${j.label}`.slice(0, 80), hint: j.ref?.hint || 'pose', text, orig: text, ...(j.ref?.ctx ? { ctx: j.ref.ctx } : {}) });
-    IG.focus = 'last'; drawImg(); toast('ตั้งภาพนี้เป็น image1 แล้ว · แก้ข้อความในวงเล็บ [ ] เป็นท่าที่ต้องการ');
+    drawImg(); setTimeout(() => app.querySelector('.ig-poses')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50); toast('ตั้งภาพนี้เป็น image1 แล้ว · แตะท่าที่ต้องการในข้อ 3');
   });
   app.querySelectorAll('[data-reuse]').forEach((b) => b.onclick = () => { const j = IG.jobs.find((x) => x.id === b.dataset.reuse); if (!j?.ref?.prompt) return; IG.cards.push({ id: igId(), on: true, label: `${j.label} (อีกครั้ง)`, hint: j.ref.hint, text: j.ref.prompt, orig: j.ref.prompt }); drawImg(); toast('เพิ่มพรอมต์ในข้อ 2 แล้ว'); });
 }

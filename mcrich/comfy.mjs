@@ -450,7 +450,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
     const out = []; const errs = [];
     for (const p of picks) {
       const j = jobGet(String(p?.job || '')); const c = j?.ref?.ctx || {};
-      if (!j || j.uid !== req.uid || c.itemId !== String(b.itemId) || c.lineId !== String(p.lineId) || j.ref?.chain !== 'hold') { errs.push('ภาพไม่ตรงบรรทัด'); continue; }
+      if (!j || Number(j.uid) !== Number(req.uid) || c.itemId !== String(b.itemId) || c.lineId !== String(p.lineId) || j.ref?.chain !== 'hold') { errs.push('ภาพไม่ตรงบรรทัด'); continue; }
       if (j.status !== 'done') { errs.push('ภาพยังไม่เสร็จ'); continue; }
       const next = ['talk', 'motion', 'nar'].includes(c.next) ? c.next : 'talk';
       if (next === 'talk' && !wfGet(cfg().lipsync)) return res.status(400).json({ error: 'ยังไม่ได้เลือก workflow คลิปพูด (ตั้งในหน้า ComfyUI)' });

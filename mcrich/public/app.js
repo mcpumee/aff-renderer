@@ -655,6 +655,13 @@ function stLocAlt(B, L) {
     ...(DM.locs || []).filter((m) => m.slug !== base.m.slug && fam(m.slug) === fam(base.m.slug) && fam(m.slug) !== m.slug).sort((a, b) => (a.slug < b.slug ? -1 : 1)).map((m) => ({ m, im: m.imgs.find((x) => x.id === m.main) || m.imgs[0] })).filter((x) => x.im)];
   return cand.length ? { ...cand[(k - 1) % cand.length], alt: true } : base;
 }
+// เตือน (ไม่บล็อก): ฉากย่อยมีคนพูด 2+ แต่สถานที่มีภาพมุมเดียว → คนที่สองจะได้ฉากหลังเดิม
+function stLocWarn(B) {
+  const ids = [...new Set(stTalk(B).map((x) => x.c))]; if (ids.length < 2 || !stLocImg(B)) return '';
+  const L2 = stTalk(B).find((x) => x.c === ids[1]); if (stLocAlt(B, L2)?.alt) return '';
+  const sl = B.loc.slug; const fam = sl.includes('-') ? sl.replace(/-[a-z0-9]+$/, '') : sl;
+  return `<span class="bd-hint" style="color:var(--warn)">⚠️ ฉาก ${esc(sl)} มีภาพมุมเดียว · คนพูดคนที่สองจะได้ฉากหลังเดิม → เพิ่มภาพอีกมุมใน ${esc(sl)} หรือสร้างฉากชื่อ ${esc(fam)}-xxx (เช่น ${esc(fam)}-table) ด้วย 🏞️ ฉากจากบท</span>`;
+}
 const stLocImg = (B) => { const m = B.loc && (DM.locs || []).find((x) => x.slug === B.loc.slug); const im = m?.imgs.find((x) => x.id === B.loc.id); return im ? { m, im } : null; };
 const stProp = (slug) => (DM.props || ST_PROPS || []).find((p) => p.slug === slug);
 const stPose = (D, cid) => { const slug = dmCast(D, cid); const ch = DM.chars?.[slug]; const P = ch?.poses || []; return { slug, pose: P.find((p) => p.id === ch?.main) || P.find((p) => p.view === 'front') || P[0] || null }; };
@@ -898,6 +905,7 @@ function stShotsHtml(D, B, r, open) {
         <textarea rows="5" class="ig-ta" data-stsp="${B.id}|${L.id}" style="font-size:12px">${esc(sh.lines?.[L.id] || '')}</textarea>
         ${stIsNar(L) ? `<label class="f" style="font-size:12px">🔉 เสียงเฉพาะจุด (อังกฤษ · MMAudio ทำให้ตรงภาพ)<input type="text" maxlength="160" data-stsfx="${B.id}|${L.id}" value="${esc(L.sfx || '')}" placeholder="เช่น old wooden door creaks open slowly (เว้นว่าง = ไม่มี)"></label>` : ''}</div>`; }).join('') : ''}
     <div class="bd-acts"><button type="button" class="btn ghost sm" data-stwr="${B.id}" ${can && !ST.planBusy ? '' : `disabled title="${can ? '' : 'ต้องมีเหตุการณ์ที่อนุมัติและภาพตัวละครก่อน'}"`}>${sh ? 'เขียนพรอมต์ใหม่ (AI)' : 'เขียนพรอมต์ช็อต (AI)'}</button>${sh && !sh.ok ? `<button type="button" class="btn ghost sm" data-stsok="${B.id}">อนุมัติพรอมต์</button>` : ''}${sh && new Set(stTalk(B).map((x) => x.c)).size > 1 ? `<button type="button" class="btn ghost sm" data-stang="${B.id}">🎥 จัดมุมกล้องแยกตามตัวละคร</button>` : ''}</div>
+    ${stLocWarn(B)}
     ${sh && new Set(stTalk(B).map((x) => x.c)).size > 1 ? '<span class="bd-hint">🎥 คนพูดคนแรก = ฝั่งซ้ายมองขวา · คนที่สอง = มุมกลับ ฝั่งขวามองซ้าย เห็นอีกด้านของห้อง · คนเดิมใช้มุมเดิมทุกบรรทัด · ไม่ใช้ AI · กดแล้วต้องอนุมัติใหม่</span>' : ''}</details>`;
 }
 function stDramaBind(keep = () => {}) {
@@ -1395,7 +1403,7 @@ function scBindHead() {
 // ===== 🏞️ ฉากจากบท: AI อ่านบท → เสนอสถานที่/มุมที่ต้องมีภาพฉาก → ตรวจ/แก้ → อนุมัติ = ส่งเข้า ComfyUI + เก็บเข้าคลังฉากเอง =====
 // ฉากย่อยได้ "แนะนำ" (locWant) ไว้ · พี่ยังเลือกภาพฉากอื่นในคลังได้เสมอ (ช่องภาพฉากใน 🎨 สไตล์ฉาก)
 const LP = { busy: false, open: false, count: 2, jobs: {} };
-const LP_STYLE = 'Empty location plate, no people, no text, no logos. Photorealistic cinematic still for a Thai drama, vertical 9:16, natural lens, realistic materials, subtle film grain.';
+const LP_STYLE = 'Empty location plate, absolutely no people anywhere (no blurred or background people, no silhouettes), no text, no logos. Photorealistic cinematic still for a Thai drama, vertical 9:16, natural lens, realistic materials, subtle film grain.';
 function lpSubs(D) { const out = []; (D.eps || []).forEach((e, ei) => (e.scenes || []).forEach((sc, si) => (sc.subs || []).forEach((b, bi) => out.push({ b, sc, label: `EP${ei + 1} · ${sc.title || `ฉาก ${si + 1}`} · ${b.title || `ฉากย่อย ${bi + 1}`}` })))); return out; }
 const lpLib = (slug) => (DM.locs || []).find((m) => m.slug === slug);
 function lpHtml(D) {
@@ -2125,7 +2133,7 @@ function drawPropEdit() {
 // 📦 → 🎨: ภาพต้นแบบของสินค้าเป็น image1 + การ์ดพรอมต์สินค้า (มุมภาพเลือกในข้อ 5)
 function igFromProp(p) {
   const m = prMain(p); if (!m) return toast('สินค้านี้ยังไม่มีภาพ');
-  const text = `The product from image1: ${p.title}. Keep its exact shape, proportions, colors, pattern, logo, text and material from image1. Photorealistic product photo.${prSize(p) ? `\n${prSize(p)}` : ''}`;
+  const text = `The product from image1: ${p.title}. Keep its exact shape, proportions, colors, pattern, material and any brand logo printed on the product itself from image1. Ignore measurement lines, numbers, arrows, captions, watermarks and shop logos drawn around the product in the photo: they are not part of the product. Photorealistic product photo, no text.${prSize(p) ? `\n${prSize(p)}` : ''}`;
   IG.cards = [{ id: igId(), on: true, label: `📦 ${p.title}`, hint: 'prop', text, orig: text, prop: p.slug }];
   IG.refs = [{ t: 'prop', slug: p.slug, id: m.id, url: m.url }];
   IG.angles = IG.angles.filter((a) => !a.startsWith('p_')); IG.angles.push(...(p.src === 'online' ? ['p_clean', 'p_side', 'p_back', 'p_45', 'p_hand'] : ['p_cut', 'p_front', 'p_45']));

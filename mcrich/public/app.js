@@ -652,15 +652,15 @@ function stLocAlt(B, L) {
   const order = [...new Set(stTalk(B).map((x) => x.c))]; const k = order.indexOf(L.c); if (k < 1) return base;
   const fam = (sl) => sl.replace(/-[a-z0-9]+$/, '');
   const cand = [...base.m.imgs.filter((x) => x.id !== base.im.id).map((im) => ({ m: base.m, im })),
-    ...(DM.locs || []).filter((m) => m.slug !== base.m.slug && fam(m.slug) === fam(base.m.slug) && fam(m.slug) !== m.slug).sort((a, b) => (a.slug < b.slug ? -1 : 1)).map((m) => ({ m, im: m.imgs.find((x) => x.id === m.main) || m.imgs[0] })).filter((x) => x.im)];
+    ...(DM.locs || []).filter((m) => m.slug !== base.m.slug && fam(m.slug) === fam(base.m.slug) && fam(m.slug) !== m.slug && fam(m.slug).includes('-')).sort((a, b) => (a.slug < b.slug ? -1 : 1)).map((m) => ({ m, im: m.imgs.find((x) => x.id === m.main) || m.imgs[0] })).filter((x) => x.im)];
   return cand.length ? { ...cand[(k - 1) % cand.length], alt: true } : base;
 }
 // เตือน (ไม่บล็อก): ฉากย่อยมีคนพูด 2+ แต่สถานที่มีภาพมุมเดียว → คนที่สองจะได้ฉากหลังเดิม
 function stLocWarn(B) {
   const ids = [...new Set(stTalk(B).map((x) => x.c))]; if (ids.length < 2 || !stLocImg(B)) return '';
   const L2 = stTalk(B).find((x) => x.c === ids[1]); if (stLocAlt(B, L2)?.alt) return '';
-  const sl = B.loc.slug; const fam = sl.includes('-') ? sl.replace(/-[a-z0-9]+$/, '') : sl;
-  return `<span class="bd-hint" style="color:var(--warn)">⚠️ ฉาก ${esc(sl)} มีภาพมุมเดียว · คนพูดคนที่สองจะได้ฉากหลังเดิม → เพิ่มภาพอีกมุมใน ${esc(sl)} หรือสร้างฉากชื่อ ${esc(fam)}-xxx (เช่น ${esc(fam)}-table) ด้วย 🏞️ ฉากจากบท</span>`;
+  const sl = B.loc.slug;
+  return `<span class="bd-hint" style="color:var(--warn)">⚠️ ฉาก ${esc(sl)} มีภาพมุมเดียว · คนพูดคนที่สองจะได้ฉากหลังเดิม → เพิ่มภาพมุมกลับอีก 1 ภาพในชื่อเดิม ${esc(sl)} (🏞️ ฉากจากบท: เพิ่มฉากเอง ใช้ชื่ออังกฤษเดิม)</span>`;
 }
 const stLocImg = (B) => { const m = B.loc && (DM.locs || []).find((x) => x.slug === B.loc.slug); const im = m?.imgs.find((x) => x.id === B.loc.id); return im ? { m, im } : null; };
 const stProp = (slug) => (DM.props || ST_PROPS || []).find((p) => p.slug === slug);

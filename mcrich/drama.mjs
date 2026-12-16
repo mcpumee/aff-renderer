@@ -194,7 +194,7 @@ export function registerDrama(app, { q, auth, wrap, log, DATA_DIR, drive }) {
     const meta = (uid, slug) => readJ(path.join(sDir(uid, slug), 'meta.json'), null) || { slug, name: '', imgs: [] };
     const save = (uid, m) => writeJ(path.join(sDir(uid, m.slug), 'meta.json'), m);
     const list = (uid) => (fs.existsSync(uDir(uid)) ? fs.readdirSync(uDir(uid)) : []).filter((s) => toSlug(s) === s).map((s) => meta(uid, s)).filter((m) => m.imgs.length || m.name || Object.keys(m.assets || {}).length);
-    const view = (m) => { const names = locNames(m.slug, m.imgs); return { slug: m.slug, name: m.name || '', main: m.imgs.some((x) => x.id === m.main) ? m.main : '', imgs: m.imgs.map((im) => ({ ...im, file: names[im.id], url: `api/drama/${route}/${m.slug}/${im.id}?v=${im.at}` })),
+    const view = (m) => { const names = locNames(m.slug, m.imgs); return { slug: m.slug, name: m.name || '', group: m.group || (dir === 'locs' && /^pop-/.test(m.slug) ? 'ฉาก_นิยม' : ''), main: m.imgs.some((x) => x.id === m.main) ? m.main : '', imgs: m.imgs.map((im) => ({ ...im, file: names[im.id], url: `api/drama/${route}/${m.slug}/${im.id}?v=${im.at}` })),
       assets: Object.fromEntries(Object.entries(m.assets || {}).map(([k, a]) => [k, { ext: a.ext, at: a.at, size: a.size || 0, url: `api/drama/${route}/${m.slug}/asset/${k}?v=${a.at}` }])) }; };
     const file = (uid, slug, im) => path.join(sDir(uid, slug), `${im.id}${im.ext || '.png'}`);
     function forRef(uid, slug, id) {
@@ -262,11 +262,11 @@ export function registerDrama(app, { q, auth, wrap, log, DATA_DIR, drive }) {
       for (const x of (await extra?.(uid)) || []) { const buf = Buffer.from(x.text, 'utf8'); w.set(`${drive}:${x.slug}:${x.name}`, { dir: `${drive}/${x.slug}`, name: x.name, ver: crypto.createHash('md5').update(buf).digest('hex').slice(0, 12), load: () => buf }); }
     };
     // เก็บภาพจากผลงาน ComfyUI เข้าคลังเอง (งานที่ส่งพร้อม "เก็บเข้าคลังฉาก") · กันซ้ำตาม job+f
-    function keepJob(uid, slug, j, f, name = '') {
+    function keepJob(uid, slug, j, f, name = '', group = '') {
       slug = toSlug(slug); if (!slug) return null;
       const o = (j.outputs || []).find((x) => x.f === f && x.kind === 'image'); const src = o && path.join(DATA_DIR, 'comfy', 'out', j.id, o.f);
       if (!src || !fs.existsSync(src)) return null;
-      const m = meta(uid, slug); if (name && !m.name) m.name = clean(name, 40);
+      const m = meta(uid, slug); if (name && !m.name) m.name = clean(name, 40); if (group && !m.group) m.group = clean(group, 30);
       if (m.imgs.some((x) => x.src === `${j.id}/${f}`)) return null; if (m.imgs.length >= max) return null;
       const ext = MIME[(path.extname(src) || '.png').toLowerCase()] ? (path.extname(src) || '.png').toLowerCase() : '.png';
       const im = { id: crypto.randomBytes(4).toString('hex'), ext, at: Date.now(), src: `${j.id}/${f}` };
@@ -324,7 +324,7 @@ export function registerDrama(app, { q, auth, wrap, log, DATA_DIR, drive }) {
   const LOC = imgLib({ dir: 'locs', route: 'locs', drive: 'loc', what: 'ฉาก' });
   const PROP = imgLib({ dir: 'props', route: 'props', drive: 'prop', what: 'สินค้า' });
   const locFor = LOC.forRef; const locList = LOC.list; const propFor = PROP.forRef; const propRole = PROP.forRole; const propAsset = PROP.assetOf;
-  const locKeep = (uid, slug, j, f, name) => { const id = LOC.keepJob(uid, slug, j, f, name); if (id) touch(uid); return id; };
+  const locKeep = (uid, slug, j, f, name, group = '') => { const id = LOC.keepJob(uid, slug, j, f, name, group); if (id) touch(uid); return id; };
   // ข้อมูลสินค้า (ชื่อ ลิงก์ จุดขาย วิธีใช้ โฟลเดอร์) อยู่ในคลังพรอมต์หมวด prop · ภาพอยู่ในคลังภาพ prop/<slug>
   const LINKS = ['shopee', 'tiktok', 'lazada', 'facebook', 'google'];
   async function propItems(uid) {

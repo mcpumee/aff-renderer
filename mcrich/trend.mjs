@@ -49,7 +49,7 @@ export function findVideoUrl(o) {
 
 // ความยาวสูงสุดที่ workflow ทำได้ (เฟรมใน workflow ÷ fps) · ไม่มีช่อง length = 10 วิ
 export const fpsOf = (api) => { for (const n of Object.values(api || {})) { const f = n?.inputs?.fps ?? n?.inputs?.frame_rate; if (/CreateVideo|VHS_VideoCombine/i.test(n?.class_type || '') && typeof f === 'number' && f > 0) return f; } return 16; };
-export const LEN_RE = /Animate|Dancer|ImageToVideo/i;
+export const LEN_RE = /Animate|Dancer|ImageToVideo|SCAIL|ImageFromBatch/i; // ImageFromBatch = จำนวนเฟรมที่ตัดจากคลิปต้นแบบ (SCAIL-2 แทนคนในคลิป)
 export const capOf = (mode, w) => {
   if (mode === 'lipsync') return 15;
   let fr = 0; for (const n of Object.values(w?.api || {})) if (LEN_RE.test(n?.class_type || '') && typeof n.inputs?.length === 'number') fr = Math.max(fr, n.inputs.length);

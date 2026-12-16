@@ -697,12 +697,12 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
     const n = (st) => all.filter((j) => j.status === st).length;
     res.json({ items: list.map(jobView), ...(ids.length ? {} : { waiting: n('waiting'), queued: n('queued') + n('running') }) });
   }));
-  app.delete('/api/comfy/jobs/:id', auth, admin(async (req, res) => {
-    const j = jobGet(req.params.id); if (!j) return res.json({ ok: true });
+  async function cancelJob(id) {
+    const j = jobGet(id); if (!j) return;
     if (j.status === 'queued' || j.status === 'running') { try { await cf('/queue', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ delete: [j.pid] }) }); await cf('/interrupt', { method: 'POST' }); } catch {} }
     fs.rmSync(path.join(OUT, j.id), { recursive: true, force: true }); fs.rmSync(path.join(PEND, j.id), { recursive: true, force: true }); fs.rmSync(path.join(JOBS, `${j.id}.json`), { force: true });
-    res.json({ ok: true });
-  }));
+  }
+  app.delete('/api/comfy/jobs/:id', auth, admin(async (req, res) => { await cancelJob(req.params.id); res.json({ ok: true }); }));
   app.get('/api/comfy/out/:job/:file', auth, admin(async (req, res) => {
     const j = jobGet(req.params.job); const f = j && /^[\w.\-]{1,120}$/.test(req.params.file) ? path.join(OUT, j.id, req.params.file) : null;
     if (!f || !fs.existsSync(f)) return res.status(404).json({ error: 'ไฟล์หมดอายุหรือถูกลบแล้ว' });
@@ -797,5 +797,5 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
   // ลบงานเก่าเกิน 30 วัน
   const sweep = () => { const cut = Date.now() - KEEP_DAYS * 864e5; for (const f of fs.readdirSync(JOBS)) { const j = readJ(path.join(JOBS, f)); if (j && j.at < cut) { fs.rmSync(path.join(OUT, j.id), { recursive: true, force: true }); fs.rmSync(path.join(JOBS, f), { force: true }); } } };
   setTimeout(sweep, 90e3); setInterval(sweep, 6 * 3600e3).unref?.();
-  return { submitOrWait, jobGet, wfGet, wfList, jobView, outFile: (j, f) => path.join(OUT, j.id, f), onDone: (fn) => HOOKS.push(fn), isAdmin, role: (k) => wfGet(cfg()[k]), qwenGraph };
+  return { submitOrWait, jobGet, wfGet, wfList, jobView, outFile: (j, f) => path.join(OUT, j.id, f), onDone: (fn) => HOOKS.push(fn), isAdmin, role: (k) => wfGet(cfg()[k]), qwenGraph, cancelJob };
 }

@@ -29,6 +29,9 @@ const FIT = (w, h) => `scale=${w}:${h}:force_original_aspect_ratio=increase,crop
 const fill = (dur) => `tpad=stop_mode=clone:stop_duration=${Math.ceil(dur + 1)},trim=duration=${dur.toFixed(3)},setpts=PTS-STARTPTS`;
 const escF = (s) => String(s).replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "\\'");
 const baht = (n) => `฿${Number(n).toLocaleString('en-US')}`;
+// ElevenLabs จำกัดคำขอพร้อมกัน (แพ็กเริ่มต้น 3) → ทำเสียงทีละประโยคต่อคิวเดียวทั้งระบบ + ลองใหม่เมื่อเจอ 429
+let TTSQ = Promise.resolve();
+const ttsOne = (voice, text, opt) => { const run = TTSQ.then(async () => { for (let n = 0; ; n++) { const r = await elTts(voice, text, opt); if (r?.res?.status !== 429 || n >= 6) return r; await new Promise((ok) => setTimeout(ok, 2500 * (n + 1))); } }); TTSQ = run.catch(() => {}); return run; };
 
 // ---- ซับ/ป้าย (ASS · ฟอนต์ไทย Garuda จาก fonts-thai-tlwg) ----
 const MARK = /[\u0E31\u0E34-\u0E3A\u0E47-\u0E4E]/; // สระบน/ล่าง วรรณยุกต์ (ห้ามตัดคำตรงนี้)
@@ -88,12 +91,19 @@ export function registerPromo(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
     const links = d.links || {}; const lk = links.shopee || Object.values(links).find((x) => /^https:\/\//.test(x || '')) || '';
     return { slug, title: clean(r.title, 120), pitch: clean(d.pitch, 400), uses: Array.isArray(d.uses) ? d.uses : [], link: lk, price: Number(d.aff?.price) || 0, rate: Number(d.aff?.rate) || 0, img };
   }
+  // เสียงประจำตัว: โปรไฟล์ในคลังตัวละครก่อน ไม่มีก็ใช้เสียงที่เลือกไว้ในบทละครล่าสุดที่มีตัวละครนี้
+  async function castVoices(uid) {
+    const rows = (await q("SELECT data FROM prompt_items WHERE user_id=$1 AND kind='script' ORDER BY id DESC", [uid])).rows; const m = {};
+    for (const r of rows) { const d = (typeof r.data === 'string' ? JSON.parse(r.data || '{}') : r.data) || {}; for (const c of d.cast || []) if (c?.slug && /^[\w-]{6,60}$/.test(c.voiceId || '') && !m[c.slug]) m[c.slug] = { id: c.voiceId, name: clean(c.voice, 80) }; }
+    return m;
+  }
   const srcMeta = (uid, id) => { const m = /^[\w-]{6,30}$/.test(id || '') && readJ(path.join(TSRC, `${id}.json`)); return m && Number(m.uid) === Number(uid) ? m : null; };
 
   app.get('/api/promo/setup', auth, admin(async (req, res) => {
     const roles = Object.fromEntries(Object.entries(ROLE).map(([m, r]) => { const w = comfy.role(r); return [m, w ? { name: w.name, cap: m === 'talk' ? 0 : capOf(m === 'dance' ? 'dance' : 'replace', w) } : null]; }));
+    const CV = await castVoices(req.uid);
     const chars = (drama?.charList?.(req.uid) || []).map((m) => { const P = m.poses || []; const im = P.find((p) => p.id === m.main) || P.find((p) => p.frame === 'full') || P[0];
-      return { slug: m.slug, name: m.name || m.slug, full: P.some((p) => p.frame === 'full'), voice: /^[\w-]{6,60}$/.test(m.profile?.voiceId || ''), voiceName: clean(m.profile?.voiceName, 80), img: im ? `api/drama/chars/${m.slug}/${im.id}` : '' }; }).filter((c) => c.img);
+      return { slug: m.slug, name: m.name || m.slug, full: P.some((p) => p.frame === 'full'), voice: /^[\w-]{6,60}$/.test(m.profile?.voiceId || '') || !!CV[m.slug], voiceName: clean(m.profile?.voiceName, 80) || CV[m.slug]?.name || '', img: im ? `api/drama/chars/${m.slug}/${im.id}` : '' }; }).filter((c) => c.img);
     const locs = (drama?.locList?.(req.uid) || []).filter((m) => m.imgs?.length).map((m) => { const im = m.imgs.find((x) => x.id === m.main) || m.imgs[0]; return { slug: m.slug, name: m.name || m.slug, group: m.group || (/^pop-/.test(m.slug) ? 'ฉาก_นิยม' : ''), img: `api/drama/locs/${m.slug}/${im.id}?v=${im.at}` }; });
     res.json({ modes: MODES, roles, chars, locs, tones: TONES, image: true, el: !!process.env.ELEVENLABS_API_KEY });
   }));
@@ -111,7 +121,8 @@ export function registerPromo(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
     const voices = b.voices && typeof b.voices === 'object' ? b.voices : {};
     if (mode === 'talk') {
       if (!process.env.ELEVENLABS_API_KEY) return res.status(503).json({ error: 'ยังไม่ได้ตั้งคีย์ ElevenLabs (ใช้ทำเสียงตัวละคร)' });
-      for (const c of chars) { const v = /^[\w-]{6,60}$/.test(String(voices[c.slug] || '')) ? String(voices[c.slug]) : c.voice; if (!v) return res.status(400).json({ error: `${c.name} ยังไม่มีเสียงประจำตัว · เลือกเสียงในฟอร์ม หรือตั้งที่คลังตัวละคร` }); c.voice = v; }
+      const CV = await castVoices(req.uid);
+      for (const c of chars) { const v = /^[\w-]{6,60}$/.test(String(voices[c.slug] || '')) ? String(voices[c.slug]) : (c.voice || CV[c.slug]?.id || ''); if (!v) return res.status(400).json({ error: `${c.name} ยังไม่มีเสียงประจำตัว · เลือกเสียงในฟอร์ม หรือตั้งที่คลังตัวละคร` }); c.voice = v; }
     }
     let src = null, start = 0, end = 0, dur = 0;
     if (mode !== 'talk') {
@@ -150,11 +161,13 @@ ${facts}
 โครง: ฮุคแรงใน 2 วินาทีแรก → จุดเด่นที่เห็นภาพ 2–3 ข้อ → ราคา/ความคุ้ม → ชวนกดลิงก์ในตะกร้า
 กฎ: ภาษาพูดไทยธรรมชาติ ประโยคสั้น พูดเป็นตัวละครตามนิสัย · ${rules}
 ตอบเป็น JSON เท่านั้น: {"lines":[{"who":"A","text":"..."}],"caption":"แคปชั่นโพสต์ 1–3 บรรทัด ปิดท้ายด้วย {LINK}","hashtags":["5-7 แท็กภาษาไทย/อังกฤษ ขึ้นต้นด้วย #"],"scene":"ถ้าไม่มีฉาก: บรรยายฉากที่เข้ากับสินค้า เป็นภาษาอังกฤษ 1 ประโยค","hold":"ท่าถือ/ใช้สินค้าตอนรีวิว ภาษาอังกฤษ 1 ประโยค"}`);
-      let lines = (Array.isArray(o.lines) ? o.lines : []).map((l) => ({ who: duo && /^b$/i.test(String(l?.who || '').trim()) ? 1 : 0, text: clean(String(l?.text || '').replace(/[\u{1F000}-\u{1FFFF}☀-➿*#"[\]{}()]/gu, '').replace(/https?:\/\/\S+/g, ''), 200) })).filter((l) => l.text).slice(0, 24);
+      const isB = (w) => { w = String(w || '').trim().toLowerCase(); return w === 'b' || w === String(chars[1]?.name || '').toLowerCase() || w === String(chars[1]?.slug || '').toLowerCase() || /^(b|2)\b/.test(w); };
+      let lines = (Array.isArray(o.lines) ? o.lines : []).map((l) => ({ who: duo && isB(l?.who) ? 1 : 0, text: clean(String(l?.text || '').replace(/[\u{1F000}-\u{1FFFF}☀-➿*#"[\]{}()]/gu, '').replace(/https?:\/\/\S+/g, ''), 200) })).filter((l) => l.text).slice(0, 24);
       if (!lines.length) throw new Error('AI เขียนบทไม่สำเร็จ ลองใหม่');
+      if (duo && new Set(lines.map((l) => l.who)).size < 2) lines = lines.map((l, i) => ({ ...l, who: i % 2 })); // AI ระบุคนพูดไม่ได้ → สลับกันพูด
       // เสียงทีละประโยค (ElevenLabs เสียงประจำตัว) → ได้เวลาแต่ละประโยค ใช้ทำซับ
       for (const [i, l] of lines.entries()) {
-        const r = await elTts(chars[l.who].voice, l.text, { settings: { stability: 0.4, similarity_boost: 0.8, style: 0.35, speed: 1.05 } });
+        const r = await ttsOne(chars[l.who].voice, l.text, { settings: { stability: 0.4, similarity_boost: 0.8, style: 0.35, speed: 1.05 } });
         if (!r?.res?.ok) throw new Error(`ทำเสียง ${chars[l.who].name} ไม่สำเร็จ (${r?.res?.status || '-'}) ${clean(r?.msg, 120)}`);
         const mp3 = path.join(d, `l${i}.mp3`); fs.writeFileSync(mp3, Buffer.from(await r.res.arrayBuffer()));
         const wav = path.join(d, `l${i}.wav`); await ff(['-i', mp3, '-af', 'silenceremove=start_periods=1:start_threshold=-45dB,areverse,silenceremove=start_periods=1:start_threshold=-45dB,areverse', '-ac', '1', '-ar', '44100', wav]);
@@ -312,6 +325,7 @@ ${facts}
   }));
   app.delete('/api/promo/:id', auth, admin(async (req, res) => {
     const it = getItem(req.uid, req.params.id); if (!it) return res.status(404).json({ error: 'ไม่พบ' });
+    for (const x of [...(it.keys || []), ...(it.parts || [])]) if (x.job && x.status !== 'done') await comfy.cancelJob?.(x.job).catch(() => {});
     fs.rmSync(dirOf(it), { recursive: true, force: true }); fs.rmSync(itemF(it.id), { force: true }); res.json({ ok: true });
   }));
   // 🔄 ทำภาพหลัก + คลิปใหม่ (บท/เสียงเดิม) · ใช้ตอนภาพไม่สวยหรืองานล้ม

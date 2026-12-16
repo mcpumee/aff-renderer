@@ -862,7 +862,7 @@ function stSubHtml(D, S, B, si, bi, code) {
       ${stShotsHtml(D, B, r, true)}
       ${SCV?.admin && (B.shots || (B.lines || []).some((L) => L.clip)) ? `<button type="button" class="btn ghost sm" data-streset="${B.id}" style="align-self:flex-start">${ST_ARM === `reset:${B.id}` ? 'แตะอีกครั้ง: ล้างภาพ+คลิปของฉากย่อยนี้ (พรอมต์ยังอยู่)' : '🔄 เริ่มฉากย่อยนี้ใหม่ (ล้างภาพ+คลิป)'}</button>` : ''}
       ${stAmbHtml(D, B)}
-      ${runs.length ? `<details class="st-shots bd-sec" data-stsec="${B.id}|runs"${stSecOpen(B, 'runs') ? ' open' : ''}><summary class="bd-row"><b>🖥️ งานบน pod (${runs.length})</b>${busy ? '<span class="bd-tag">กำลังทำ</span>' : ''}</summary><div class="st-runs">${runs.map((x) => `<div><span>${esc(x.who)}: ${esc(x.text.slice(0, 26))}</span> <span>ภาพ ${x.shot ? stSt(x.shot) : '—'}</span> <span>คลิป ${x.clip ? `${stSt(x.clip)}${x.clip.status === 'done' && x.clip.outputs?.[0] ? ` <a href="api/comfy/out/${x.clip.id}/${x.clip.outputs[0].f}" target="_blank" rel="noopener">ดู</a>` : ''}` : x.shot?.chainErr ? `ไม่สำเร็จ: ${esc(x.shot.chainErr)}` : '—'}</span></div>`).join('')}</div></details>` : ''}
+      ${runs.length ? `<details class="st-shots bd-sec" data-stsec="${B.id}|runs"${stSecOpen(B, 'runs') ? ' open' : ''}><summary class="bd-row"><b>🖥️ งานบน pod (${runs.length})</b>${busy ? '<span class="bd-tag">กำลังทำ</span>' : ''}</summary><div class="st-runs">${runs.map((x) => `<div><span>${esc(x.who)}: ${esc(x.text.slice(0, 26))}</span> <span>ภาพ ${x.shot ? stSt(x.shot) : '—'}</span> <span>คลิป ${x.cover && x.clip ? '🎭 อยู่ในคลิปเดียวกับบรรทัดก่อน' : x.clip ? `${stSt(x.clip)}${x.clip.status === 'done' && x.clip.outputs?.[0] ? ` <a href="api/comfy/out/${x.clip.id}/${x.clip.outputs[0].f}" target="_blank" rel="noopener">ดู</a>` : ''}` : x.shot?.chainErr ? `ไม่สำเร็จ: ${esc(x.shot.chainErr)}` : '—'}</span></div>`).join('')}</div></details>` : ''}
       <div class="bd-row"><span>คลิปฉากย่อย</span>${stAsmLine(am, `sub-${B.id}`, `${code}-e${p2c(ST.dEp + 1)}-sc${p2c(si + 1)}-sub${p2c(bi + 1)}-full`) || '<span class="muted">ยังไม่ได้ต่อ</span>'}
         <button type="button" class="btn ghost sm" data-stasm="${B.id}" ${am?.pending ? 'disabled' : ''}>${am?.status === 'done' ? 'ต่อใหม่' : 'ต่อคลิป'}</button></div>
     </details></article>`;
@@ -909,7 +909,7 @@ function stRuns(B) {
   const D = ST.drama?.data; if (!D) return [];
   const shots = Object.values(ST_JOBS).filter((j) => j.ref?.ctx?.subId === B.id).sort((a, b) => b.at - a.at);
   return stVis(D, B).map((L) => { const s = shots.find((j) => j.ref.ctx.lineId === L.id); let cid = (L.clip?.at || 0) > (s?.at || 0) ? L.clip.job : s?.chained || L.clip?.job; if (cid === '-') cid = '';
-    return { who: stIsNar(L) ? 'บรรยาย' : D.cast?.find((c) => c.id === L.c)?.name || '', text: L.text || '', shot: s, clip: cid ? ST_JOBS[cid] || { id: cid, status: '' } : null, st: (s && !s.chained && s.status !== 'error' ? s.status : '') || (cid && ST_JOBS[cid]?.status) || '' }; }).filter((x) => x.shot || x.clip);
+    return { cover: !!L.clip?.cover, who: stIsNar(L) ? 'บรรยาย' : D.cast?.find((c) => c.id === L.c)?.name || '', text: L.text || '', shot: s, clip: cid ? ST_JOBS[cid] || { id: cid, status: '' } : null, st: (s && !s.chained && s.status !== 'error' ? s.status : '') || (cid && ST_JOBS[cid]?.status) || '' }; }).filter((x) => x.shot || x.clip);
 }
 // 🌫️ เสียงบรรยากาศของฉากย่อย (ElevenLabs Sound Effects · วนใต้ทั้งฉากย่อยตอนต่อคลิป)
 // หัวข้อย่อยในฉากย่อยพับเก็บได้ (เปิดเองทีละส่วน · จำสถานะไว้ตอนวาดใหม่)

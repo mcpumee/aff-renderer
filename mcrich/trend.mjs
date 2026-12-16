@@ -65,6 +65,23 @@ export const fitLen = (api, secs) => {
   return api;
 };
 
+// 🔗 SCAIL-2 ต่อช่วงยาว: ทำทีละช่วง 81 เฟรม (ก้าว 76) · ช่วงถัดไปยึด 5 เฟรมท้ายของช่วงก่อน (วิธีที่โมเดลฝึกมา) → ต่อกันเนียน ไม่เห็นรอยตัด
+export const CHAIN_MAX = 60; // วินาทีสูงสุดของคลิปแบบต่อช่วง
+export const scailInfo = (api) => {
+  const sc = Object.entries(api || {}).find(([, n]) => /WanSCAILToVideo/i.test(n?.class_type || '') && typeof n.inputs?.previous_frame_count === 'number');
+  const fb = Object.entries(api || {}).find(([, n]) => /ImageFromBatch/i.test(n?.class_type || '') && typeof n.inputs?.length === 'number');
+  if (!sc || !fb) return null;
+  const F = fb[1].inputs.length, P = sc[1].inputs.previous_frame_count; if (!(F > P + 8)) return null;
+  return { sc: sc[0], fb: fb[0], F, P, S: F - P };
+};
+export const chunkCount = (frames, info) => (frames <= info.F ? 1 : 1 + Math.ceil((frames - info.F) / info.S));
+// workflow ของช่วงที่ k (นับจาก 1): ตัดเฟรมต้นแบบเริ่มที่ S×(k−1) · ช่วง 2 ขึ้นไปรับวิดีโอช่วงก่อนเป็น previous_frames
+export const chunkApi = (api, info, k) => {
+  const a = JSON.parse(JSON.stringify(api)); const off = info.S * (k - 1);
+  a[info.fb].inputs.batch_index = off; a[info.sc].inputs.video_frame_offset = off;
+  if (k > 1) { a.mcprev = { class_type: 'LoadVideo', _meta: { title: 'ช่วงก่อนหน้า' }, inputs: { file: 'prev.mp4' } }; a.mcprevc = { class_type: 'GetVideoComponents', inputs: { video: ['mcprev', 0] } }; a[info.sc].inputs.previous_frames = ['mcprevc', 0]; }
+  return a;
+};
 
 export function registerTrend(app, { q, auth, wrap, log, DATA_DIR, drama, comfy, notify = null, link = '' }) {
   const ROOT = path.join(DATA_DIR, 'trend'); const SRC = path.join(ROOT, 'src'); const ITEMS = path.join(ROOT, 'items'); const TMP = path.join(ROOT, 'tmp');
@@ -119,7 +136,7 @@ export function registerTrend(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
     const f = pick && drama.poseFor(uid, slug, pick.id); return f ? { ...f, full: pick.frame === 'full', name0: m.name || slug } : null;
   };
   app.get('/api/trend/setup', auth, admin(async (req, res) => {
-    const roles = Object.fromEntries(Object.entries(ROLE).map(([m, r]) => { const w = comfy.role(r); return [m, w ? { name: w.name, cap: capOf(m, w) } : null]; }));
+    const roles = Object.fromEntries(Object.entries(ROLE).map(([m, r]) => { const w = comfy.role(r); return [m, w ? { name: w.name, cap: m === 'replace' && scailInfo(w.api) ? CHAIN_MAX : capOf(m, w), chain: m === 'replace' && !!scailInfo(w.api) } : null]; }));
     const chars = (drama?.charList?.(req.uid) || []).map((m) => { const P = m.poses || []; const im = P.find((p) => p.frame === 'full') || P.find((p) => p.id === m.main) || P[0]; return { slug: m.slug, name: m.name || m.slug, full: P.some((p) => p.frame === 'full'), img: im ? `api/drama/chars/${m.slug}/${im.id}` : '' }; }).filter((c) => c.img);
     res.json({ modes: MODES, roles, chars, sc: !!SC_KEY() });
   }));
@@ -140,7 +157,8 @@ export function registerTrend(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
     if (!slugs.length) return res.status(400).json({ error: 'เลือกตัวละครอย่างน้อย 1 ตัว' });
     if (mode === 'replace' && slugs.length > 1) return res.status(400).json({ error: 'แบบ "แทนคนในคลิป" ทำได้ทีละ 1 ตัว · คู่ใช้แบบ "เต้นตาม"' });
     const imgs = slugs.map((s) => charImg(req.uid, s, mode)); if (imgs.some((x) => !x)) return res.status(400).json({ error: 'ตัวละครที่เลือกยังไม่มีภาพในคลัง' });
-    const cap = capOf(mode, w);
+    const chainInfo = mode === 'replace' ? scailInfo(w.api) : null;
+    const cap = chainInfo ? CHAIN_MAX : capOf(mode, w);
     const start = Math.max(0, Math.min(sm.dur - 0.5, Number(b.start) || 0)); let end = Math.min(sm.dur, Number(b.end) || sm.dur);
     if (!(end > start + 0.5)) return res.status(400).json({ error: 'ช่วงคลิปสั้นเกินไป' });
     // ลิปซิงก์คู่: แต่ละช่วงไม่เกิน cap · อื่นๆ: ทั้งช่วงไม่เกิน cap
@@ -176,6 +194,18 @@ export function registerTrend(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
       const j = await comfy.submitOrWait({ w: ww, values, files, talkSecs: mode === 'lipsync' ? secs : 0, ref: { kind: 'trend', trendId: id, part: i }, label: `🕺 ${it.title}${it.parts.length || extra.many ? ` · ${img.name0}` : ''}`, uid: req.uid, prefix: `mcrich/trend/${id}_${i}` });
       it.parts.push({ job: j.id, char: img.name0, seg, status: j.status === 'waiting' ? 'waiting' : 'queued', ...extra });
     };
+    // 🔗 แทนคนแบบยาวเกิน 1 ช่วง: เติมเฟรมท้ายให้ครบช่วงสุดท้าย แล้วส่งทีละช่วง (ช่วงถัดไปส่งเองเมื่อช่วงก่อนเสร็จ)
+    const frames = Math.round(dur * fpsOf(w.api));
+    if (chainInfo && chunkCount(frames, chainInfo) > 1) {
+      const N = chunkCount(frames, chainInfo); const need = chainInfo.F + chainInfo.S * (N - 1); const fps = fpsOf(w.api);
+      const pad = path.join(dirOf(it), 'cutpad.mp4');
+      await ff(['-i', cut, '-vf', `tpad=stop_mode=clone:stop_duration=${Math.ceil((need - frames) / fps + 1)},trim=end_frame=${need},setpts=PTS-STARTPTS`, '-an', '-r', String(fps), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', pad]);
+      const seedIn = w.inputs.find((x) => x.kind === 'seed');
+      it.chain = { wf: w.id, N, P: chainInfo.P, img: imgs[0], values: { ...values, ...(seedIn ? { [seedIn.key]: Math.floor(Math.random() * 2 ** 48) } : {}) } };
+      try { await sendChunk(it, 1, null); } catch (e) { it.status = 'error'; it.err = clean(e.message, 300); }
+      saveItem(it);
+      return res.json({ item: view(it), cap, warn: [`คลิปยาว ${dur} วิ · ทำต่อกัน ${N} ช่วง (ช่วงละ ~5 วิ) ใช้เวลานานขึ้นตามจำนวนช่วง`, ...(!imgs[0].full ? [`${imgs[0].name0} ยังไม่มีภาพเต็มตัว`] : [])] });
+    }
     try {
       if (duoSing) { const pts = [0, ...cuts, dur]; for (let k = 0; k < pts.length - 1; k++) await send(imgs[k % 2], [pts[k], pts[k + 1]], { many: true }); }
       else for (const [k, img] of imgs.entries()) await send(img, [0, dur], { side: imgs.length > 1 ? (k ? 'right' : 'left') : '', many: imgs.length > 1 });
@@ -184,6 +214,18 @@ export function registerTrend(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
     res.json({ item: view(it), cap, warn: [...(!duoSing && (Number(b.end) || sm.dur) - start > cap + 0.05 ? [`workflow นี้ทำได้ยาวสุด ${cap} วิ · ตัดเหลือ ${dur} วิ`] : []), ...imgs.filter((x) => ['dance', 'music', 'replace'].includes(mode) && !x.full).map((x) => `${x.name0} ยังไม่มีภาพเต็มตัว (ใช้ภาพที่มีแทน ท่าเต้นอาจไม่ครบ)`)] });
   }));
 
+  // ส่งช่วงที่ k ของคลิปแทนคนแบบยาว (prev = ไฟล์วิดีโอช่วงก่อนหน้า)
+  async function sendChunk(it, k, prev) {
+    const w0 = comfy.wfGet(it.chain.wf); if (!w0) throw new Error('ไม่พบ workflow แทนคนในคลิป');
+    const info = scailInfo(w0.api); if (!info) throw new Error('workflow แทนคนไม่รองรับการต่อช่วง');
+    const want = (kk) => w0.inputs.find((x) => x.kind === kk); const vIn = want('video') || want('file'), iIn = want('image');
+    const w = { ...w0, api: chunkApi(w0.api, info, k), inputs: [...w0.inputs, ...(k > 1 ? [{ key: 'mcprev.file', node: 'mcprev', input: 'file', kind: 'video' }] : [])] };
+    const img = it.chain.img;
+    const files = { [iIn.key]: { path: img.file, name: img.name, as: img.name, sub: img.sub }, [vIn.key]: { path: path.join(dirOf(it), 'cutpad.mp4'), name: 'drive.mp4', as: `trend_${it.id}.mp4`, sub: 'mcrich/trend' } };
+    if (k > 1) files['mcprev.file'] = { path: prev, name: 'prev.mp4', as: `trend_${it.id}_prev${k - 1}.mp4`, sub: 'mcrich/trend' };
+    const j = await comfy.submitOrWait({ w, values: it.chain.values, files, ref: { kind: 'trend', trendId: it.id, part: k - 1 }, label: `🕺 ${it.title} · ช่วง ${k}/${it.chain.N}`, uid: it.uid, prefix: `mcrich/trend/${it.id}_${k - 1}` });
+    it.parts[k - 1] = { job: j.id, char: img.name0, seg: [0, it.dur], chunk: k, status: j.status === 'waiting' ? 'waiting' : 'queued' };
+  }
   // งานบน pod เสร็จ/ล้ม → อัปเดตชิ้นส่วน · ครบทุกชิ้น → ประกอบคลิป
   comfy.onDone(async (j) => {
     if (j.ref?.kind !== 'trend') return;
@@ -194,6 +236,11 @@ export function registerTrend(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
     if (j.status === 'error') { it.status = 'error'; it.err = `${p.char}: ${p.err || 'งานบน pod ไม่สำเร็จ'}`; saveItem(it); notify?.(it.uid, `❌ คลิปเทรนด์ไม่สำเร็จ: ${it.title}\n${it.err}${link ? `\n${link}` : ''}`).catch(() => {}); return; }
     if (j.status === 'done' && !o) { it.status = 'error'; it.err = 'pod ไม่ได้ส่งวิดีโอกลับมา'; saveItem(it); return; }
     saveItem(it);
+    if (it.chain && j.status === 'done' && j.ref.part + 1 < it.chain.N) {
+      try { await sendChunk(it, j.ref.part + 2, p.file); } catch (e) { it.status = 'error'; it.err = `ส่งช่วง ${j.ref.part + 2} ไม่สำเร็จ: ${clean(e.message, 200)}`; }
+      saveItem(it); return;
+    }
+    if (it.chain && it.parts.length < it.chain.N) return;
     if (it.parts.every((x) => x.status === 'done' && x.file)) finish(it.id).catch((e) => log('trend finish', it.id, e.message));
   });
   async function finish(id) {
@@ -203,7 +250,12 @@ export function registerTrend(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
     const fill = (dur) => `tpad=stop_mode=clone:stop_duration=${Math.ceil(dur + 1)},trim=duration=${dur.toFixed(3)},setpts=PTS-STARTPTS`;
     const vid = path.join(d, 'video.mp4');
     try {
-      if (it.mode === 'lipsync' && it.parts.length > 1) {
+      if (it.chain) {
+        // ต่อช่วง: ช่วงแรกเต็ม · ช่วงถัดไปตัด P เฟรมแรก (ซ้ำกับท้ายช่วงก่อน) · ตัดท้ายให้ยาวเท่าคลิปต้นฉบับ
+        const n = it.parts.length; const ins = it.parts.flatMap((p) => ['-i', p.file]);
+        const fc = it.parts.map((p, i) => `[${i}:v]${i ? `trim=start_frame=${it.chain.P},` : ''}setpts=PTS-STARTPTS,${FIT(W, H)}[c${i}]`).join(';') + `;${it.parts.map((_, i) => `[c${i}]`).join('')}concat=n=${n}:v=1:a=0,${fill(it.dur)}[v]`;
+        await ff([...ins, '-filter_complex', fc, '-map', '[v]', '-an', ...ENC, vid], 900000);
+      } else if (it.mode === 'lipsync' && it.parts.length > 1) {
         // ลิปซิงก์คู่: ต่อช่วงตามลำดับ (แต่ละช่วงยาวเท่าเสียงช่วงนั้นพอดี)
         const segs = [];
         for (const [i, p] of it.parts.entries()) { const s = path.join(d, `p${i}.mp4`); await ff(['-i', p.file, '-vf', `${FIT(W, H)},${fill(p.seg[1] - p.seg[0])}`, '-an', ...ENC, s]); segs.push(s); }
@@ -226,7 +278,7 @@ export function registerTrend(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
   }
 
   const view = (it) => ({ id: it.id, at: it.at, mode: it.mode, modeLabel: MODES[it.mode], title: it.title, chars: it.chars, dur: it.dur, status: it.status, err: it.err || '', cuts: it.cuts, prompt: it.prompt,
-    parts: it.parts.map((p) => ({ char: p.char, seg: p.seg, status: p.status, side: p.side || '' })), out: it.out || null, caption: it.caption || '', tags: it.tags || [], planned: it.planned || null,
+    parts: it.parts.map((p) => ({ char: p.char, seg: p.seg, status: p.status, side: p.side || '', chunk: p.chunk || 0 })), chunks: it.chain?.N || 0, out: it.out || null, caption: it.caption || '', tags: it.tags || [], planned: it.planned || null,
     thumb: it.status === 'done' ? `api/trend/${it.id}/file/thumb.jpg` : `api/trend/src/${it.srcId}.jpg`, src: it.src || null });
   app.get('/api/trend', auth, admin(async (req, res) => {
     const items = fs.readdirSync(ITEMS).filter((f) => f.endsWith('.json')).map((f) => readJ(path.join(ITEMS, f))).filter((it) => it && it.uid === Number(req.uid)).sort((a, b) => b.at - a.at).slice(0, 60);

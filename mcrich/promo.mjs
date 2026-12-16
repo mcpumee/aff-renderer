@@ -94,7 +94,7 @@ export function registerPromo(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
     const roles = Object.fromEntries(Object.entries(ROLE).map(([m, r]) => { const w = comfy.role(r); return [m, w ? { name: w.name, cap: m === 'talk' ? 0 : capOf(m === 'dance' ? 'dance' : 'replace', w) } : null]; }));
     const chars = (drama?.charList?.(req.uid) || []).map((m) => { const P = m.poses || []; const im = P.find((p) => p.id === m.main) || P.find((p) => p.frame === 'full') || P[0];
       return { slug: m.slug, name: m.name || m.slug, full: P.some((p) => p.frame === 'full'), voice: /^[\w-]{6,60}$/.test(m.profile?.voiceId || ''), voiceName: clean(m.profile?.voiceName, 80), img: im ? `api/drama/chars/${m.slug}/${im.id}` : '' }; }).filter((c) => c.img);
-    const locs = (drama?.locList?.(req.uid) || []).filter((m) => m.imgs?.length).map((m) => { const im = m.imgs.find((x) => x.id === m.main) || m.imgs[0]; return { slug: m.slug, name: m.name || m.slug, img: `api/drama/locs/${m.slug}/${im.id}?v=${im.at}` }; });
+    const locs = (drama?.locList?.(req.uid) || []).filter((m) => m.imgs?.length).map((m) => { const im = m.imgs.find((x) => x.id === m.main) || m.imgs[0]; return { slug: m.slug, name: m.name || m.slug, group: m.group || (/^pop-/.test(m.slug) ? 'ฉาก_นิยม' : ''), img: `api/drama/locs/${m.slug}/${im.id}?v=${im.at}` }; });
     res.json({ modes: MODES, roles, chars, locs, tones: TONES, image: true, el: !!process.env.ELEVENLABS_API_KEY });
   }));
 

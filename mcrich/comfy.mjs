@@ -48,6 +48,9 @@ export function padAudio(src, sec, out) {
   return new Promise((ok) => execFile('ffmpeg', ['-y', '-loglevel', 'error', '-i', src, '-af', `apad=pad_dur=${sec}`, '-c:a', 'libmp3lame', '-b:a', '192k', out], { timeout: 60000 }, (e) => ok(!e && fs.existsSync(out) ? out : src)));
 }
 // คลิปพูด (InfiniteTalk ฯลฯ): จำนวนเฟรม = ความยาวเสียง × fps ปัดขึ้นเป็น 4n+1 (ข้อกำหนดของ Wan) · เผื่อท้าย 2 เฟรม · จำกัด 16 วิ
+// คลิปพูดยาวสุด 16 วิ (workflow สร้างทั้งคลิปรอบเดียว) · เกินนี้ไม่ส่งทำ (กันท้ายคลิปถูกตัดหาย) · แจ้งให้แบ่งบรรทัด
+export const TALK_MAX = 16;
+export const talkTooLong = (secs) => secs > TALK_MAX + 0.02;
 export function talkFrames(secs, fps = 25) {
   if (!(secs > 0)) return 0;
   const n = Math.ceil(secs * fps) + 2;
@@ -336,6 +339,12 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
   // คลิปพูด 1 บรรทัด: ภาพ (ท่าในคลัง หรือภาพช็อตที่ส่งมา) + เสียงบรรทัด → InfiniteTalk · คืนงาน หรือ throw { status, message }
   const bad = (status, message) => Object.assign(new Error(message), { status });
   // 🎭 คู่เข้าเฟรมรวม: L.two = บรรทัดนี้ + บรรทัดพูดถัดไปของอีกคน (ติดกัน) · ต้องตรงกับแอป (stPair)
+  // ประมาณความยาวคลิปพูดก่อนส่งทำ (เสียง ÷ ความเร็ว + เว้นระหว่างคน 0.25 + ช่วงค้างท้าย) · ตรงกับ chainTalk/chainTalk2
+  async function estTalk(itemId, D, lines) {
+    let t = 0;
+    for (const L of lines) t += (await audioSecs(path.join(DATA_DIR, 'script-audio', String(itemId), L.audio.f))) / (Number(lineSpeed(D, L)) || 1);
+    return t + (lines.length > 1 ? 0.25 : 0) + (cfg().tail === undefined ? TAIL_DEF : tailSec(cfg().tail));
+  }
   function stPair(B, L) {
     if (!L?.two || !L.c || L.c === '_nar') return null; const ls = B.lines || []; const N = ls[ls.indexOf(L) + 1];
     return N && N.c && N.c !== '_nar' && N.c !== L.c && String(N.text || '').trim() ? N : null;
@@ -386,6 +395,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
         : pose ? { path: img, name: pose.name, as: pose.name, sub: pose.sub } : { path: img, name: `cast${ext}`, ...(code ? { as: `${slug}_legacy${ext}`, sub: `char/${slug}` } : {}) };
       const audFile = { path: audio, name: 'line.mp3', ...(code ? { as: `${code}.mp3`, sub: dir } : {}) };
       const talkSecs = await audioSecs(audio);
+      if (talkTooLong(talkSecs)) throw bad(400, `บรรทัดนี้เสียงยาว ${talkSecs.toFixed(1)} วิ เกิน ${TALK_MAX} วิ · ไม่ได้ทำคลิป (กันท้ายถูกตัด) · แบ่งบรรทัดให้สั้นลงหรือเร่งความเร็วเสียง`);
       return await submitOrWait({ w, values, talkSecs, files: { [imgIn.key]: imgFile, [audIn.key]: audFile }, ref: { itemId: it.id, lineId: L.id }, label: `${code || E0?.title || ''} · ${clean(L.text, 40)}`, uid, code, prefix: code ? `${dir}/${code}` : '' });
     } finally { if (audio === padOut) fs.rm(padOut, { force: true }, () => {}); }
   }
@@ -454,6 +464,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
         if (!prompt.trim()) miss.push(`บรรทัด ${n}: ไม่มีพรอมต์ภาพ 2 คน`);
         if (!pose) miss.push(`บรรทัด ${n}: ตัวละคร ${slug || '?'} ยังไม่มีภาพ`); if (!pose2) miss.push(`บรรทัด ${n + 1}: ตัวละคร ${sl2 || '?'} ยังไม่มีภาพ`);
         if (!okA(L) || !okA(N)) miss.push(`บรรทัด ${n}–${n + 1}: ยังไม่มีเสียง/เสียงเก่า`);
+        else { const est = await estTalk(it.id, D, [L, N]); if (talkTooLong(est)) miss.push(`บรรทัด ${n}–${n + 1} (🎭 2 คน): เสียงรวม ${est.toFixed(1)} วิ เกิน ${TALK_MAX} วิ · ปิด 🎭 ให้ทำแยกคลิป หรือแบ่งบรรทัด`); }
         const refs = [pose && { ...pose, label: slug }, pose2 && { ...pose2, label: sl2 }, loc && { ...loc, label: B.loc.slug }].filter(Boolean);
         plan.push({ L, prompt, slug: `${slug}-${sl2}`.slice(0, 20), refs, pair: N });
         continue;
@@ -462,6 +473,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
       if (!prompt.trim()) miss.push(`บรรทัด ${n}: ไม่มีพรอมต์ช็อต`);
       if (!pose) miss.push(`บรรทัด ${n}: ตัวละคร ${slug || '?'} ยังไม่มีภาพ`);
       if (!aOk) miss.push(`บรรทัด ${n}: ยังไม่มีเสียง/เสียงเก่า`);
+      else { const est = await estTalk(it.id, D, [L]); if (talkTooLong(est)) miss.push(`บรรทัด ${n}: เสียงยาว ${est.toFixed(1)} วิ เกิน ${TALK_MAX} วิ · แบ่งบรรทัดให้สั้นลง`); }
       const props = [...new Set([L.prop?.slug, B.prop].filter(Boolean))].map((ps) => [ps, drama?.propFor?.(req.uid, String(ps), '')]);
       for (const [ps, x] of props) if (!x) miss.push(`บรรทัด ${n}: สินค้า ${ps} ยังไม่มีภาพ`);
       // ภาพมือถือสินค้า (บอกขนาดจริง) ต่อท้ายสินค้าที่ตัวละครใช้ · ลำดับต้องตรงกับแอป (stShotRefs)
@@ -587,6 +599,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
     const p2 = await padAudio(await speedFile(a2, lineSpeed(D, bt.L)).catch(() => a2), tl, path.join(TMP, `p2b_${crypto.randomBytes(5).toString('hex')}.mp3`));
     try {
       const secs = (await audioSecs(p1)) + (await audioSecs(p2));
+      if (talkTooLong(secs)) throw new Error(`คู่บรรทัด 🎭 เสียงรวม ${secs.toFixed(1)} วิ เกิน ${TALK_MAX} วิ · ไม่ได้ทำคลิป (กันท้ายถูกตัด) · ปิด 🎭 เข้าเฟรมรวมให้ทำแยกคนละคลิป หรือแบ่งบรรทัดให้สั้นลง`);
       const code = storyCode(D) ? lineCode(D, at.ei, at.si, at.bi, at.li, `${castSlug(D, at.L.c)}-${castSlug(D, bt.L.c)}`.slice(0, 20)) : '';
       const dir = code ? subDir(D, at.ei, at.si, at.bi) : 'mcrich';
       const txt = w.inputs.find((x) => x.kind === 'text' && !/neg/i.test(`${x.input} ${x.title}`));

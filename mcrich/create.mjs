@@ -1413,6 +1413,9 @@ JSON shape:
     const ar = ST_AR.includes(b.aspect) ? b.aspect : '';
     const sec = ST_SEC.includes(Number(b.duration)) ? Number(b.duration) : 0;
     const nShots = [1, 3, 5, 8].includes(Number(b.shots)) ? Number(b.shots) : 0;
+    const total = [15, 30, 45, 60, 90].includes(Number(b.total)) ? Number(b.total) : 0;
+    const narr = ['nar', 'talk', 'none'].includes(b.narr) ? b.narr : '';
+    const castNames = (Array.isArray(b.cast) ? b.cast : []).map((c) => clean(c?.name, 40)).filter(Boolean);
     const extra = clean(b.sceneExtra, 600);
     const style = clean(b.style, 60);
     STORY_USE.set(req.uid, { day, n: used + 1 });
@@ -1426,7 +1429,8 @@ Rules:
 - ${nShots ? `Exactly ${nShots} shot(s).` : 'Choose a sensible number of shots (1-8) that covers the story.'}
 - Each shot prompt is self-contained: subject (full description), action, location, time/lighting, camera (shot size, angle, movement), mood.${ar ? ` Aspect ratio ${ar} — mention it at the end of every prompt as "aspect ratio ${ar}".` : ' Do not mention aspect ratio.'}${sec ? ` Each shot lasts ${sec} seconds — describe motion that fits ${sec} seconds and end each prompt with "${sec} seconds".` : ' Do not mention duration.'}
 - Characters must be fictional. No text, logos or watermarks in the frame${ents.some((e) => e.type === 'product') ? ', except the real branding printed on the product entities, which must stay exactly as on the product' : ''}.
-Return ONLY JSON: {"title":"","logline":"","shots":[{"shot":1,"summary":"one short English line","prompt":"","camera":"","motion":"video motion prompt for image-to-video"}],"negative":"","full_story_prompt":"one paragraph prompt covering the whole sequence"}`;
+- "sec" = how long the shot lasts in seconds (decimals allowed, 0.5-15)${total ? `; all shots together must add up to about ${total} seconds` : sec ? `; about ${sec} each` : ''}.${narr === 'nar' ? '\n- "vo" = a short natural THAI narration line for the shot (the only Thai allowed, spoken pace ~3.5 syllables/sec, must fit "sec"); "who" = "".' : narr === 'talk' ? `\n- "vo" = what the visible character says in this shot in natural spoken THAI (the only Thai allowed, short, fits "sec"); "who" = the speaker's name exactly one of: ${castNames.join(', ') || 'the characters'}; one speaker per shot, facing the camera; shots without speech have vo "".` : '\n- "vo" = "" and "who" = "".'}
+Return ONLY JSON: {"title":"","logline":"","shots":[{"shot":1,"summary":"one short English line","prompt":"","camera":"","motion":"video motion prompt for image-to-video","sec":0,"vo":"","who":""}],"negative":"","full_story_prompt":"one paragraph prompt covering the whole sequence"}`;
     const ask = async (text, temp) => {
       const j = await gpost(`${API()}/v1beta/models/${TEXT_MODEL}:generateContent`, { contents: [{ role: 'user', parts: [{ text }] }], generationConfig: { responseMimeType: 'application/json', temperature: temp } }, 90000);
       return JSON.parse(findText(j.candidates?.[0]?.content || j).replace(/^```(json)?|```$/g, '').trim());
@@ -1434,15 +1438,15 @@ Return ONLY JSON: {"title":"","logline":"","shots":[{"shot":1,"summary":"one sho
     let o;
     try {
       o = await ask(prompt, 0.6);
-      if (hasTh(o)) o = await ask(`Translate every Thai word in this JSON into natural English (romanize names). Keep the structure and all English text unchanged. Return ONLY the JSON.\n${JSON.stringify(o)}`, 0.1);
+      if (hasTh({ ...o, shots: (o.shots || []).map((x) => ({ ...x, vo: '', who: '' })) })) o = await ask(`Translate every Thai word in this JSON into natural English (romanize names). Keep the structure and all English text unchanged; keep the "vo" and "who" fields exactly as they are (they stay Thai). Return ONLY the JSON.\n${JSON.stringify(o)}`, 0.1);
     } catch (e) { STORY_USE.set(req.uid, { day, n: used }); log('story prompt fail', String(e.message).slice(0, 160)); return res.status(502).json({ error: 'AI สร้างพรอมต์ไม่สำเร็จ ลองใหม่อีกครั้ง' }); }
     // กันภาษาไทยหลุดเด็ดขาด
     const S = (v, n) => clean(String(v ?? '').replace(/[฀-๿]+/g, ' ').replace(/@\[[^\]]*\]/g, '').replace(/\s{2,}/g, ' '), n);
     const out = {
       title: S(o.title, 120), logline: S(o.logline, 400),
-      shots: (Array.isArray(o.shots) ? o.shots : []).slice(0, 8).map((x, i) => ({ shot: i + 1, summary: S(x?.summary, 200), prompt: S(x?.prompt, 2000), camera: S(x?.camera, 200), motion: S(x?.motion, 600) })).filter((x) => x.prompt),
+      shots: (Array.isArray(o.shots) ? o.shots : []).slice(0, 8).map((x, i) => ({ shot: i + 1, summary: S(x?.summary, 200), prompt: S(x?.prompt, 2000), camera: S(x?.camera, 200), motion: S(x?.motion, 600), sec: Math.max(0.5, Math.min(15, Math.round((Number(x?.sec) || sec || 4) * 10) / 10)), vo: narr && narr !== 'none' ? clean(x?.vo, 600) : '', who: narr === 'talk' ? clean(x?.who, 40) : '' })).filter((x) => x.prompt),
       negative: S(o.negative, 600), full_story_prompt: S(o.full_story_prompt, 3000),
-      settings: { aspect: ar, duration: sec, shots: nShots },
+      settings: { aspect: ar, duration: sec, shots: nShots, total, narr },
       input: { story, sceneExtra: extra, cast: (b.cast || []).slice(0, 8), scenes: (b.scenes || []).slice(0, 6), vehicles: (b.vehicles || []).slice(0, 6), props: (Array.isArray(b.props) ? b.props : []).slice(0, 4), style },
     };
     if (!out.shots.length) { STORY_USE.set(req.uid, { day, n: used }); return res.status(502).json({ error: 'AI ตอบไม่ครบ ลองใหม่อีกครั้ง' }); }

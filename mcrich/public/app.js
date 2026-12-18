@@ -496,7 +496,7 @@ async function plibSave(kind, title, data) {
 function plibOpen(it) {
   if (it.kind === 'prop') return go(`prompts?tab=prop&id=${it.id}`);
   if (it.kind === 'script') { go(`prompts?tab=script&id=${it.id}`); return; }
-  if (it.kind === 'story') { const d = it.data || {}; ST = { ...ST, props: [], ...(d.input || {}), aspect: d.settings?.aspect || '', duration: d.settings?.duration || 0, shots: d.settings?.shots || 0, res: d, folderId: it.folder_id }; go('prompts?tab=story'); setTimeout(() => $('#stres')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 300); return; }
+  if (it.kind === 'story') { const d = it.data || {}; ST = { ...ST, props: [], ...(d.input || {}), aspect: d.settings?.aspect || '', duration: d.settings?.duration || 0, shots: d.settings?.shots || 0, total: d.settings?.total || 0, narr: d.settings?.narr || '', res: d, folderId: it.folder_id, itemId: it.id }; SK = null; go('prompts?tab=story'); setTimeout(() => $('#stres')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 300); return; }
   if (it.kind === 'scene') { PS.res = it.data; PS.rtab = 'prompts'; PS.mode = it.data?.scene_metadata?.mode === 'write' ? 'write' : PS.mode; go('prompts?tab=scene'); setTimeout(() => $('#pscall')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 150); return; }
   if (it.kind === 'char') {
     const d = it.data || {};
@@ -505,7 +505,7 @@ function plibOpen(it) {
   }
 }
 // ---------- เขียนเนื้อเรื่อง → พรอมต์ช็อต (อังกฤษล้วน) · อ้างถึงด้วย @[ชื่อ] ----------
-let ST = { folderId: '', cast: [], scenes: [], vehicles: [], props: [], sceneExtra: '', story: '', style: '', aspect: '', duration: 0, shots: 0, res: null, busy: false, drama: null, dEp: 0, sub: null, planBusy: false };
+let ST = { folderId: '', cast: [], scenes: [], vehicles: [], props: [], sceneExtra: '', story: '', style: '', aspect: '', duration: 0, shots: 0, total: 0, narr: '', itemId: 0, res: null, busy: false, drama: null, dEp: 0, sub: null, planBusy: false };
 let ST_DRAMAS = null, ST_PROPS = null;
 let ST_HIDE = 0;
 let ST_LIB = { fid: null, chars: [], scenes: [] };
@@ -559,12 +559,15 @@ function drawStory(folders) {
     <section style="display:flex;flex-direction:column;gap:6px"><h2>ขนาดภาพ <span class="muted" style="font-size:13px;font-weight:400">(ไม่ติ๊ก = ไม่กำหนด)</span></h2>${tog('aspect', [['9:16', '9:16'], ['16:9', '16:9'], ['1:1', '1:1'], ['4:5', '4:5'], ['21:9', '21:9']])}</section>
     <section style="display:flex;flex-direction:column;gap:6px"><h2>เวลาต่อช็อต <span class="muted" style="font-size:13px;font-weight:400">(ไม่ติ๊ก = ไม่กำหนด)</span></h2>${tog('duration', [[5, '5 วิ'], [8, '8 วิ'], [10, '10 วิ'], [15, '15 วิ']])}</section>
     <section style="display:flex;flex-direction:column;gap:6px"><h2>จำนวนช็อต <span class="muted" style="font-size:13px;font-weight:400">(ไม่ติ๊ก = AI เลือก)</span></h2>${tog('shots', [[1, '1'], [3, '3'], [5, '5'], [8, '8']])}</section>
+    <section style="display:flex;flex-direction:column;gap:6px"><h2>ความยาวรวม <span class="muted" style="font-size:13px;font-weight:400">(ไม่ติ๊ก = ไม่กำหนด · AI แบ่งวินาทีแต่ละช็อตให้)</span></h2>${tog('total', [[15, '15 วิ'], [30, '30 วิ'], [45, '45 วิ'], [60, '60 วิ'], [90, '90 วิ']])}</section>
+    <section style="display:flex;flex-direction:column;gap:6px"><h2>วิธีเล่าเรื่อง <span class="muted" style="font-size:13px;font-weight:400">(ไม่ติ๊ก = ไม่เขียนบทเสียง)</span></h2>${tog('narr', [['nar', '🎙️ มีผู้บรรยาย'], ['talk', '🗣️ ตัวละครพูด'], ['none', '🎵 ไม่มีเสียงพูด']])}</section>
     <button type="button" class="btn" id="stgo" ${ST.busy ? 'disabled' : ''}>${ST.busy ? 'AI กำลังเขียนพรอมต์… (10–30 วิ)' : 'สร้างพรอมต์ตามเนื้อเรื่อง'}</button>
     ${r ? `<section class="card" id="stres" style="gap:10px"><b>${esc(r.title || 'Story prompts')}</b>${r.logline ? `<span class="muted" style="font-size:13px">${esc(r.logline)}</span>` : ''}
       <span class="muted" style="font-size:12px">${r.shots.length} ช็อต${r.settings?.aspect ? ` · ${r.settings.aspect}` : ''}${r.settings?.duration ? ` · ${r.settings.duration} วิ/ช็อต` : ''}</span>
       <div class="grid2"><button type="button" class="btn dark" id="stcall">📋 คัดลอกทั้งหมด</button><button type="button" class="btn" id="stsave">📁 บันทึกลงโฟลเดอร์</button></div>
       ${stItems(r).map(([l, v], i) => `<div class="card" style="padding:12px;gap:6px;background:var(--s2)"><div class="row between"><b style="font-size:14px">${esc(l)}</b><button type="button" class="btn ghost sm" data-stc="${i}">คัดลอก</button></div><div style="white-space:pre-wrap;font-size:13px;line-height:1.5;font-family:ui-monospace,monospace">${esc(v)}</div></div>`).join('')}
     </section>` : ''}
+    ${r && SCV?.admin ? '<div id="scw"></div>' : ''}
   </main>${nav('profile')}`;
   const keep = () => { ST.story = $('#sts').value; ST.sceneExtra = $('#stx').value; };
   const redraw = () => { keep(); drawStory(folders); };
@@ -577,7 +580,7 @@ function drawStory(folders) {
   app.querySelectorAll('[data-stv]').forEach((e) => e.oninput = () => { ST.vehicles[Number(e.dataset.stv)].desc = e.value; });
   app.querySelectorAll('[data-strm]').forEach((b) => b.onclick = () => { ST[b.dataset.strm].splice(Number(b.dataset.i), 1); redraw(); });
   $('#stav').onclick = () => { if (ST.vehicles.length < 6) ST.vehicles.push({ name: '', desc: '' }); redraw(); };
-  app.querySelectorAll('[data-stt]').forEach((b) => b.onclick = () => { const k = b.dataset.stt; const str = k === 'style' || k === 'aspect'; const v = str ? b.dataset.v : Number(b.dataset.v); ST[k] = String(ST[k]) === String(v) ? (str ? '' : 0) : v; redraw(); });
+  app.querySelectorAll('[data-stt]').forEach((b) => b.onclick = () => { const k = b.dataset.stt; const str = k === 'style' || k === 'aspect' || k === 'narr'; const v = str ? b.dataset.v : Number(b.dataset.v); ST[k] = String(ST[k]) === String(v) ? (str ? '' : 0) : v; redraw(); });
   // @ ตัวช่วยเลือกชื่อ
   const ta = $('#sts'), pop = $('#stpop');
   const tokenAt = () => { const t = ta.value.slice(0, ta.selectionStart); const m = t.match(/@([^\s@\[\]]*)$/); return m ? { start: t.length - m[0].length, word: m[1] } : null; };
@@ -600,17 +603,154 @@ function drawStory(folders) {
   const items = r ? stItems(r) : [];
   app.querySelectorAll('[data-stc]').forEach((b) => b.onclick = () => copyTxt(items[Number(b.dataset.stc)][1]));
   const ca = $('#stcall'); if (ca) ca.onclick = () => copyTxt(items.map(([l, v]) => `## ${l}\n${v}`).join('\n\n'));
+  if (r && SCV?.admin) drawSkclip();
   const sv = $('#stsave'); if (sv) { PLIB_LAST = PLIB_LAST || Number(ST.folderId) || 0; sv.onclick = () => plibSave('story', (r.title || 'Story').slice(0, 100), r); }
   $('#stgo').onclick = async () => {
     keep();
     if (ST.story.trim().length < 5) return toast('เขียนเนื้อเรื่องก่อน');
     ST.busy = true; drawStory(folders);
     try {
-      const x = await api('api/prompts/story', { method: 'POST', body: { story: ST.story, sceneExtra: ST.sceneExtra, cast: ST.cast, scenes: ST.scenes, vehicles: ST.vehicles.filter((v) => v.name.trim()), props: ST.props.map((v) => ({ name: v.name, desc: v.desc, use: ST_USE_EN[v.use] || '' })), style: ST.style, aspect: ST.aspect, duration: ST.duration, shots: ST.shots } });
-      ST.res = x.result; toast(`สร้างเสร็จ · วันนี้เหลือ ${x.left} ครั้ง`);
+      const x = await api('api/prompts/story', { method: 'POST', body: { story: ST.story, sceneExtra: ST.sceneExtra, cast: ST.cast, scenes: ST.scenes, vehicles: ST.vehicles.filter((v) => v.name.trim()), props: ST.props.map((v) => ({ name: v.name, desc: v.desc, use: ST_USE_EN[v.use] || '' })), style: ST.style, aspect: ST.aspect, duration: ST.duration, shots: ST.shots, total: ST.total, narr: ST.narr } });
+      ST.res = x.result; ST.itemId = 0; SK = null; toast(`สร้างเสร็จ · วันนี้เหลือ ${x.left} ครั้ง`);
     } catch (e) { toast(e.message); }
     ST.busy = false; if (location.hash.startsWith('#prompts?tab=story')) { drawStory(folders); setTimeout(() => $('#stres')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 100); }
   };
+}
+// ===== 🎬 สร้างคลิปจากเรื่อง (แอดมิน): ภาพ → คลิป → เสียง → ต่อคลิป · ใช้กับทุกเรื่อง ทุกตัวละคร ทุกสินค้า =====
+// พรอมต์ส่งตามที่แก้ทุกตัวอักษร · AI ปรับเมื่อสั่งเท่านั้น (ย้อนได้) · ช่วงเข้า/ออกคลิปค้างภาพ+เฟด ไม่ตัดดื้อๆ
+let SK = null;
+const SK_MODE = [['nar', '🎙️ มีผู้บรรยาย'], ['talk', '🗣️ ตัวละครพูด'], ['none', '🎵 ไม่มีเสียงพูด']];
+const SK_TOT = [[0, 'ไม่กำหนด'], [15, '15 วิ'], [30, '30 วิ'], [45, '45 วิ'], [60, '60 วิ'], [90, '90 วิ']];
+const SK_EDGE = [0, 0.3, 0.5, 0.7, 1, 1.5, 2];
+const skJob = (id) => (id && SK?.jobs?.[id]) || null;
+const skSum = (C) => (C.shots || []).reduce((a, s) => a + (Number(s.sec) || 0), 0);
+const skBusy = () => !!SK && ((SK.clip?.shots || []).some((s) => [...(s.tries || []), s.clip].some((id) => { const j = skJob(id); return j && !['done', 'error'].includes(j.status); })) || SK.render?.status === 'working');
+const skUser = (C) => ({ mode: C.mode, total: C.total, lead: C.lead, tail: C.tail, xf: C.xf, speed: C.speed, voice: C.voice, voices: C.voices, bg: { text: C.bg?.text || '', lvl: C.bg?.lvl || 'mid' }, refs: C.refs, shots: C.shots.map((s) => ({ id: s.id, img: s.img, mo: s.mo, sec: s.sec, vo: s.vo, who: s.who, note: s.note })) });
+async function skSaveNow() { if (!SK?.dirty) return; clearTimeout(SK.t); SK.dirty = false; try { const x = await api(`api/sclip/${SK.id}`, { method: 'PUT', body: skUser(SK.clip) }); SK.jobs = x.jobs; } catch (e) { toast(e.message); } }
+const skSave = () => { SK.dirty = true; clearTimeout(SK.t); SK.t = setTimeout(skSaveNow, 900); };
+async function skAct(p, body = {}, msg = '') {
+  await skSaveNow();
+  try { const x = await api(`api/sclip/${SK.id}${p}`, { method: 'POST', body }); if (x.clip) { SK.clip = x.clip; SK.jobs = x.jobs; } if (x.render !== undefined) SK.render = x.render; if (x.errors?.length) toast(x.errors.slice(0, 2).join(' · ')); else if (msg) toast(msg); return x; }
+  catch (e) { toast(e.message); return null; } finally { drawSkclip(); skPoll(); }
+}
+async function skStart() {
+  const r = ST.res; if (!r) return;
+  if (!ST.itemId) {
+    const fid = Number(ST.folderId) || 0;
+    try { const x = await api('api/plib/items', { method: 'POST', body: { kind: 'story', title: (r.title || 'Story').slice(0, 100), data: r, folderId: fid, folderName: fid ? '' : 'คลิปจากเรื่อง' } }); ST.itemId = x.id; toast('บันทึกเรื่องลงโฟลเดอร์แล้ว'); }
+    catch (e) { return toast(e.message); }
+  }
+  try { const x = await api(`api/sclip/${ST.itemId}`); SK = { id: ST.itemId, clip: x.clip, jobs: x.jobs, render: x.render, ask: {} }; if (!x.clip.at || !r.clip) { SK.dirty = true; await skSaveNow(); } }
+  catch (e) { return toast(e.message); }
+  drawSkclip(); skPoll();
+}
+function skPoll() {
+  clearTimeout(SK?.poll); if (!SK || !skBusy()) return;
+  SK.poll = setTimeout(async () => {
+    if (!SK || !document.getElementById('scw')) return;
+    try {
+      if (SK.render?.status === 'working') { const x = await api(`api/sclip/${SK.id}/render`); SK.render = x.render; if (x.out) SK.clip.out = x.out; if (x.render?.status === 'done') toast('ต่อคลิปเสร็จแล้ว'); }
+      const ids = [...new Set(SK.clip.shots.flatMap((s) => [...(s.tries || []), s.clip]).filter(Boolean))];
+      if (ids.length) { const x = await api(`api/comfy/jobs?ids=${ids.join(',')}`); for (const j of x.jobs || x.items || []) SK.jobs[j.id] = j; }
+    } catch {}
+    if (!document.querySelector('#scw textarea:focus, #scw input:focus, #scw select:focus')) drawSkclip();
+    skPoll();
+  }, 6000);
+}
+function skShotHtml(C, s, i) {
+  const st = (j) => (!j ? '' : j.status === 'done' ? '✅' : j.status === 'error' ? `❌ ${esc((j.error || '').slice(0, 60))}` : j.status === 'waiting' ? '⏳ รอ pod' : j.status === 'running' ? '⚙️ กำลังทำ' : `⏳ คิว${j.queue ? ` ${j.queue}` : ''}`);
+  const thumbs = (s.tries || []).map((id) => { const j = skJob(id); if (!j) return ''; if (j.status !== 'done') return `<span class="sc-wait">${st(j)}</span>`; return (j.outputs || []).filter((o) => o.kind === 'image').map((o) => `<button type="button" class="sc-th" data-scpick="${s.id}|${j.id}|${esc(o.f)}" aria-pressed="${s.pick?.job === j.id && s.pick?.f === o.f}" aria-label="เลือกภาพนี้"><img src="api/comfy/out/${j.id}/${encodeURIComponent(o.f)}" alt="" loading="lazy"></button>`).join(''); }).join('');
+  const cj = skJob(s.clip); const cv = cj?.status === 'done' && (cj.outputs || []).find((o) => o.kind === 'video');
+  const cast = [...new Set([...(ST.res?.input?.cast || []).map((c) => c.name), s.who].filter(Boolean))];
+  const audOk = s.audio?.f; const stale = audOk && s.audio.text !== s.vo;
+  return `<div class="card sc-shot" style="gap:8px;padding:12px;background:var(--s2)">
+    <div class="row between" style="gap:6px;flex-wrap:wrap"><b>ช็อต ${i + 1}</b><span class="row" style="gap:4px"><input type="number" min="0.5" max="15" step="0.1" value="${s.sec}" data-scsec="${s.id}" aria-label="วินาทีช็อต ${i + 1}" style="width:72px"> วิ
+      <button type="button" class="btn ghost sm" data-scmv="${s.id}|-1" aria-label="เลื่อนขึ้น" ${i ? '' : 'disabled'}>↑</button><button type="button" class="btn ghost sm" data-scmv="${s.id}|1" aria-label="เลื่อนลง" ${i < C.shots.length - 1 ? '' : 'disabled'}>↓</button><button type="button" class="btn ghost sm" data-scdel="${s.id}" aria-label="ลบช็อต">🗑</button></span></div>
+    ${C.mode !== 'none' ? `<label class="f">${C.mode === 'talk' ? '🗣️ บทพูด (ไทย)' : '🎙️ คำบรรยาย (ไทย)'}${C.mode === 'talk' ? `<select data-scwho="${s.id}" aria-label="ผู้พูด"><option value="">— ไม่มีคนพูด —</option>${cast.map((n) => `<option${n === s.who ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select>` : ''}<textarea rows="2" maxlength="600" data-scvo="${s.id}">${esc(s.vo)}</textarea></label>` : ''}
+    <label class="f">🖼️ พรอมต์ภาพ (EN · ส่งตามนี้ทุกตัวอักษร)<textarea rows="5" maxlength="8000" spellcheck="false" data-scimg="${s.id}" style="font-family:ui-monospace,monospace;font-size:12px">${esc(s.img)}</textarea></label>
+    <label class="f">🎬 พรอมต์การเคลื่อนไหว (EN)<textarea rows="3" maxlength="3000" spellcheck="false" data-scmo="${s.id}" style="font-family:ui-monospace,monospace;font-size:12px">${esc(s.mo)}</textarea></label>
+    <div class="row" style="gap:6px"><input type="text" maxlength="600" data-scask="${s.id}" value="${esc(SK.ask[s.id] || '')}" placeholder="บอก AI (ไทย) เช่น ให้ยิ้มมากขึ้น กล้องซูมเข้า" style="flex:1"><button type="button" class="btn ghost sm" data-scai="${s.id}">✨ AI ปรับ</button>${s.prev ? `<button type="button" class="btn ghost sm" data-scundo="${s.id}">↩️ ย้อน</button>` : ''}</div>
+    ${thumbs ? `<div class="sc-ths">${thumbs}</div>` : ''}
+    <div class="row" style="gap:6px;flex-wrap:wrap">
+      <button type="button" class="btn ghost sm" data-scshot="${s.id}">🎨 สร้างภาพ${s.tries?.length ? 'เพิ่ม' : ''}</button>
+      ${C.mode !== 'none' && s.vo ? `<button type="button" class="btn ghost sm" data-scvoice="${s.id}">🎙️ ${audOk ? (stale ? 'ทำเสียงใหม่ (บทเปลี่ยน)' : 'ทำเสียงใหม่') : 'ทำเสียง'}</button>${audOk ? `<audio controls preload="none" src="api/sclip/${SK.id}/audio/${s.audio.f}" style="height:32px;max-width:180px"></audio>` : ''}` : ''}
+      <button type="button" class="btn ghost sm" data-scmotion="${s.id}" ${s.pick ? '' : 'disabled'}>🎬 ${C.mode === 'talk' && s.vo ? 'ทำคลิปพูด' : 'ทำภาพเคลื่อนไหว'}</button>
+    </div>
+    ${s.clip ? `<span class="muted" style="font-size:12px">คลิป: ${st(cj) || '—'} ${cv ? `<a href="api/comfy/out/${cj.id}/${encodeURIComponent(cv.f)}" target="_blank" rel="noopener">ดู</a>` : ''}</span>` : s.pick ? '<span class="muted" style="font-size:12px">ยังไม่ทำคลิป · ตอนต่อจะใช้ภาพที่เลือกซูมช้าแทน</span>' : ''}
+  </div>`;
+}
+let SK_DRAW = false;
+function drawSkclip() {
+  const w = document.getElementById('scw'); if (!w || SK_DRAW) return;
+  SK_DRAW = true; try { const a = document.activeElement; if (a && w.contains(a)) a.blur(); skDraw(w); } finally { SK_DRAW = false; }
+}
+function skDraw(w) {
+  if (!SK || SK.id !== ST.itemId) { w.innerHTML = `<section class="card" style="gap:8px"><b>🎬 สร้างคลิปจากเรื่องนี้</b><span class="muted" style="font-size:13px">ทำภาพทีละช็อตบน pod → เลือกภาพ → ทำคลิป/เสียง → ต่อเป็นคลิปเดียว (เรื่องจะถูกบันทึกลงโฟลเดอร์ที่เลือกอยู่)</span><button type="button" class="btn" id="scstart">🎬 เริ่มทำคลิป</button></section>`; $('#scstart').onclick = skStart; return; }
+  const C = SK.clip; const sum = skSum(C); const tot = sum + C.lead + C.tail; const R = SK.render; const O = C.out;
+  const chip = (k, v, l, cur) => `<button type="button" class="chip" data-scset="${k}" data-v="${v}" aria-pressed="${String(cur) === String(v)}">${l}</button>`;
+  const vsel = (cur, attr) => `<select ${attr}><option value="">— เลือกเสียง —</option>${scVoiceList(cur).map((v) => `<option value="${v.id}"${v.id === cur ? ' selected' : ''}>${esc(v.name)}</option>`).join('')}</select>`;
+  const cast = [...new Set([...(ST.res?.input?.cast || []).map((c) => c.name), ...C.shots.map((s) => s.who)].filter(Boolean))];
+  const refOpts = [...Object.values(DM.chars || {}).map((ch) => { const p = ch.poses.find((x) => x.id === ch.main) || ch.poses[0]; return p && { t: 'pose', slug: ch.slug, id: p.id, name: ch.name || ch.slug, url: p.url, ic: '🧑' }; }),
+    ...(DM.locs || []).map((m) => { const im = m.imgs.find((x) => x.id === m.main) || m.imgs[0]; return im && { t: 'loc', slug: m.slug, id: im.id, name: m.name || m.slug, url: im.url, ic: '🎬' }; }),
+    ...(DM.props || []).map((p) => { const im = prMain(p); return im && { t: 'prop', slug: p.slug, id: im.id, name: p.title || p.slug, url: im.url, ic: '📦' }; })].filter(Boolean);
+  w.innerHTML = `<section class="card" style="gap:12px" id="scbox"><div class="row between"><b>🎬 สร้างคลิปจากเรื่องนี้</b>${skBusy() ? '<span class="bd-tag">กำลังทำ</span>' : ''}</div>
+    <div class="f"><b style="font-size:14px">วิธีเล่าเรื่อง</b><div class="chips">${SK_MODE.map(([v, l]) => chip('mode', v, l, C.mode)).join('')}</div></div>
+    ${C.mode === 'nar' ? `<label class="f">เสียงผู้บรรยาย${vsel(C.voice, 'id="scvoice"')}</label>` : ''}
+    ${C.mode === 'talk' ? `<div class="f"><b style="font-size:14px">เสียงตัวละคร</b>${cast.length ? cast.map((n) => `<label class="row" style="gap:6px"><span style="min-width:80px">${esc(n)}</span>${vsel(C.voices?.[n] || '', `data-scvc="${esc(n)}"`)}</label>`).join('') : '<span class="muted" style="font-size:13px">ยังไม่มีผู้พูด · เลือกผู้พูดในแต่ละช็อต</span>'}</div>` : ''}
+    ${C.mode !== 'none' ? `<label class="f">ความเร็วเสียง <select id="scspeed">${[0.9, 1, 1.1, 1.2, 1.3].map((v) => `<option value="${v}"${Number(C.speed) === v ? ' selected' : ''}>${v}×</option>`).join('')}</select></label>` : ''}
+    <div class="f"><b style="font-size:14px">ความยาวรวม <span class="muted" style="font-weight:400">(ตอนนี้ ${tot.toFixed(1)} วิ = ช็อต ${sum.toFixed(1)} + เข้า ${C.lead} + ออก ${C.tail})</span></b><div class="chips">${SK_TOT.map(([v, l]) => chip('total', v, l, C.total)).join('')}</div>${C.total && Math.abs(tot - C.total) > 1 ? `<span class="muted" style="font-size:12px">ยังไม่ตรง ${C.total} วิ · กด ✨ ให้ AI จัดทั้งเรื่อง หรือแก้วินาทีเอง</span>` : ''}</div>
+    <div class="grid2"><label class="f">ช่วงเข้าคลิป (ค้างภาพ+เฟดเข้า)<select id="sclead">${SK_EDGE.map((v) => `<option value="${v}"${Number(C.lead) === v ? ' selected' : ''}>${v ? `${v} วิ` : 'ไม่มี'}</option>`).join('')}</select></label>
+      <label class="f">ช่วงจบคลิป (ค้างภาพ+เฟดออก)<select id="sctail">${SK_EDGE.map((v) => `<option value="${v}"${Number(C.tail) === v ? ' selected' : ''}>${v ? `${v} วิ` : 'ไม่มี'}</option>`).join('')}</select></label></div>
+    <div class="f"><b style="font-size:14px">ต่อระหว่างช็อต</b><div class="chips">${chip('xf', 'cut', 'ตัดตรง', C.xf)}${chip('xf', 'dip', 'จางผ่านดำ', C.xf)}</div></div>
+    <div class="f"><b style="font-size:14px">🎵 เสียงพื้นหลัง <span class="muted" style="font-weight:400">ไม่บังคับ · พิมพ์ไทยได้</span></b><div class="row" style="gap:6px"><input id="scbg" type="text" maxlength="300" value="${esc(C.bg?.text || '')}" placeholder="เช่น เพลงบรรเลงสดใส กีตาร์โปร่งเบาๆ" style="flex:1"><button type="button" class="btn ghost sm" id="scbgo">${C.bg?.f ? 'ทำใหม่' : 'สร้าง'}</button></div>
+      <div class="row" style="gap:6px">${C.bg?.f ? `<audio controls preload="none" src="api/sclip/${SK.id}/audio/${C.bg.f}" style="height:32px;flex:1"></audio>` : ''}${C.mode !== 'none' ? `<select id="sclvl" aria-label="ความดัง">${[['low', 'เบา'], ['mid', 'กลาง'], ['high', 'ดัง']].map(([v, l]) => `<option value="${v}"${C.bg?.lvl === v ? ' selected' : ''}>${l}</option>`).join('')}</select>` : ''}</div></div>
+    <div class="f"><b style="font-size:14px">ภาพอ้างอิง <span class="muted" style="font-weight:400">ส่งไปทุกช็อต · สูงสุด 4 · ในพรอมต์เรียก image1, image2…</span></b>
+      <div class="ig-sel">${C.refs.length ? C.refs.map((r, i) => `<div class="ig-ref"><img src="${esc(r.url)}" alt=""><span class="ig-n">image${i + 1}</span><button type="button" class="ig-x" data-scunref="${i}" aria-label="เอาออก">✕</button></div>`).join('') : '<span class="muted" style="font-size:13px">ยังไม่ได้เลือก (สร้างจากข้อความล้วน)</span>'}</div>
+      ${refOpts.length ? `<details><summary class="muted" style="font-size:13px">+ เลือกจากคลัง (ตัวละคร ฉาก สินค้า ทุกเรื่อง)</summary><div class="chips" style="margin-top:6px">${refOpts.map((r, i) => `<button type="button" class="chip" data-scref="${i}" aria-pressed="${C.refs.some((x) => x.t === r.t && x.slug === r.slug)}">${r.ic} ${esc(String(r.name).slice(0, 24))}</button>`).join('')}</div></details>` : ''}</div>
+    <div class="f"><b style="font-size:14px">✨ ให้ AI จัดทั้งเรื่อง</b><span class="muted" style="font-size:12px">จัดวินาทีให้พอดีความยาว เขียนบท${C.mode === 'nar' ? 'บรรยาย' : C.mode === 'talk' ? 'พูด' : ''}ไทย และอ้างภาพ image1… ให้ · แก้ต่อเองได้ทุกช่อง</span>
+      <div class="row" style="gap:6px"><input id="scaskall" type="text" maxlength="600" value="${esc(SK.ask._all || '')}" placeholder="สั่งเพิ่ม (ไม่บังคับ) เช่น เปิดเรื่องให้ลุ้น จบด้วยโชว์สินค้า" style="flex:1"><button type="button" class="btn ghost sm" id="scaiall">✨ จัดให้</button>${C.prevAll ? '<button type="button" class="btn ghost sm" id="scundoall">↩️ ย้อน</button>' : ''}</div></div>
+    ${C.shots.map((s, i) => skShotHtml(C, s, i)).join('')}
+    <button type="button" class="btn ghost sm" id="scadd">+ เพิ่มช็อต</button>
+    <div class="grid2"><button type="button" class="btn ghost" data-scall="shot">🎨 ภาพทุกช็อตที่ยังไม่มี</button>${C.mode !== 'none' ? '<button type="button" class="btn ghost" data-scall="voice">🎙️ เสียงทุกช็อต</button>' : ''}<button type="button" class="btn ghost" data-scall="motion">🎬 คลิปทุกช็อตที่เลือกภาพแล้ว</button></div>
+    <button type="button" class="btn" id="scrender" ${R?.status === 'working' ? 'disabled' : ''}>${R?.status === 'working' ? `กำลังต่อคลิป… ${esc(R.step || '')}` : '📦 ต่อเป็นคลิป'}</button>
+    ${R?.status === 'error' ? `<span style="color:var(--bad,#c00);font-size:13px">ต่อคลิปไม่สำเร็จ: ${esc(R.error)}</span>` : ''}
+    ${O?.f ? `<div class="card" style="gap:8px;padding:12px"><b>คลิปล่าสุด · ${O.sec?.toFixed?.(1) || ''} วิ</b><video controls playsinline preload="metadata" src="api/sclip/${SK.id}/file/${O.f}" style="width:100%;max-height:70vh;background:#000;border-radius:10px"></video>
+      <div class="grid2"><a class="btn dark" href="api/sclip/${SK.id}/file/${O.f}?dl=1">⬇️ ดาวน์โหลด MP4</a>${O.srt ? `<a class="btn ghost" href="api/sclip/${SK.id}/file/${O.srt}?dl=1">ซับ .srt</a>` : ''}</div>
+      ${O.warn?.length ? `<details><summary class="muted" style="font-size:13px">หมายเหตุ ${O.warn.length} ข้อ</summary><ul style="margin:4px 0;padding-left:18px;font-size:12px">${O.warn.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></details>` : ''}</div>` : ''}
+  </section>`;
+  const sh = (id) => C.shots.find((s) => s.id === id);
+  w.querySelectorAll('[data-scset]').forEach((b) => b.onclick = () => { const k = b.dataset.scset; C[k] = k === 'total' ? Number(b.dataset.v) : b.dataset.v; skSave(); drawSkclip(); });
+  const on = (sel, ev, fn) => w.querySelectorAll(sel).forEach((el) => el.addEventListener(ev, fn));
+  on('#scvoice', 'change', (e) => { C.voice = e.target.value; skSave(); });
+  on('[data-scvc]', 'change', (e) => { C.voices = { ...(C.voices || {}), [e.target.dataset.scvc]: e.target.value }; skSave(); });
+  on('#scspeed', 'change', (e) => { C.speed = Number(e.target.value); skSave(); });
+  on('#sclead', 'change', (e) => { C.lead = Number(e.target.value); skSave(); drawSkclip(); });
+  on('#sctail', 'change', (e) => { C.tail = Number(e.target.value); skSave(); drawSkclip(); });
+  on('#scbg', 'input', (e) => { C.bg = { ...(C.bg || {}), text: e.target.value }; skSave(); });
+  on('#sclvl', 'change', (e) => { C.bg = { ...(C.bg || {}), lvl: e.target.value }; skSave(); });
+  on('[data-scsec]', 'change', (e) => { const s = sh(e.target.dataset.scsec); s.sec = Math.max(0.5, Math.min(15, Math.round((Number(e.target.value) || 4) * 10) / 10)); skSave(); drawSkclip(); });
+  on('[data-scvo]', 'input', (e) => { sh(e.target.dataset.scvo).vo = e.target.value; skSave(); });
+  on('[data-scwho]', 'change', (e) => { sh(e.target.dataset.scwho).who = e.target.value; skSave(); drawSkclip(); });
+  on('[data-scimg]', 'input', (e) => { sh(e.target.dataset.scimg).img = e.target.value; skSave(); });
+  on('[data-scmo]', 'input', (e) => { sh(e.target.dataset.scmo).mo = e.target.value; skSave(); });
+  on('[data-scask]', 'input', (e) => { SK.ask[e.target.dataset.scask] = e.target.value; });
+  on('#scaskall', 'input', (e) => { SK.ask._all = e.target.value; });
+  w.querySelectorAll('[data-scmv]').forEach((b) => b.onclick = () => { const [id, d] = b.dataset.scmv.split('|'); const i = C.shots.findIndex((s) => s.id === id); const j = i + Number(d); if (j < 0 || j >= C.shots.length) return; [C.shots[i], C.shots[j]] = [C.shots[j], C.shots[i]]; skSave(); drawSkclip(); });
+  w.querySelectorAll('[data-scdel]').forEach((b) => b.onclick = () => { if (!scSure(b, 'แตะอีกครั้งเพื่อลบ')) return; C.shots = C.shots.filter((s) => s.id !== b.dataset.scdel); skSave(); drawSkclip(); });
+  $('#scadd').onclick = () => { C.shots.push({ id: Math.random().toString(36).slice(2, 10), img: '', mo: '', sec: 3, vo: '', who: '' }); skSave(); drawSkclip(); };
+  w.querySelectorAll('[data-scref]').forEach((b) => b.onclick = () => { const r = refOpts[Number(b.dataset.scref)]; const k = C.refs.findIndex((x) => x.t === r.t && x.slug === r.slug); if (k >= 0) C.refs.splice(k, 1); else { if (C.refs.length >= 4) return toast('ภาพอ้างอิงเต็ม 4 ภาพแล้ว'); C.refs.push({ t: r.t, slug: r.slug, id: r.id, name: r.name, url: r.url }); } skSave(); drawSkclip(); });
+  w.querySelectorAll('[data-scunref]').forEach((b) => b.onclick = () => { C.refs.splice(Number(b.dataset.scunref), 1); skSave(); drawSkclip(); });
+  w.querySelectorAll('[data-scpick]').forEach((b) => b.onclick = () => { const [id, job, f] = b.dataset.scpick.split('|'); const s = sh(id); const un = s.pick?.job === job && s.pick?.f === f; skAct('/pick', { shotId: id, job: un ? '' : job, f }); });
+  w.querySelectorAll('[data-scai]').forEach((b) => b.onclick = async () => { b.disabled = true; b.textContent = 'AI กำลังปรับ…'; const x = await skAct('/ai', { shotId: b.dataset.scai, ask: SK.ask[b.dataset.scai] || '', clip: skUser(C) }, 'AI ปรับแล้ว · แก้ต่อได้ / ↩️ ย้อนได้'); if (x) SK.ask[b.dataset.scai] = ''; });
+  w.querySelectorAll('[data-scundo]').forEach((b) => b.onclick = () => skAct('/undo', { shotId: b.dataset.scundo }, 'ย้อนแล้ว'));
+  const aa = $('#scaiall'); if (aa) aa.onclick = async () => { aa.disabled = true; aa.textContent = 'AI กำลังจัด… (10–40 วิ)'; const x = await skAct('/ai', { ask: SK.ask._all || '', clip: skUser(C) }, 'AI จัดทั้งเรื่องแล้ว · แก้ต่อได้ / ↩️ ย้อนได้'); if (x) SK.ask._all = ''; };
+  const ua = $('#scundoall'); if (ua) ua.onclick = () => skAct('/undo', {}, 'ย้อนแล้ว');
+  w.querySelectorAll('[data-scshot]').forEach((b) => b.onclick = () => { if (!scSure(b, 'แตะอีกครั้ง: ส่งสร้าง 2 ภาพ')) return; skAct('/shot', { shotId: b.dataset.scshot }, 'ส่งสร้างภาพแล้ว'); });
+  w.querySelectorAll('[data-scvoice]').forEach((b) => b.onclick = () => { if (!scSure(b, 'แตะอีกครั้ง: ทำเสียง (ใช้เครดิต)')) return; b.disabled = true; skAct('/voice', { shotId: b.dataset.scvoice }, 'ทำเสียงแล้ว'); });
+  w.querySelectorAll('[data-scmotion]').forEach((b) => b.onclick = () => { if (!scSure(b, 'แตะอีกครั้ง: ส่งทำคลิป')) return; skAct('/motion', { shotId: b.dataset.scmotion }, 'ส่งทำคลิปแล้ว'); });
+  w.querySelectorAll('[data-scall]').forEach((b) => b.onclick = () => { if (!scSure(b, 'แตะอีกครั้งเพื่อยืนยัน')) return; b.disabled = true; b.textContent = 'กำลังส่ง…'; skAct('/all', { step: b.dataset.scall }, 'ส่งแล้ว'); });
+  const bg = $('#scbgo'); if (bg) bg.onclick = () => { if (!scSure(bg, 'แตะอีกครั้ง (ใช้เครดิต)')) return; bg.disabled = true; bg.textContent = 'กำลังสร้าง…'; skAct('/bg', { text: C.bg?.text || '' }, 'สร้างเสียงพื้นหลังแล้ว'); };
+  $('#scrender').onclick = () => skAct('/render', {}, 'เริ่มต่อคลิป');
 }
 // ===== เขียนเรื่องจากบทละคร: EP → ฉาก → ฉากย่อย · สรุปเหตุการณ์ (ต้องอนุมัติ) → ใช้เขียนพรอมต์ช็อต =====
 const stSubProps = (B) => [...new Set([...(B.lines || []).map((L) => L.prop?.slug), B.prop].filter(Boolean))];

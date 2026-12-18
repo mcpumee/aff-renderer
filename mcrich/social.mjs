@@ -260,5 +260,16 @@ export function registerSocial(app, { q, auth, wrap, log, DATA_DIR, rand, PUBLIC
     q("UPDATE schedules SET status='scheduled' WHERE status='posting' AND target_id IS NOT NULL").catch(() => {});
     setInterval(() => tick().catch((e) => log('publish tick', e.message)), 30e3).unref();
   }
-  return { start, ready, pubUrl };
+  // ใช้จากโมดูลอื่น (เช่น อนุมัติ EP ละคร) · คิวเดียวกับโพสต์ตรง
+  async function queue(uid, workId, accIds, at, opt = {}) {
+    const ids = (accIds || []).map(Number).filter(Boolean).slice(0, 10);
+    const accs = ids.length ? (await q('SELECT * FROM social_accounts WHERE user_id=$1 AND id = ANY($2)', [uid, ids])).rows : [];
+    if (!accs.length) throw new Error('เลือกเพจ/บัญชีที่จะโพสต์');
+    const when = at < new Date() ? new Date() : at;
+    for (const a of accs) await q('INSERT INTO schedules(user_id,work_id,platform,at,note,target_id,opts) VALUES($1,$2,$3,$4,$5,$6,$7)', [uid, workId, KIND_PLAT[a.kind], when, `โพสต์ตรง ${a.name}`, a.id, opt]);
+    setTimeout(() => tick().catch(() => {}), 500);
+    return accs.length;
+  }
+  const accounts = async (uid) => (await q('SELECT * FROM social_accounts WHERE user_id=$1 ORDER BY kind, name', [uid])).rows.map(view);
+  return { start, ready, pubUrl, queue, accounts };
 }

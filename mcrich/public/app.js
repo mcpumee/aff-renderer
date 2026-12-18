@@ -793,6 +793,7 @@ function stDramaHtml() {
     <section class="bd-epbox">
       <div class="bd-row"><b>คลิปทั้ง ${esc(E.title || `EP ${ST.dEp + 1}`)}</b>${stAsmLine(em, `ep-${E.id}`, `${code}-e${p2c(ST.dEp + 1)}-full`) || '<span class="muted">ยังไม่ได้ต่อ</span>'}</div>
       ${stShopHtml(D, E)}
+      ${stPostHtml(D, E, ST.dEp, em)}
       ${em?.warn?.length && !em.pending ? `<details class="bd-more"><summary>หมายเหตุ ${em.warn.length} ข้อ</summary><ul class="st-miss">${em.warn.slice(0, 8).map((w) => `<li>${esc(w)}</li>`).join('')}</ul></details>` : ''}
       ${toRun.length ? `<button type="button" class="btn" id="strunep">${ST_ARM === `run:${E.id}` ? `กดอีกครั้งเพื่อยืนยัน · ${toRun.length} ฉากย่อย · ${nLines} ภาพ + ${nLines} คลิป` : `ส่งผลิตทุกฉากย่อยที่พร้อม (${toRun.length})`}</button>` : ''}
       <div class="bd-acts"><button type="button" class="btn ghost sm" id="stasmep" ${em?.pending ? 'disabled' : ''}>${ST_ARM === `ep:${E.id}` ? `ยังไม่พร้อม ${notReady} ฉากย่อย · กดอีกครั้งเพื่อต่อแบบร่าง` : 'ต่อคลิปทั้ง EP'}</button>
@@ -809,6 +810,56 @@ function stShopText(D, E) {
   if (!ps.length) return null;
   const lines = ps.map((p) => { const ls = PR_LINKS.filter(([k]) => p.links?.[k]).map(([k, l]) => `${l}: ${p.links[k]}`); return `• ${p.title}${p.pitch ? ` — ${p.pitch}` : ''}${ls.length ? `\n  ${ls.join('\n  ')}` : '\n  (ยังไม่ใส่ลิงก์)'}`; });
   return { ps, text: `${ST.drama.title} · ${E.title || `EP ${ST.dEp + 1}`}\n\n🛒 สินค้าในตอนนี้\n${lines.join('\n')}\n\n#โฆษณา โพสต์นี้มีลิงก์ affiliate เราได้ค่าคอมมิชชันเมื่อซื้อผ่านลิงก์ (ราคาเท่าเดิม)` };
+}
+// 📤 อนุมัติ EP + ตั้งโพสต์ลงเพจ (ใช้คิวโพสต์ตรง)
+let ST_POST = { acc: null, list: {}, open: {}, cap: {}, at: {}, pick: null, busy: false };
+const stNext19 = () => { const d = new Date(); d.setHours(19, 0, 0, 0); if (d < new Date(Date.now() + 10 * 60e3)) d.setDate(d.getDate() + 1); const o = new Date(d.getTime() - d.getTimezoneOffset() * 60e3); return o.toISOString().slice(0, 16); };
+function stPostCap(D, E, ei) {
+  const story = ST.drama?.title || D.title || 'ละคร'; const ep = `EP${ei + 1}`; const tag = String(story).replace(/[^\p{L}\p{N}]/gu, '');
+  const shop = ST.shop?.[E.id] ?? stShopText(D, E)?.text ?? '';
+  return `[${story}] ${E.title || ep}\n\n🎬 ${story} ${ep}\n⏮️ ตอนก่อนหน้า: แท็บ Reels ของเพจ\n⏭️ ตอนต่อไป: คืนพรุ่งนี้ 1 ทุ่ม\n\n💬 ถ้าเป็นคุณจะทำยังไงต่อ? คอมเมนต์บอกได้เลย${shop ? `\n\n${shop}` : ''}\n\n#ละครหลังข่าว #${tag} #ละครสั้น #ละครแนวตั้ง #ละครAI`;
+}
+const ST_PST = { scheduled: 'รอโพสต์', posting: 'กำลังโพสต์', posted: 'โพสต์แล้ว', failed: 'ไม่สำเร็จ' };
+function stPostHtml(D, E, ei, em) {
+  if (!em || em.pending || em.status !== 'done') return '';
+  const op = !!ST_POST.open[E.id]; const list = ST_POST.list[E.id] || [];
+  const accs = (ST_POST.acc?.accounts || []);
+  const pick = ST_POST.pick || new Set(accs.filter((a) => a.kind === 'fbpage' && /ละครหลังข่าว/.test(a.name)).map((a) => a.id));
+  const when = (t) => new Date(t).toLocaleString('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  const hist = list.length ? `<ul class="st-miss">${list.map((x) => `<li>${esc(x.name || x.platform)} · ${when(x.at)} · <b>${ST_PST[x.status] || x.status}</b>${x.url ? ` · <a href="${esc(x.url)}" target="_blank" rel="noopener">ดูโพสต์</a>` : ''}${x.error ? ` <span class="ig-warn">${esc(x.error)}</span>` : ''}${x.status === 'scheduled' ? ` <button type="button" class="btn ghost sm" data-stpostx="${x.id}">ยกเลิก</button>` : ''}</li>`).join('')}</ul>` : '';
+  const k = `post:${E.id}`;
+  return `<details class="bd-more" id="stpost"${op ? ' open' : ''}><summary>📤 อนุมัติ + ตั้งโพสต์ลงเพจ${list.filter((x) => x.status === 'scheduled').length ? ` · รอโพสต์ ${list.filter((x) => x.status === 'scheduled').length}` : ''}${list.some((x) => x.status === 'posted') ? ' · โพสต์แล้ว ✓' : ''}</summary>
+    ${!ST_POST.acc ? '<span class="muted">กำลังโหลดเพจ…</span>' : !accs.length ? `<span class="muted">ยังไม่ได้เชื่อมเพจ · <a href="#social">เชื่อม Facebook</a></span>` : `
+    <span class="bd-hint">ดูคลิปให้จบก่อนอนุมัติ${em.draft ? ' · <b>คลิปนี้ยังเป็นร่าง</b> ต่อให้ครบก่อนโพสต์' : ''}</span>
+    <div class="bd-acts" style="flex-wrap:wrap">${accs.map((a) => `<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-stpacc="${a.id}"${pick.has(a.id) ? ' checked' : ''}> ${a.kind === 'fbpage' ? '📘' : a.kind === 'igbiz' ? '📸' : '▶️'} ${esc(a.name)}</label>`).join('')}</div>
+    <label>เวลาโพสต์ <input type="datetime-local" id="stpostat" value="${esc(ST_POST.at[E.id] || stNext19())}"></label>
+    <textarea id="stpostcap" rows="10" style="font-size:13px">${esc(ST_POST.cap[E.id] ?? stPostCap(D, E, ei))}</textarea>
+    <div class="bd-acts"><button type="button" class="btn" id="stpostgo" ${ST_POST.busy || em.draft ? 'disabled' : ''}>${ST_ARM === k ? 'กดอีกครั้งเพื่อยืนยันโพสต์' : 'อนุมัติ + ตั้งโพสต์'}</button><button type="button" class="btn ghost sm" id="stpostre">แคปชั่นใหม่</button></div>`}
+    ${hist}</details>`;
+}
+async function stPostLoad(E) {
+  try { if (!ST_POST.acc) ST_POST.acc = await api('api/drama/post/accounts'); } catch { ST_POST.acc = { accounts: [] }; }
+  try { ST_POST.list[E.id] = (await api(`api/drama/post?itemId=${ST.drama.id}&epId=${encodeURIComponent(E.id)}`)).items || []; } catch {}
+}
+function stPostBind(D, E, ei, redraw) {
+  const box = $('#stpost'); if (!box) return;
+  box.ontoggle = async () => { const was = !!ST_POST.open[E.id]; ST_POST.open[E.id] = box.open; if (box.open && !was) { await stPostLoad(E); redraw(); } };
+  const cap = $('#stpostcap'); if (cap) cap.oninput = () => { ST_POST.cap[E.id] = cap.value; };
+  const at = $('#stpostat'); if (at) at.onchange = () => { ST_POST.at[E.id] = at.value; };
+  box.querySelectorAll('[data-stpacc]').forEach((c) => { c.onchange = () => { ST_POST.pick = new Set([...box.querySelectorAll('[data-stpacc]:checked')].map((x) => Number(x.dataset.stpacc))); }; });
+  const re = $('#stpostre'); if (re) re.onclick = () => { delete ST_POST.cap[E.id]; redraw(); };
+  box.querySelectorAll('[data-stpostx]').forEach((b) => { b.onclick = async () => { try { await api(`api/drama/post/${b.dataset.stpostx}`, { method: 'DELETE' }); toast('ยกเลิกแล้ว'); } catch (e) { toast(e.message); } await stPostLoad(E); redraw(); }; });
+  const go = $('#stpostgo'); if (go) go.onclick = async () => {
+    const k = `post:${E.id}`; const targets = [...box.querySelectorAll('[data-stpacc]:checked')].map((x) => Number(x.dataset.stpacc));
+    if (!targets.length) return toast('เลือกเพจที่จะโพสต์');
+    if (ST_ARM !== k) { ST_ARM = k; redraw(); setTimeout(() => { if (ST_ARM === k) { ST_ARM = ''; if (onBoard()) redraw(); } }, 6000); return; }
+    ST_ARM = ''; ST_POST.busy = true; redraw();
+    try {
+      const v = $('#stpostat')?.value || ST_POST.at[E.id] || stNext19();
+      const r = await api('api/drama/post', { method: 'POST', body: { itemId: ST.drama.id, epId: E.id, targets, at: new Date(v).toISOString(), caption: $('#stpostcap')?.value ?? ST_POST.cap[E.id] ?? stPostCap(D, E, ei) } });
+      toast(`ตั้งโพสต์แล้ว ${r.n} ที่ · โพสต์เสร็จจะแจ้งทาง LINE`); delete ST_POST.cap[E.id]; delete ST_POST.at[E.id];
+    } catch (e) { toast(e.message); }
+    ST_POST.busy = false; await stPostLoad(E); redraw(); };
 }
 function stShopHtml(D, E) {
   const x = stShopText(D, E); if (!x) return '';
@@ -1090,6 +1141,7 @@ function stDramaBind(keep = () => {}) {
     ST_ARM = ''; ae.disabled = true;
     try { await api('api/assemble/ep', { method: 'POST', body: { itemId: ST.drama.id, epId: E.id } }); ST_ASM.eps[E.id] = { ...(ST_ASM.eps[E.id] || {}), pending: 'queued' }; toast('เริ่มต่อทั้ง EP · ฉากย่อยที่ยังไม่ได้ต่อจะต่อให้ก่อน'); } catch (e) { toast(e.message); }
     redraw(); stPoll(true); };
+  stPostBind(D, E, ST.dEp, redraw);
   const sh = $('#stshop'); if (sh) { sh.oninput = () => { ST.shop = { ...(ST.shop || {}), [E.id]: sh.value }; };
     $('#stshopcp').onclick = () => copyTxt(sh.value); $('#stshopre').onclick = () => { if (ST.shop) delete ST.shop[E.id]; boardDraw(); }; }
   // 🚀 ส่งผลิตทั้ง EP: ทุกฉากย่อยที่พร้อม (กด 2 ครั้ง)

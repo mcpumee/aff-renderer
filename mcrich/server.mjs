@@ -20,6 +20,7 @@ import { registerScriptVoice } from './scriptvoice.mjs';
 import { registerComfy } from './comfy.mjs';
 import { registerDrama } from './drama.mjs';
 import { registerAssemble } from './assemble.mjs';
+import { registerDramaPost } from './dramapost.mjs';
 import { registerTrend } from './trend.mjs';
 import { registerPromo } from './promo.mjs';
 import { registerFlow } from './flow.mjs';
@@ -433,6 +434,7 @@ registerPromptLib(app, { q, auth, wrap, onScript: (uid) => drama.touch(uid) });
 registerScriptVoice(app, { q, auth, wrap, log, DATA_DIR });
 const studioNotify = (uid, t) => chat.notifyLine(uid, t); // แจ้ง LINE (ตามการตั้งค่าแจ้งเตือนของผู้ใช้)
 const assemble = registerAssemble(app, { q, auth, wrap, log, DATA_DIR, drama, notify: studioNotify, link: `${PUBLIC_URL}/#prompts?tab=board` }); drama.setAssemble?.(assemble);
+registerDramaPost(app, { q, auth, wrap, log, DATA_DIR, assemble, social });
 const comfy = registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemble, notify: studioNotify, link: `${PUBLIC_URL}/#prompts?tab=board` });
 registerTrend(app, { q, auth, wrap, log, DATA_DIR, drama, comfy, notify: studioNotify, link: `${PUBLIC_URL}/#prompts?tab=trend` });
 registerPromo(app, { q, auth, wrap, log, DATA_DIR, drama, comfy, notify: studioNotify, link: `${PUBLIC_URL}/#prompts?tab=promo` });

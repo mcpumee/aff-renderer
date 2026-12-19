@@ -974,6 +974,7 @@ function stDramaHtml() {
     <section class="bd-epbox">
       <div class="bd-row"><b>คลิปทั้ง ${esc(E.title || `EP ${ST.dEp + 1}`)}</b>${stAsmLine(em, `ep-${E.id}`, `${code}-e${p2c(ST.dEp + 1)}-full`) || '<span class="muted">ยังไม่ได้ต่อ</span>'}</div>
       ${stShopHtml(D, E)}
+      ${stTeaserHtml(E)}
       ${em?.warn?.length && !em.pending ? `<details class="bd-more"><summary>หมายเหตุ ${em.warn.length} ข้อ</summary><ul class="st-miss">${em.warn.slice(0, 8).map((w) => `<li>${esc(w)}</li>`).join('')}</ul></details>` : ''}
       ${toRun.length ? `<button type="button" class="btn" id="strunep">${ST_ARM === `run:${E.id}` ? `กดอีกครั้งเพื่อยืนยัน · ${toRun.length} ฉากย่อย · ${nLines} ภาพ + ${nLines} คลิป` : `ส่งผลิตทุกฉากย่อยที่พร้อม (${toRun.length})`}</button>` : ''}
       ${(() => { const nP = subs.filter((x) => x.B.pass).length; const eo = ST_ASM.eps?.[`${E.id}-ok`]; return `<div class="bd-row" style="flex-wrap:wrap;gap:6px"><b>✅ ผ่านแล้ว ${nP}/${all} ฉากย่อย</b>${nP === all && all ? '<span class="bd-tag ok">ครบทั้ง EP · กด "ต่อคลิปทั้ง EP" ได้เลย</span>' : ''}</div>
@@ -984,6 +985,46 @@ function stDramaHtml() {
     </section>
     ${(E.scenes || []).map((S, si) => `<section class="bd-scene"><h3>ฉาก ${si + 1}<span>${esc(S.title || '')}</span></h3>
       ${(S.subs || []).map((B, bi) => stSubHtml(D, S, B, si, bi, code)).join('') || '<span class="muted">ยังไม่มีฉากย่อย</span>'}</section>`).join('')}`;
+}
+// 🎬 ทีเซอร์ EP: AI เลือกจังหวะเด็ดจากคลิป EP ที่ต่อแล้ว → แก้ได้ → ทำคลิป 20–30 วิ (บนเซิร์ฟเวอร์ ไม่ใช้ pod)
+let TZ = {};
+function stTeaserHtml(E) {
+  if (!SCV?.admin) return '';
+  const k = `${ST.drama.id}|${E.id}`; const T = TZ[k];
+  if (!T || !T.open) return `<button type="button" class="btn ghost sm" data-tzopen="${E.id}" style="align-self:flex-start">🎬 ทำทีเซอร์ EP นี้</button>`;
+  const P = T.plan; const j = T.job; const sum = P ? 1.8 + P.clips.reduce((a, c) => a + (c.b - c.a), 0) + 2.4 : 0;
+  return `<details class="st-shots bd-sec" open><summary class="bd-row"><b>🎬 ทีเซอร์ EP</b>${P ? `<span class="muted">${sum.toFixed(1)} วิ</span>` : ''}</summary>
+    ${!T.src ? '<span class="muted" style="font-size:13px">ยังไม่มีคลิป EP ที่ต่อแล้ว · กด "ต่อคลิปทั้ง EP" หรือ "🎞️ ต่อเฉพาะฉากที่ผ่าน" ก่อน</span>' : `<span class="muted" style="font-size:12px">ตัดจาก: ${T.src.name.endsWith('-ok') ? 'คลิปเฉพาะฉากที่ผ่าน' : 'คลิปทั้ง EP'} (${Math.round(T.src.dur)} วิ)</span>
+    <div class="row" style="gap:6px"><input type="text" maxlength="300" data-tzask value="${esc(T.ask || '')}" placeholder="บอก AI เพิ่ม (ไม่บังคับ) เช่น เน้นฉากทะเลาะ" style="flex:1"><button type="button" class="btn ghost sm" data-tzplan ${T.busy ? 'disabled' : ''}>${T.busy ? 'AI กำลังเลือก…' : P ? '✨ เลือกใหม่' : '✨ ให้ AI เลือกฉากเด็ด'}</button></div>
+    ${P ? `<label class="f">ข้อความเปิด (ไม่สปอยล์)<input type="text" maxlength="60" data-tzf="hook" value="${esc(P.hook)}"></label>
+      ${P.clips.map((c, i) => `<div class="card" style="gap:4px;padding:8px;background:var(--s2)"><div class="row" style="gap:6px;align-items:center"><b>${i + 1}</b><input type="number" step="0.1" min="0" data-tzc="${i}" data-k="a" value="${c.a}" style="width:80px" aria-label="เริ่มวินาที"> – <input type="number" step="0.1" min="0" data-tzc="${i}" data-k="b" value="${c.b}" style="width:80px" aria-label="ถึงวินาที"><span class="muted" style="font-size:12px">${(c.b - c.a).toFixed(1)} วิ</span><button type="button" class="btn ghost sm" data-tzmv="${i}" ${i ? '' : 'disabled'} aria-label="เลื่อนขึ้น">↑</button><button type="button" class="btn ghost sm" data-tzdel="${i}" aria-label="ลบ">🗑</button></div>
+        <input type="text" maxlength="120" data-tzc="${i}" data-k="t" value="${esc(c.t)}" placeholder="ซับ (ว่างได้)"></div>`).join('')}
+      <label class="f">ข้อความปิด (ค้างให้ลุ้น)<input type="text" maxlength="70" data-tzf="end" value="${esc(P.end)}"></label>
+      <label class="f">ป้ายท้าย<input type="text" maxlength="60" data-tzf="cta" value="${esc(P.cta)}"></label>
+      <label class="f">แคปชันโพสต์<textarea rows="2" maxlength="400" data-tzf="caption">${esc(P.caption)}</textarea></label>
+      <label class="f">แฮชแท็ก (เว้นวรรค)<input type="text" maxlength="200" data-tzf="tags" value="${esc(P.tags.join(' '))}"></label>
+      <button type="button" class="btn" data-tzgo ${j?.status === 'working' ? 'disabled' : ''}>${j?.status === 'working' ? 'กำลังทำทีเซอร์…' : '📦 ทำทีเซอร์'}</button>
+      ${j?.status === 'error' ? `<span class="ig-warn">ทำไม่สำเร็จ: ${esc(j.error || '')}</span>` : ''}` : ''}
+    ${T.out ? `<video controls playsinline preload="metadata" src="api/teaser/${ST.drama.id}/${E.id}/file/${T.out.f}" style="width:100%;max-height:70vh;background:#000;border-radius:10px"></video>
+      <div class="grid2"><a class="btn dark sm" href="api/teaser/${ST.drama.id}/${E.id}/file/${T.out.f}?dl=1">⬇️ ดาวน์โหลด</a><button type="button" class="btn ghost sm" data-tzcopy>📋 คัดลอกแคปชัน</button></div>` : ''}`}
+  </details>`;
+}
+async function stTeaserBind(E, redraw) {
+  const k = `${ST.drama.id}|${E.id}`; const url = `api/teaser/${ST.drama.id}/${E.id}`;
+  const set = (x) => { TZ[k] = { ...(TZ[k] || {}), ...x, open: true }; };
+  const poll = () => { clearTimeout(TZ[k]?.t); if (TZ[k]?.job?.status !== 'working') return; TZ[k].t = setTimeout(async () => { try { set(await api(url)); } catch {} if (TZ[k].job?.status === 'done') toast('ทีเซอร์เสร็จแล้ว'); redraw(); poll(); }, 4000); };
+  const o = app.querySelector(`[data-tzopen="${E.id}"]`); if (o) o.onclick = async () => { try { set(await api(url)); } catch (e) { return toast(e.message); } redraw(); poll(); };
+  const T = TZ[k]; if (!T?.open) return;
+  const save = () => { clearTimeout(T.st); T.st = setTimeout(async () => { try { set(await api(`${url}/plan`, { method: 'PUT', body: { plan: T.plan } })); } catch (e) { toast(e.message); } }, 700); };
+  const ask = app.querySelector('[data-tzask]'); if (ask) ask.oninput = () => { T.ask = ask.value; };
+  const pl = app.querySelector('[data-tzplan]'); if (pl) pl.onclick = async () => { T.busy = true; redraw(); try { set(await api(`${url}/plan`, { method: 'POST', body: { ask: T.ask || '' } })); toast('AI เลือกฉากแล้ว · แก้ได้ทุกช่อง'); } catch (e) { toast(e.message); } T.busy = false; redraw(); };
+  app.querySelectorAll('[data-tzf]').forEach((el) => el.oninput = () => { const f = el.dataset.tzf; T.plan[f] = f === 'tags' ? el.value.split(/\s+/).filter(Boolean) : el.value; save(); });
+  app.querySelectorAll('[data-tzc]').forEach((el) => el.onchange = el.oninput = () => { const c = T.plan.clips[Number(el.dataset.tzc)]; const kk = el.dataset.k; c[kk] = kk === 't' ? el.value : Number(el.value) || 0; save(); });
+  app.querySelectorAll('[data-tzdel]').forEach((b) => b.onclick = () => { T.plan.clips.splice(Number(b.dataset.tzdel), 1); save(); redraw(); });
+  app.querySelectorAll('[data-tzmv]').forEach((b) => b.onclick = () => { const i = Number(b.dataset.tzmv); [T.plan.clips[i - 1], T.plan.clips[i]] = [T.plan.clips[i], T.plan.clips[i - 1]]; save(); redraw(); });
+  const go = app.querySelector('[data-tzgo]'); if (go) go.onclick = async () => { clearTimeout(T.st); try { await api(`${url}/plan`, { method: 'PUT', body: { plan: T.plan } }); set(await api(`${url}/render`, { method: 'POST', body: {} })); toast('เริ่มทำทีเซอร์ (ประมาณ 1 นาที)'); } catch (e) { toast(e.message); } redraw(); poll(); };
+  const cp = app.querySelector('[data-tzcopy]'); if (cp) cp.onclick = () => copyTxt(`${T.plan?.caption || ''}\n${(T.plan?.tags || []).join(' ')}`.trim());
+  poll();
 }
 // 🛒 สินค้าที่ใช้ใน EP + ข้อความโพสต์ (แก้ได้ · มีป้ายโฆษณา/affiliate เสมอ)
 function stShopText(D, E) {
@@ -1285,6 +1326,7 @@ function stDramaBind(keep = () => {}) {
     ST_ARM = ''; ae.disabled = true;
     try { await api('api/assemble/ep', { method: 'POST', body: { itemId: ST.drama.id, epId: E.id } }); ST_ASM.eps[E.id] = { ...(ST_ASM.eps[E.id] || {}), pending: 'queued' }; toast('เริ่มต่อทั้ง EP · ฉากย่อยที่ยังไม่ได้ต่อจะต่อให้ก่อน'); } catch (e) { toast(e.message); }
     redraw(); stPoll(true); };
+  stTeaserBind(E, redraw);
   const sh = $('#stshop'); if (sh) { sh.oninput = () => { ST.shop = { ...(ST.shop || {}), [E.id]: sh.value }; };
     $('#stshopcp').onclick = () => copyTxt(sh.value); $('#stshopre').onclick = () => { if (ST.shop) delete ST.shop[E.id]; boardDraw(); }; }
   // 🚀 ส่งผลิตทั้ง EP: ทุกฉากย่อยที่พร้อม (กด 2 ครั้ง)

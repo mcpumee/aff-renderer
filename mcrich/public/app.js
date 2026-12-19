@@ -780,8 +780,11 @@ async function videoHub() {
       <label class="f" for="vhpod">Pod ID (จากหน้า Runpod)<input id="vhpod" type="text" maxlength="40" value="${esc(c.base || '')}" autocapitalize="off" spellcheck="false" placeholder="เช่น 73sm4ziazbof80"></label>
       <button type="button" class="btn" id="vhrun">▶️ เชื่อม pod แล้วรันคิวทั้งหมด${wait.length ? ` (${wait.length})` : ''}</button>
       <span id="vhst" class="muted" style="font-size:13px"></span>
+      <label class="lp-chk" style="font-size:14px"><input type="checkbox" id="vhauto" ${c.autoStop ? 'checked' : ''} ${c.hasRunpodKey ? '' : 'disabled'}> ⏹️ ปิด pod อัตโนมัติเมื่อคิวหมด (ว่าง ${c.idleMin || 15} นาที)</label>
+      ${c.hasRunpodKey ? (c.stopped ? `<span class="muted" style="font-size:12px">ปิดอัตโนมัติล่าสุด: ${esc(c.stopped.pod)} · ${new Date(c.stopped.at).toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' })}</span>` : '') : '<span class="muted" style="font-size:12px">ต้องใส่ Runpod API key ก่อน: สั่ง <code>cd /docker/aff-renderer && SET_MCRICH_RUNPOD=1 bash install.sh</code> แล้ววางคีย์เอง (ไม่แสดงบนจอ)</span>'}
       <a class="btn ghost sm" href="#prompts?tab=comfy" style="text-decoration:none;align-self:flex-start">ดูงานทั้งหมดในหน้า ComfyUI</a></section>
   </main>${nav('profile')}`;
+  $('#vhauto').onchange = async (e) => { try { await api('api/comfy/config', { method: 'PUT', body: { autoStop: e.target.checked } }); toast(e.target.checked ? 'เปิดปิด pod อัตโนมัติแล้ว' : 'ปิดตัวเลือกแล้ว'); } catch (x) { toast(x.message); } };
   $('#vhrun').onclick = async (e) => {
     const b = e.currentTarget; const id = $('#vhpod').value.trim(); if (!id) return toast('ใส่ Pod ID ก่อน');
     b.disabled = true; const st = $('#vhst'); st.textContent = 'กำลังเชื่อม pod…';

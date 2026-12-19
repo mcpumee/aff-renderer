@@ -99,6 +99,15 @@ export function qwenGraph({ prompt, neg = '', refs = [], ratio = '9:16', batch =
   return g;
 }
 
+export const STOP_IDLE_MIN = Number(process.env.MCRICH_POD_IDLE_MIN) || 15;
+// สั่งหยุด pod ผ่าน Runpod API (REST v1 → GraphQL สำรอง) · คืน true เมื่อสำเร็จ
+export async function stopPod(pod, key, f = fetch) {
+  try { const r = await f(`https://rest.runpod.io/v1/pods/${encodeURIComponent(pod)}/stop`, { method: 'POST', headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(20000) }); if (r.ok) return true; } catch {}
+  try {
+    const r = await f('https://api.runpod.io/graphql', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(20000), body: JSON.stringify({ query: `mutation { podStop(input: { podId: "${String(pod).replace(/[^a-z0-9]/gi, '')}" }) { id desiredStatus } }` }) });
+    const j = await r.json().catch(() => ({})); return r.ok && !j.errors;
+  } catch { return false; }
+}
 export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemble = null, notify = null, link = '' }) {
   const DIR = path.join(DATA_DIR, 'comfy');
   const WF = path.join(DIR, 'workflows'), JOBS = path.join(DIR, 'jobs'), OUT = path.join(DIR, 'out'), CAST = path.join(DIR, 'cast'), TMP = path.join(DIR, 'tmp');
@@ -155,7 +164,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
 
   // ---- ตั้งค่า / ทดสอบ ----
   app.get('/api/comfy/config', auth, admin(async (_req, res) => {
-    const c = cfg(); res.json({ base: c.base || '', url: base(), user: c.user || '', hasPass: !!process.env.COMFYUI_PASSWORD, lipsync: c.lipsync || '', lipsync2: c.lipsync2 || '', motion: c.motion || '', sfx: c.sfx || '', tdance: c.tdance || '', treplace: c.treplace || '', tmusic: c.tmusic || '', tail: c.tail === undefined ? TAIL_DEF : tailSec(c.tail) });
+    const c = cfg(); res.json({ base: c.base || '', url: base(), user: c.user || '', hasPass: !!process.env.COMFYUI_PASSWORD, autoStop: !!c.autoStop, hasRunpodKey: !!process.env.RUNPOD_API_KEY, idleMin: STOP_IDLE_MIN, stopped: c.stopped || null, lipsync: c.lipsync || '', lipsync2: c.lipsync2 || '', motion: c.motion || '', sfx: c.sfx || '', tdance: c.tdance || '', treplace: c.treplace || '', tmusic: c.tmusic || '', tail: c.tail === undefined ? TAIL_DEF : tailSec(c.tail) });
   }));
   app.put('/api/comfy/config', auth, admin(async (req, res) => {
     const b = req.body || {}; const c = cfg();
@@ -167,6 +176,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
     for (const k of ['tdance', 'treplace', 'tmusic']) if (b[k] !== undefined) c[k] = wfGet(b[k]) ? b[k] : ''; // 🕺 คลิปเทรนด์: เต้นตาม (Wan Animate 2) · แทนคนในคลิป (Wan 2.2 Animate Mix) · เต้นจากเพลง (Wan Dancer)
     if (b.sfx !== undefined) c.sfx = wfGet(b.sfx) ? b.sfx : '';               // เสียงเฉพาะจุดจากวิดีโอ (MMAudio: วิดีโอ + ข้อความ)
     if (b.tail !== undefined) c.tail = tailSec(b.tail);
+    if (b.autoStop !== undefined) c.autoStop = !!b.autoStop;                    // ⏹️ ปิด pod อัตโนมัติเมื่อคิวหมด (ต้องมี RUNPOD_API_KEY)
     writeJ(CFG, c); res.json({ ok: true, url: base() });
   }));
   app.get('/api/comfy/test', auth, admin(async (_req, res) => {
@@ -813,6 +823,22 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
     }
   }
   setInterval(() => { alertTick().catch((e) => log('comfy alert', String(e.message).slice(0, 120))); }, 60000).unref?.();
+  // ⏹️ ปิด pod อัตโนมัติ: เปิดตัวเลือกไว้ + มี RUNPOD_API_KEY + ไม่มีงานรอ/ในคิว/กำลังทำ + ว่างมา STOP_IDLE_MIN นาที (นับจากงานล่าสุดเสร็จ/สั่ง) → สั่ง Runpod stop (ข้อมูลใน Global volume อยู่ครบ)
+  let idleSince = 0;
+  async function autoStopTick() {
+    const c = cfg(); const key = process.env.RUNPOD_API_KEY; const pod = String(c.base || '').match(/^([a-z0-9]{6,40})$/i)?.[1];
+    if (!c.autoStop || !key || !pod) { idleSince = 0; return; }
+    const all = fs.readdirSync(JOBS).filter((f) => f.endsWith('.json')).map((f) => readJ(path.join(JOBS, f))).filter(Boolean);
+    if (all.some((j) => ['waiting', 'queued', 'running'].includes(j.status))) { idleSince = 0; return; }
+    const last = Math.max(0, ...all.map((j) => j.done || j.at || 0));
+    if (!idleSince) idleSince = Date.now();
+    if (Date.now() - Math.max(idleSince, last) < STOP_IDLE_MIN * 60000) return;
+    try { const r = await cf('/system_stats', { timeout: 10000 }); if (!r.ok) return; } catch { return; } // pod ปิดอยู่แล้ว
+    const ok = await stopPod(pod, key);
+    idleSince = 0;
+    if (ok) { c.stopped = { pod, at: Date.now() }; writeJ(CFG, c); log('comfy autostop', pod); const uids = [...new Set(all.map((j) => j.uid).filter(Boolean))].slice(0, 3); for (const u of uids) notify?.(u, `⏹️ ปิด pod ${pod} ให้แล้ว (คิวหมด ว่างมา ${STOP_IDLE_MIN} นาที)${link ? `\n${link}` : ''}`).catch(() => {}); }
+  }
+  setInterval(() => { autoStopTick().catch((e) => log('comfy autostop', String(e.message).slice(0, 120))); }, 60000).unref?.();
   // ลบงานเก่าเกิน 30 วัน
   const sweep = () => { const cut = Date.now() - KEEP_DAYS * 864e5; for (const f of fs.readdirSync(JOBS)) { const j = readJ(path.join(JOBS, f)); if (j && j.at < cut) { fs.rmSync(path.join(OUT, j.id), { recursive: true, force: true }); fs.rmSync(path.join(JOBS, f), { force: true }); } } };
   setTimeout(sweep, 90e3); setInterval(sweep, 6 * 3600e3).unref?.();

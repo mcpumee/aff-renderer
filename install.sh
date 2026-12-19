@@ -115,6 +115,12 @@ if [ "${SET_MCRICH_COMFY:-}" = "1" ] && [ -r /dev/tty ]; then
   askkey "   ชื่อผู้ใช้ ComfyUI (Enter = admin): " 0; [ -n "$REPLY" ] && CFUSER=$REPLY
   askkey "   รหัสผ่าน ComfyUI (ตัวอักษรจะไม่แสดง · Enter ข้าม): " 1; [ -n "$REPLY" ] && CFPASS=$REPLY
 fi
+# ---- Runpod API key (ปิด pod อัตโนมัติเมื่อคิวหมด · ไม่ใส่ก็ได้) ----
+RPKEY=$(envget RUNPOD_API_KEY)
+if [ "${SET_MCRICH_RUNPOD:-}" = "1" ] && [ -r /dev/tty ]; then
+  echo ">> Runpod API key (Runpod › Settings › API Keys · ใช้สั่งปิด pod เมื่อคิวหมด · Enter ข้าม)"
+  askkey "   Runpod API key (ตัวอักษรจะไม่แสดง): " 1; [ -n "$REPLY" ] && RPKEY=$REPLY
+fi
 # ---- YouTube Data API (คลิปมาแรงหน้าแรก · ไม่ใส่ก็ได้ ใช้กระแสจาก Google Trends + คลิปที่แอดมินเลือก) ----
 YTKEY=$(envget YOUTUBE_API_KEY)
 if [ "${SET_MCRICH_YT:-}" = "1" ] && [ -r /dev/tty ]; then
@@ -191,6 +197,7 @@ LEONARDO_API_KEY=${LEOKEY}
 ELEVENLABS_API_KEY=${ELKEY}
 COMFYUI_PASSWORD=${CFPASS}
 COMFYUI_USER=${CFUSER}
+RUNPOD_API_KEY=${RPKEY}
 LINEOA_SECRET=${OASEC}
 LINEOA_TOKEN=${OATOK}
 LINEOA_ID=${OAID}

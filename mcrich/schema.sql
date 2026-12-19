@@ -392,6 +392,8 @@ CREATE TABLE IF NOT EXISTS prompt_folders (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS prompt_folders_user ON prompt_folders(user_id, updated_at DESC);
+-- โฟลเดอร์ซ้อนได้ไม่เกิน 4 ชั้น (parent_id = โฟลเดอร์แม่ · ลบแม่ = ลบลูกด้วย)
+ALTER TABLE prompt_folders ADD COLUMN IF NOT EXISTS parent_id BIGINT REFERENCES prompt_folders(id) ON DELETE CASCADE;
 CREATE TABLE IF NOT EXISTS prompt_items (
   id         BIGSERIAL PRIMARY KEY,
   user_id    BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

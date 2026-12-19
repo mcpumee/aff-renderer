@@ -466,6 +466,9 @@ const PS_TABS = (cur) => {
   </nav>`;
 };
 // ---------- คลังพรอมต์: โฟลเดอร์ (เช่น ชื่อละคร) → หมวด ฉาก / ตัวละคร / (อนาคต) ----------
+// ชื่อโฟลเดอร์แบบเต็มทาง (โฟลเดอร์ซ้อน ≤4 ชั้น) เช่น "ละคร › EP1"
+const fLabel = (f) => f?.label || f?.name || '';
+const F_MAXD = 4;
 const PLIB_K = [['script', '🎙️ บทละคร', 1], ['story', '📝 เรื่อง', 1], ['scene', '🎬 ฉาก', 1], ['char', '🧑 ตัวละคร', 1], ['prop', '📦 สินค้า', 1], ['vehicle', '🚗 ยานพาหนะ', 0], ['tool', '🔧 เครื่องมือ', 0], ['weapon', '🗡️ อาวุธ', 0], ['household', '🛋️ ของใช้ในบ้าน', 0]];
 let PLIB_LAST = 0;
 async function plibSave(kind, title, data) {
@@ -476,7 +479,7 @@ async function plibSave(kind, title, data) {
   bg.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="บันทึกลงโฟลเดอร์"><span class="grab" aria-hidden="true"></span>
     <b style="font-size:18px">📁 บันทึกลงโฟลเดอร์</b>
     <label class="f" for="plt">ชื่อรายการ<input id="plt" type="text" maxlength="120" value="${esc(title)}"></label>
-    <label class="f" for="plf">โฟลเดอร์<select id="plf">${folders.map((f) => `<option value="${f.id}"${String(f.id) === String(def) ? ' selected' : ''}>${esc(f.name)}</option>`).join('')}<option value=""${folders.length ? '' : ' selected'}>+ สร้างโฟลเดอร์ใหม่</option></select></label>
+    <label class="f" for="plf">โฟลเดอร์<select id="plf">${folders.map((f) => `<option value="${f.id}"${String(f.id) === String(def) ? ' selected' : ''}>${esc(fLabel(f))}</option>`).join('')}<option value=""${folders.length ? '' : ' selected'}>+ สร้างโฟลเดอร์ใหม่</option></select></label>
     <label class="f" for="pln" id="plnw" ${folders.length ? 'hidden' : ''}>ชื่อโฟลเดอร์ใหม่<input id="pln" type="text" maxlength="60" placeholder="เช่น ละคร รักๆ"></label>
     <button type="button" class="btn" id="plok">บันทึก</button><button type="button" class="btn ghost" id="plcl">ยกเลิก</button></div>`;
   document.body.appendChild(bg);
@@ -536,7 +539,7 @@ function drawStory(folders) {
   const row = (arr, k, i, ph) => `<div style="display:flex;gap:6px;align-items:center"><span style="font-size:13px;white-space:nowrap">${arr[i].slot ? `🖼️ ${arr[i].slot}` : k === 'scenes' ? '🎬' : k === 'vehicles' ? '🚗' : '🧑'}</span><input type="text" maxlength="40" data-stn="${k}" data-i="${i}" value="${esc(arr[i].name)}" placeholder="${ph}" style="flex:1">${k === 'vehicles' ? `<input type="text" maxlength="300" data-stv="${i}" value="${esc(arr[i].desc || '')}" placeholder="ลักษณะ เช่น กระบะสีแดงเก่า" style="flex:1.4">` : ''}<button type="button" class="btn ghost sm" data-strm="${k}" data-i="${i}" aria-label="เอาออก">✕</button></div>`;
   app.innerHTML = `${topbar('Studio', 'home')}<main>${PS_TABS('story')}
     <p class="bd-hint">เขียนเรื่องเป็นภาษาไทย ได้พรอมต์ภาพ/วิดีโอภาษาอังกฤษทีละช็อต · พิมพ์ @ เพื่อเรียกตัวละคร ฉาก หรือสินค้า</p>
-    <label class="f" for="stf">โฟลเดอร์ <span class="muted" style="font-weight:400">(สลับได้ ของที่เลือกไว้ไม่หาย)</span><select id="stf">${folders.length ? folders.map((f) => `<option value="${f.id}"${String(f.id) === String(ST.folderId) ? ' selected' : ''}>${esc(f.name)}</option>`).join('') : '<option value="">ยังไม่มีโฟลเดอร์</option>'}</select></label>
+    <label class="f" for="stf">โฟลเดอร์ <span class="muted" style="font-weight:400">(สลับได้ ของที่เลือกไว้ไม่หาย)</span><select id="stf">${folders.length ? folders.map((f) => `<option value="${f.id}"${String(f.id) === String(ST.folderId) ? ' selected' : ''}>${esc(fLabel(f))}</option>`).join('') : '<option value="">ยังไม่มีโฟลเดอร์</option>'}</select></label>
     <section class="card" style="gap:8px"><b>🧑 ตัวละคร</b>
       ${ST_LIB.chars.length ? `<div class="chips">${ST_LIB.chars.map((c) => `<button type="button" class="chip" data-addc="${c.id}" aria-pressed="${inCast(c.id)}">${esc(c.title)}</button>`).join('')}</div>` : '<span class="muted" style="font-size:13px">ในโฟลเดอร์นี้ยังไม่มีตัวละคร · ใช้ช่องภาพด้านล่างแทนได้</span>'}
       <div class="chips">${['image1', 'image2', 'image3'].map((x) => `<button type="button" class="chip" data-adds="${x}" aria-pressed="${ST.cast.some((c) => c.slot === x)}">🖼️ ${x}</button>`).join('')}</div>
@@ -1479,17 +1482,21 @@ async function scriptList() {
   if (ST.folderId) { try { items = (await api(`api/plib/folders/${encodeURIComponent(ST.folderId)}/items?kind=script`)).items; } catch {} }
   app.innerHTML = `${topbar('Studio', 'home')}<main>${PS_TABS('script')}
     <section class="card"><b>🎙️ บทละคร (บทพูดสำหรับพากย์)</b><span class="muted">ตั้งตัวละคร + ชื่อเสียง ElevenLabs → เขียนบทแยกตาม EP / ฉาก / ฉากย่อย · มีปุ่มคัดลอกบท และติ๊ก "สร้างแล้ว" · บันทึกอัตโนมัติ · ฟรี</span></section>
-    <label class="f" for="scf">โฟลเดอร์เรื่อง<select id="scf">${folders.length ? folders.map((f) => `<option value="${f.id}"${String(f.id) === String(ST.folderId) ? ' selected' : ''}>${esc(f.name)}</option>`).join('') : '<option value="">ยังไม่มีโฟลเดอร์</option>'}</select></label>
+    <label class="f" for="scf">โฟลเดอร์เรื่อง<select id="scf">${folders.length ? folders.map((f) => `<option value="${f.id}"${String(f.id) === String(ST.folderId) ? ' selected' : ''}>${esc(fLabel(f))}</option>`).join('') : '<option value="">ยังไม่มีโฟลเดอร์</option>'}</select></label>
+    <div class="grid2"><button type="button" class="btn ghost sm" id="scnf">+ โฟลเดอร์ใหม่</button>${(folders.find((f) => String(f.id) === String(ST.folderId))?.depth || 9) < F_MAXD ? '<button type="button" class="btn ghost sm" id="scnsf">+ โฟลเดอร์ย่อยในนี้</button>' : '<span></span>'}</div>
     <div class="grid2"><input id="scn" type="text" maxlength="120" placeholder="ชื่อบท เช่น ละคร รักๆ ซีซั่น 1"><button type="button" class="btn" id="scnew">+ สร้างบทใหม่</button></div>
+    <span class="muted" style="font-size:12px">ขั้นตอน: เลือกโฟลเดอร์ → สร้างบท → ① เลือกตัวละครจากคลัง (ทุกโฟลเดอร์) → ② Storyboard + EP</span>
     ${!folders.length ? '<span class="muted" style="font-size:13px">ยังไม่มีโฟลเดอร์ · พิมพ์ชื่อบทแล้วกดสร้าง ระบบสร้างโฟลเดอร์ชื่อเดียวกันให้</span>' : ''}
     ${items.length ? `<div class="list">${items.map((it) => `<a href="#prompts?tab=script&id=${it.id}"><span><b>🎙️ ${esc(it.title)}</b><br><span class="muted">${new Date(it.created_at).toLocaleDateString('th-TH', { dateStyle: 'medium' })}</span></span><span aria-hidden="true">›</span></a>`).join('')}</div>` : (folders.length ? '<section class="card"><span class="muted">ยังไม่มีบทในโฟลเดอร์นี้</span></section>' : '')}
   </main>${nav('profile')}`;
   $('#scf').onchange = (e) => { ST.folderId = e.target.value; scriptList(); };
+  const mkF = async (parentId) => { const n = (prompt(parentId ? 'ชื่อโฟลเดอร์ย่อย' : 'ชื่อโฟลเดอร์ใหม่') || '').trim(); if (!n) return; try { const f = await api('api/plib/folders', { method: 'POST', body: { name: n, parentId } }); ST.folderId = String(f.id); scriptList(); } catch (x) { toast(x.message); } };
+  $('#scnf').onclick = () => mkF(null); const nsf = $('#scnsf'); if (nsf) nsf.onclick = () => mkF(ST.folderId);
   $('#scnew').onclick = async (e) => {
     const t = $('#scn').value.trim(); if (!t) return toast('ตั้งชื่อบทก่อน');
     e.currentTarget.disabled = true;
     try {
-      const x = await api('api/plib/items', { method: 'POST', body: { kind: 'script', title: t, folderId: Number(ST.folderId) || 0, folderName: ST.folderId ? '' : t, data: { cast: [], eps: [scNewEp(1)] } } });
+      const x = await api('api/plib/items', { method: 'POST', body: { kind: 'script', title: t, folderId: Number(ST.folderId) || 0, folderName: ST.folderId ? '' : t, data: { flow: 2, cast: [], eps: [scNewEp(1)] } } });
       ST.folderId = String(x.folderId); go(`prompts?tab=script&id=${x.id}`);
     } catch (x) { e.currentTarget.disabled = false; toast(x.message); }
   };
@@ -1761,12 +1768,31 @@ function lpBind(D, ch, redraw) {
     ch(); await lpJobs(D); redraw(); if (ok) toast(`ส่ง ${ok} ฉากเข้า ComfyUI แล้ว · เสร็จแล้วภาพเข้าคลังฉากเอง กด 🔄 เช็กผล`);
   };
 }
+// 🧭 ขั้นที่ 1 ของบทละคร: ตัวละครต้องมาจากคลัง (มีภาพแล้ว) ครบก่อนไปเขียน Storyboard/EP · โหมดเล่าเรื่องข้ามได้
+const scCastGate = (D) => {
+  if (!SCV?.admin || D.mode === 'narrate') return { ok: true, bad: [], strict: false };
+  const bad = D.cast.filter((c) => !(dmLinked(c) && (DM.chars[dmSlug(c.slug)].poses || []).length));
+  // บทที่สร้างก่อนปรับระบบ (ไม่มี flow: 2) แค่เตือน ไม่ล็อก จะได้ทำงานเดิมต่อได้
+  const strict = D.flow === 2;
+  return { ok: !strict || (D.cast.length > 0 && !bad.length), bad, strict };
+};
+function scPickHtml(D) {
+  const have = new Set(D.cast.map((c) => dmSlug(c.slug)).filter(Boolean));
+  const L = Object.values(DM.chars || {}).filter((ch) => (ch.poses || []).length).sort((a, b) => String(a.name || a.slug).localeCompare(String(b.name || b.slug), 'th'));
+  return `<div class="card" style="gap:8px;padding:10px;background:var(--s2)"><div class="row between"><b>เลือกตัวละครจากคลัง (ทุกโฟลเดอร์ · ${L.length} ตัว)</b><button type="button" class="btn ghost sm" id="ccpickx">ปิด</button></div>
+    ${L.length ? `<div class="tr-chars">${L.map((ch) => { const im = ch.poses.find((x) => x.id === ch.main) || ch.poses[0]; const on = have.has(ch.slug); return `<button type="button" class="tr-ch" data-ccpick="${esc(ch.slug)}" aria-pressed="${on}" ${on ? 'disabled' : ''}><img src="${im.url}" alt="" loading="lazy"><span>${esc(ch.name || ch.slug)}</span>${on ? '<small>อยู่ในบทแล้ว</small>' : ''}</button>`; }).join('')}</div>` : '<span class="muted" style="font-size:13px">คลังยังไม่มีตัวละครที่มีภาพ</span>'}
+    <span class="muted" style="font-size:12px">ไม่มีตัวที่ต้องการ? สร้างในคลังก่อน (ออกแบบหน้าตา → สร้างภาพ → ⭐ เก็บเข้าคลัง) แล้วกลับมาเลือก</span>
+    <a class="btn ghost sm" href="#prompts?tab=char" style="text-decoration:none;align-self:flex-start">+ ไปสร้างตัวละครในคลัง</a></div>`;
+}
 function drawScriptHome() {
-  const D = SC.data; const y = window.scrollY;
+  const D = SC.data; const y = window.scrollY; const gate = scCastGate(D);
   const cnt = (e) => { const ls = e.scenes.flatMap((s) => s.subs.flatMap((b) => b.lines)); return [ls.length, ls.filter((l) => l.done).length]; };
   app.innerHTML = `${scHead('prompts?tab=script', 'กลับรายการบท')}
+    ${SCV?.admin ? `<ol class="bd-strip sb-steps" aria-label="ขั้นตอนบทละคร"><li class="on"><i></i><span>① ตัวละคร (${D.cast.length})</span></li><li class="${gate.ok && !gate.bad.length && D.cast.length ? 'on' : ''}"><i></i><span>② Storyboard + EP${gate.ok ? '' : ' 🔒'}</span></li></ol>` : ''}
     ${dmCard()}
-    <section class="card" style="gap:8px"><div class="row between"><b>🧑 ตัวละคร & เสียงพากย์ (${D.cast.length})</b><button type="button" class="btn dark sm" id="ccadd">+ เพิ่ม</button></div>
+    <section class="card" style="gap:8px"><div class="row between"><b>🧑 ตัวละคร & เสียงพากย์ (${D.cast.length})</b><button type="button" class="btn dark sm" id="ccadd">${SCV?.admin ? '+ เพิ่มจากคลัง' : '+ เพิ่ม'}</button></div>
+      ${SCV?.admin && SC.pick ? scPickHtml(D) : ''}
+      ${SCV?.admin && gate.bad.length ? `<span style="font-size:13px;color:var(--warn)">ยังไม่ได้ผูกกับตัวละครในคลัง (หรือยังไม่มีภาพ): ${gate.bad.map((c) => esc(c.name || 'ไม่มีชื่อ')).join(', ')} · เปิดการ์ดแล้วใส่ชื่ออังกฤษให้ตรงคลัง หรือลบแล้วเลือกจากคลัง</span>` : ''}
       ${D.cast.length ? '' : '<span class="muted" style="font-size:13px">เพิ่มตัวละครก่อน แล้วใส่ชื่อเสียง ElevenLabs กับนิสัย (AI ใช้นิสัยนี้ช่วยเขียนบท)</span>'}
       ${D.cast.map((c, i) => `<details class="card" data-cco="${c.id}" ${SC.open[c.id] ? 'open' : ''} style="padding:10px;gap:6px;background:var(--s2)">
         <summary style="cursor:pointer;display:flex;justify-content:space-between;gap:6px"><span><b data-ccn="${i}">${esc(c.name || 'ตัวละครใหม่')}</b> <span class="muted" style="font-size:12px" data-ccv="${i}">🎙️ ${esc(scCastVoice(c).voice || 'ยังไม่ใส่เสียง')}${scCastVoice(c).lib ? ' · คลัง' : ''}</span></span><span aria-hidden="true">▾</span></summary>
@@ -1807,7 +1833,8 @@ function drawScriptHome() {
       ${D.narrator?.voiceId ? `<label class="f" style="font-size:13px">ความเร็วผู้บรรยาย${spSel('id="narsp"', D.narrator.speed, 'ตามทั้งเรื่อง')}</label>` : ''}
       <button type="button" class="btn dark sm" id="zipall">⬇️ ดาวน์โหลดเสียงทั้งเรื่อง (ZIP)</button>
       <span class="muted" style="font-size:12px">ไฟล์เสียงเก็บ ${SCV.keepDays || 30} วันแล้วลบเอง</span></section>` : ''}
-    ${(() => { const P = D.plots || []; const epNo = (id) => D.eps.findIndex((e) => e.id === id) + 1; const hasStory = D.eps.some((e) => e.scenes.some((x) => x.subs.some((b) => b.lines.length)));
+    ${!gate.ok ? `<section class="card" style="gap:6px"><b>🔒 ② Storyboard + EP</b><span class="muted" style="font-size:13px">${D.cast.length ? 'ผูกตัวละครทุกตัวกับคลัง (มีภาพแล้ว) ให้ครบก่อน' : 'เพิ่มตัวละครจากคลังอย่างน้อย 1 ตัวก่อน'} แล้วจึงเขียน Storyboard / แก้ EP ได้ · โหมดเล่าเรื่อง (ผู้บรรยายอย่างเดียว) ข้ามขั้นนี้ได้</span></section>` : ''}
+    ${!gate.ok ? '' : (() => { const P = D.plots || []; const epNo = (id) => D.eps.findIndex((e) => e.id === id) + 1; const hasStory = D.eps.some((e) => e.scenes.some((x) => x.subs.some((b) => b.lines.length)));
       return `<details class="card" id="pldet" ${SC.planOpen ? 'open' : ''} style="gap:8px"><summary style="cursor:pointer"><b>📚 พล็อตเรื่อง → Storyboard (AI)${P.length ? ` · ${P.length} พล็อต` : ''}</b></summary>
       ${P.map((x, k) => { const ns = x.eps.map(epNo).filter((n) => n > 0); return `<details class="card" data-plopen="${k}" ${SC.plOpenK?.[k] ? 'open' : ''} style="padding:10px;gap:6px;background:var(--s2)"><summary style="cursor:pointer"><b>พล็อต ${k + 1}</b> <span class="muted" style="font-size:12px">${ns.length ? `EP ${Math.min(...ns)}${ns.length > 1 ? `–${Math.max(...ns)}` : ''}` : 'EP ถูกลบแล้ว'}</span></summary><textarea rows="5" maxlength="4000" data-plx="${k}">${esc(x.text || '')}</textarea><span class="muted" style="font-size:12px">แก้ข้อความแล้วกดสร้างใหม่ได้ · AI ใช้พล็อตนี้เป็นความจำตอนเขียนพล็อตถัดไป</span>
         <button type="button" class="btn sm" data-plre="${k}">✨ สร้าง Storyboard ใหม่จากพล็อตนี้ (แทน EP เดิม)</button>
@@ -1824,8 +1851,9 @@ function drawScriptHome() {
       : '<button type="button" class="chip" id="plnar" aria-pressed="${!!SC.pl?.narrator}">มีผู้บรรยาย</button>'.replace('${!!SC.pl?.narrator}', String(!!SC.pl?.narrator))}
       <button type="button" class="btn" id="plgo">${SC.planBusy ? 'AI กำลังเขียน Storyboard… (30–90 วิ)' : (P.length || hasStory ? 'สร้าง EP ต่อ' : 'สร้าง Storyboard')}</button>
       <span class="muted" style="font-size:12px">ผลจะถูกเพิ่มเป็น EP ใหม่ต่อท้าย บททุกบรรทัดเป็น "ร่าง" รอพี่ตรวจและกดอนุมัติ</span></details>`; })()}
+    ${gate.ok ? `
     <div class="row between"><h2>ตอน (EP)</h2><button type="button" class="btn dark sm" id="epadd">+ EP</button></div>
-    <div class="list">${D.eps.map((e, i) => { const [n, d] = cnt(e); return `<div style="display:flex;gap:6px;align-items:center"><a href="#prompts?tab=script&id=${SC.id}&ep=${i}" style="flex:1"><span><b>${esc(e.title)}</b><br><span class="muted">${e.scenes.length} ฉาก · บท ${n} · สร้างเสียงแล้ว ${d}</span></span><span aria-hidden="true">›</span></a><button type="button" class="btn ghost sm" data-epup="${i}" ${i ? '' : 'disabled'} aria-label="เลื่อนขึ้น">⬆</button><button type="button" class="btn ghost sm" data-epdel="${i}" aria-label="ลบ">✕</button></div>`; }).join('')}</div>
+    <div class="list">${D.eps.map((e, i) => { const [n, d] = cnt(e); return `<div style="display:flex;gap:6px;align-items:center"><a href="#prompts?tab=script&id=${SC.id}&ep=${i}" style="flex:1"><span><b>${esc(e.title)}</b><br><span class="muted">${e.scenes.length} ฉาก · บท ${n} · สร้างเสียงแล้ว ${d}</span></span><span aria-hidden="true">›</span></a><button type="button" class="btn ghost sm" data-epup="${i}" ${i ? '' : 'disabled'} aria-label="เลื่อนขึ้น">⬆</button><button type="button" class="btn ghost sm" data-epdel="${i}" aria-label="ลบ">✕</button></div>`; }).join('')}</div>` : ''}
   </main>${nav('profile')}`;
   window.scrollTo(0, y); scBindHead();
   const redraw = () => drawScriptHome(); const ch = () => scSave();
@@ -1843,10 +1871,15 @@ function drawScriptHome() {
   app.querySelectorAll('[data-cc]').forEach((e) => e.oninput = () => { const i = e.dataset.cc; D.cast[Number(i)][e.dataset.k] = e.value; ch();
     if (e.dataset.k === 'name') { const t = app.querySelector(`[data-ccn="${i}"]`); if (t) t.textContent = e.value || 'ตัวละครใหม่'; }
     if (e.dataset.k === 'voice') { const t = app.querySelector(`[data-ccv="${i}"]`); if (t) t.textContent = `🎙️ ${e.value || 'ยังไม่ใส่เสียง'}`; } });
-  $('#ccadd').onclick = () => { const c = { id: sid(), name: '', voice: '', detail: '' }; D.cast.push(c); SC.open[c.id] = true; ch(); redraw(); setTimeout(() => app.querySelector(`[data-cc="${D.cast.length - 1}"][data-k="name"]`)?.focus(), 30); };
+  if (SCV?.admin) {
+    $('#ccadd').onclick = () => { SC.pick = !SC.pick; redraw(); };
+    const px = $('#ccpickx'); if (px) px.onclick = () => { SC.pick = false; redraw(); };
+    app.querySelectorAll('[data-ccpick]').forEach((b) => b.onclick = () => { const lc = DM.chars[b.dataset.ccpick]; if (!lc) return; const pf = lc.profile || {};
+      D.cast.push({ id: sid(), name: lc.name || lc.slug, slug: lc.slug, voice: '', detail: [pf.traits, pf.speech].filter(Boolean).join(' · ').slice(0, 300) }); ch(); redraw(); toast(`เพิ่ม ${lc.name || lc.slug} แล้ว`); });
+  } else $('#ccadd').onclick = () => { const c = { id: sid(), name: '', voice: '', detail: '' }; D.cast.push(c); SC.open[c.id] = true; ch(); redraw(); setTimeout(() => app.querySelector(`[data-cc="${D.cast.length - 1}"][data-k="name"]`)?.focus(), 30); };
   app.querySelectorAll('[data-ccup]').forEach((b) => b.onclick = () => { scMove(D.cast, Number(b.dataset.ccup)); ch(); redraw(); });
   app.querySelectorAll('[data-ccdel]').forEach((b) => b.onclick = () => { const c = D.cast[Number(b.dataset.ccdel)]; const used = D.eps.some((e) => e.scenes.some((s) => s.subs.some((x) => x.lines.some((l) => l.c === c.id)))); if (!scSure(b, used ? 'มีบทใช้อยู่ แตะอีกครั้ง' : 'แตะอีกครั้งเพื่อลบ')) return; D.cast.splice(Number(b.dataset.ccdel), 1); if (SC.filter === c.id) SC.filter = ''; ch(); redraw(); });
-  $('#epadd').onclick = () => { D.eps.push(scNewEp(D.eps.length + 1)); ch(); go(`prompts?tab=script&id=${SC.id}&ep=${D.eps.length - 1}`); };
+  const epa = $('#epadd'); if (epa) epa.onclick = () => { D.eps.push(scNewEp(D.eps.length + 1)); ch(); go(`prompts?tab=script&id=${SC.id}&ep=${D.eps.length - 1}`); };
   app.querySelectorAll('[data-ccvs]').forEach((e) => e.onchange = async () => { const c = D.cast[Number(e.dataset.ccvs)];
     const nm = e.value ? e.selectedOptions[0].textContent.replace(/ \((โคลน|ออกแบบเอง|ค่าเริ่มต้น)\)$/, '') : '';
     if (dmLinked(c)) { // ตั้งที่คลังตัวละคร: ทุกบทที่ใช้ตัวละครนี้เปลี่ยนตาม
@@ -1896,8 +1929,8 @@ function drawScriptHome() {
   const nv = $('#narv'); if (nv) nv.onchange = () => { D.narrator = nv.value ? { voiceId: nv.value, voice: nv.selectedOptions[0].textContent, speed: D.narrator?.speed } : null; scVoiceChanged(D, '_nar', nv.value); ch(); redraw(); };
   const za = $('#zipall'); if (za) za.onclick = () => scZip('', '');
   SC.pl = SC.pl || { eps: 1, scenes: 0, len: 'medium', narrator: false, mode: D.mode === 'narrate' ? 'narrate' : 'drama', pov: D.pov || 'first' };
-  $('#pldet').ontoggle = (e) => { SC.planOpen = e.target.open; };
-  $('#plplot').oninput = (e) => { SC.plot = e.target.value; scDraft(); };
+  const pld = $('#pldet'); if (pld) pld.ontoggle = (e) => { SC.planOpen = e.target.open; };
+  const plp = $('#plplot'); if (plp) plp.oninput = (e) => { SC.plot = e.target.value; scDraft(); };
   app.querySelectorAll('[data-plx]').forEach((e) => e.oninput = () => { D.plots[Number(e.dataset.plx)].text = e.value; ch(); });
   app.querySelectorAll('[data-ple]').forEach((b) => b.onclick = () => { SC.pl.eps = Number(b.dataset.ple); redraw(); });
   app.querySelectorAll('[data-pls]').forEach((b) => b.onclick = () => { SC.pl.scenes = Number(b.dataset.pls); redraw(); });
@@ -1930,7 +1963,7 @@ function drawScriptHome() {
     } catch (x) { toast(x.message); }
     me.planBusy = false; if (SC === me && location.hash.includes(`id=${me.id}`) && !location.hash.includes('&ep=')) drawScriptHome();
   };
-  $('#plgo').onclick = (e) => genPlan(e.currentTarget, SC.plot);
+  const plg = $('#plgo'); if (plg) plg.onclick = (e) => genPlan(e.currentTarget, SC.plot);
   app.querySelectorAll('[data-plopen]').forEach((d) => d.ontoggle = () => { SC.plOpenK = SC.plOpenK || {}; SC.plOpenK[d.dataset.plopen] = d.open; });
   app.querySelectorAll('[data-plre]').forEach((b) => b.onclick = () => { const k = Number(b.dataset.plre); if (!scSure(b, 'แตะอีกครั้ง: EP เดิมของพล็อตนี้จะถูกแทนที่')) return; genPlan(b, D.plots[k].text, k); });
   app.querySelectorAll('[data-pldel]').forEach((b) => b.onclick = () => { const k = Number(b.dataset.pldel); if (!scSure(b, 'แตะอีกครั้งเพื่อลบพล็อต')) return; D.plots.splice(k, 1); ch(); redraw(); toast('ลบพล็อตแล้ว (EP ยังอยู่)'); });
@@ -1939,6 +1972,7 @@ function drawScriptHome() {
   app.querySelectorAll('[data-epdel]').forEach((b) => b.onclick = () => { if (D.eps.length === 1) return toast('ต้องมีอย่างน้อย 1 EP'); if (!scSure(b, 'ลบ?')) return; D.eps.splice(Number(b.dataset.epdel), 1); scRenumber(); ch(); redraw(); });
 }
 function drawScriptEp() {
+  if (!scCastGate(SC.data).ok) { toast('ขั้นที่ 1: เลือกตัวละครจากคลังให้ครบก่อน'); history.replaceState(null, '', `#prompts?tab=script&id=${SC.id}`); return drawScriptHome(); }
   const D = SC.data; const E = D.eps[SC.ep];
   if (!E.scenes.length) E.scenes.push(scNewScene(1));
   if (SC.sc >= E.scenes.length) SC.sc = E.scenes.length - 1;
@@ -2184,26 +2218,41 @@ async function plibView(q) {
     app.innerHTML = `${topbar('Studio', 'home')}<main>${PS_TABS('lib')}
       <section class="card"><b>โฟลเดอร์ของฉัน</b><span class="muted">เก็บฉากและตัวละครแยกตามเรื่อง เปิดกลับมาใช้ซ้ำได้ทุกเมื่อ · บันทึกได้จากปุ่ม 📁 หลังสร้างพรอมต์</span></section>
       <div class="grid2"><input id="nfn" type="text" maxlength="60" placeholder="ชื่อโฟลเดอร์ เช่น ละคร รักๆ"><button type="button" class="btn" id="nfb">+ สร้างโฟลเดอร์</button></div>
-      ${folders.length ? `<div class="list">${folders.map((f) => { const c = f.counts || {}; return `<a href="#prompts?tab=lib&f=${f.id}"><span><b>📁 ${esc(f.name)}</b><br><span class="muted">บท ${c.script || 0} · เรื่อง ${c.story || 0} · ฉาก ${c.scene || 0} · ตัวละคร ${c.char || 0}</span></span><span aria-hidden="true">›</span></a>`; }).join('')}</div>`
+      ${folders.length ? `<div class="list">${folders.filter((f) => (f.depth || 1) === 1).map((f) => { const c = f.counts || {}; return `<a href="#prompts?tab=lib&f=${f.id}"><span><b>📁 ${esc(f.name)}${f.kids ? ` <span class="muted" style="font-weight:400">· โฟลเดอร์ย่อย ${f.kids}</span>` : ''}</b><br><span class="muted">บท ${c.script || 0} · เรื่อง ${c.story || 0} · ฉาก ${c.scene || 0} · ตัวละคร ${c.char || 0}</span></span><span aria-hidden="true">›</span></a>`; }).join('')}</div>`
         : '<section class="card"><b>ยังไม่มีโฟลเดอร์</b><span class="muted">สร้างโฟลเดอร์แรกด้านบน หรือกดบันทึกหลังสร้างพรอมต์</span></section>'}
     </main>${nav('profile')}`;
     $('#nfb').onclick = async () => { const n = $('#nfn').value.trim(); if (!n) return toast('พิมพ์ชื่อโฟลเดอร์'); try { const f = await api('api/plib/folders', { method: 'POST', body: { name: n } }); go(`prompts?tab=lib&f=${f.id}`); } catch (e) { toast(e.message); } };
     return;
   }
-  const { folder, items } = await api(`api/plib/folders/${encodeURIComponent(fid)}/items?kind=${kind}`);
+  const [{ folder, items }, { folders: all }] = await Promise.all([api(`api/plib/folders/${encodeURIComponent(fid)}/items?kind=${kind}`), api('api/plib')]);
   const kl = PLIB_K.find(([k]) => k === kind)[1];
+  for (const f of all) f.depth = f.depth || 1;
+  const me = all.find((f) => String(f.id) === String(folder.id)) || { depth: 1, label: folder.name };
+  const chain = []; for (let x = me; x; x = all.find((f) => String(f.id) === String(x.parent_id))) chain.unshift(x);
+  const subs = all.filter((f) => String(f.parent_id) === String(folder.id));
+  const under = (id) => { const ids = new Set([String(id)]); let grew = true; while (grew) { grew = false; for (const f of all) if (f.parent_id && ids.has(String(f.parent_id)) && !ids.has(String(f.id))) { ids.add(String(f.id)); grew = true; } } return ids; };
+  const mine = under(folder.id); const hMe = Math.max(...[...mine].map((id) => (all.find((f) => String(f.id) === id)?.depth || 1) - me.depth + 1));
+  const moveTo = all.filter((f) => !mine.has(String(f.id)) && f.depth + hMe <= F_MAXD);
   app.innerHTML = `${topbar(`📁 ${folder.name}`, 'prompts?tab=lib')}<main>${PS_TABS('lib')}
+    <nav class="muted" aria-label="ตำแหน่งโฟลเดอร์" style="font-size:13px"><a href="#prompts?tab=lib">โฟลเดอร์</a>${chain.map((x) => ` › ${String(x.id) === String(folder.id) ? `<b>${esc(x.name)}</b>` : `<a href="#prompts?tab=lib&f=${x.id}">${esc(x.name)}</a>`}`).join('')}</nav>
+    <section class="card" style="gap:8px"><b>📁 โฟลเดอร์ย่อย (${subs.length})</b>
+      ${subs.length ? `<div class="list">${subs.map((f) => { const c = f.counts || {}; return `<a href="#prompts?tab=lib&f=${f.id}"><span><b>📁 ${esc(f.name)}${f.kids ? ` <span class="muted" style="font-weight:400">· ย่อย ${f.kids}</span>` : ''}</b><br><span class="muted">บท ${c.script || 0} · ฉาก ${c.scene || 0} · ตัวละคร ${c.char || 0} · สินค้า ${c.prop || 0}</span></span><span>›</span></a>`; }).join('')}</div>` : ''}
+      ${me.depth < F_MAXD ? `<div class="grid2"><input id="nsf" type="text" maxlength="60" placeholder="ชื่อโฟลเดอร์ย่อย เช่น EP1"><button type="button" class="btn ghost" id="nsb">+ โฟลเดอร์ย่อย</button></div>` : `<span class="muted" style="font-size:13px">ชั้นที่ ${F_MAXD} แล้ว (ซ้อนได้ไม่เกิน ${F_MAXD} ชั้น)</span>`}
+    </section>
     <div class="grid3" role="group" aria-label="หมวด">${PLIB_K.map(([k, l, on]) => (on ? `<a class="btn ${k === kind ? '' : 'dark'} sm" href="#prompts?tab=lib&f=${folder.id}&k=${k}" style="text-decoration:none">${l}</a>` : `<button type="button" class="btn ghost sm" data-soon="1" style="flex-direction:column;gap:0;white-space:normal;line-height:1.25;height:auto;padding:6px 4px;opacity:.75"><span>${l}</span><span class="muted" style="font-size:11px">เร็วๆ นี้</span></button>`)).join('')}</div>
     <div class="row between"><h2>${kl} (${items.length})</h2><a class="btn ghost sm" href="${kind === 'char' ? '#prompts?tab=char' : kind === 'prop' ? '#prompts?tab=prop&new=1' : '#prompts?tab=scene'}">+ สร้างใหม่</a></div>
     ${items.length ? `<div class="list">${items.map((it) => `<div style="display:flex;align-items:center;gap:8px"><button type="button" class="card" data-open="${it.id}" style="flex:1;text-align:left;padding:12px;gap:2px;cursor:pointer"><b style="font-size:15px">${esc(it.title)}</b><span class="muted" style="font-size:12px">${new Date(it.created_at).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' })} · แตะเพื่อเปิดใช้</span></button><button type="button" class="btn ghost sm" data-del="${it.id}" aria-label="ลบ">ลบ</button></div>`).join('')}</div>`
       : `<section class="card"><b>ยังไม่มี${kl.replace(/^\S+\s/, '')}ในโฟลเดอร์นี้</b><span class="muted">สร้างแล้วกด 📁 บันทึกลงโฟลเดอร์ เลือกโฟลเดอร์ "${esc(folder.name)}"</span></section>`}
+    <label class="f" for="fmv">ย้ายโฟลเดอร์นี้ไปไว้ใน<select id="fmv"><option value="">— ชั้นบนสุด —</option>${moveTo.map((f) => `<option value="${f.id}"${String(f.id) === String(me.parent_id) ? ' selected' : ''}>${esc(fLabel(f))}</option>`).join('')}</select></label>
     <div class="grid2"><button type="button" class="btn dark" id="frn">เปลี่ยนชื่อโฟลเดอร์</button><button type="button" class="btn ghost" id="fdl">ลบโฟลเดอร์</button></div>
   </main>${nav('profile')}`;
+  const nsb = $('#nsb'); if (nsb) nsb.onclick = async () => { const n = $('#nsf').value.trim(); if (!n) return toast('พิมพ์ชื่อโฟลเดอร์ย่อย'); try { const f = await api('api/plib/folders', { method: 'POST', body: { name: n, parentId: folder.id } }); go(`prompts?tab=lib&f=${f.id}`); } catch (e) { toast(e.message); } };
+  $('#fmv').onchange = async (e) => { try { await api(`api/plib/folders/${folder.id}`, { method: 'PATCH', body: { parentId: e.target.value || null } }); toast('ย้ายแล้ว'); plibView(q); } catch (x) { toast(x.message); plibView(q); } };
   app.querySelectorAll('[data-soon]').forEach((b) => b.onclick = () => toast('หมวดนี้กำลังพัฒนา เร็วๆ นี้'));
   app.querySelectorAll('[data-open]').forEach((b) => b.onclick = async () => { try { plibOpen(await api(`api/plib/items/${b.dataset.open}`)); } catch (e) { toast(e.message); } });
   app.querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => { if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'ยืนยันลบ'; return; } try { await api(`api/plib/items/${b.dataset.del}`, { method: 'DELETE' }); plibView(q); } catch (e) { toast(e.message); } });
   $('#frn').onclick = async () => { const n = prompt('ชื่อโฟลเดอร์ใหม่', folder.name); if (!n || !n.trim()) return; try { await api(`api/plib/folders/${folder.id}`, { method: 'PATCH', body: { name: n } }); plibView(q); } catch (e) { toast(e.message); } };
-  $('#fdl').onclick = async (e) => { const b = e.currentTarget; if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = `แตะอีกครั้ง: ลบโฟลเดอร์และทุกรายการข้างใน`; return; } try { await api(`api/plib/folders/${folder.id}`, { method: 'DELETE' }); toast('ลบโฟลเดอร์แล้ว'); go('prompts?tab=lib'); } catch (x) { toast(x.message); } };
+  $('#fdl').onclick = async (e) => { const b = e.currentTarget; if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = `แตะอีกครั้ง: ลบโฟลเดอร์${subs.length ? ` + โฟลเดอร์ย่อย ${subs.length}` : ''} และทุกรายการข้างใน`; return; } try { await api(`api/plib/folders/${folder.id}`, { method: 'DELETE' }); toast('ลบโฟลเดอร์แล้ว'); go('prompts?tab=lib'); } catch (x) { toast(x.message); } };
 }
 // ---------- 📦 สินค้า / วัตถุ: ภาพจริง + ลิงก์ขาย + จุดขาย + วิธีใช้กับตัวละคร · ใช้เป็นภาพอ้างอิงในภาพช็อต ----------
 const PR_LINKS = [['shopee', 'Shopee'], ['tiktok', 'TikTok'], ['lazada', 'Lazada'], ['facebook', 'Facebook'], ['google', 'Google']];
@@ -2410,7 +2459,7 @@ function drawPropEdit() {
       <div class="grid3">${[['w', 'กว้าง'], ['h', 'สูง'], ['d', 'ลึก']].map(([k, l]) => `<label class="f" for="prz_${k}">${l}<input id="prz_${k}" data-przs="${k}" type="number" inputmode="decimal" min="0" max="500" step="0.5" value="${esc(String(E.size[k] || ''))}" placeholder="ซม."></label>`).join('')}</div>
       <span class="ig-cap">วิธีใช้กับตัวละคร (เลือกได้หลายแบบ)</span>
       <div class="chips">${PR_USES.map(([k, l]) => `<button type="button" class="chip" data-pruse="${k}" aria-pressed="${E.uses.includes(k)}">${l}</button>`).join('')}</div>
-      <label class="f" for="prf">โฟลเดอร์<select id="prf">${PR.folders.map((f) => `<option value="${f.id}"${String(f.id) === E.folderId ? ' selected' : ''}>${esc(f.name)}</option>`).join('')}<option value=""${E.folderId ? '' : ' selected'}>+ โฟลเดอร์ใหม่</option></select></label>
+      <label class="f" for="prf">โฟลเดอร์<select id="prf">${PR.folders.map((f) => `<option value="${f.id}"${String(f.id) === E.folderId ? ' selected' : ''}>${esc(fLabel(f))}</option>`).join('')}<option value=""${E.folderId ? '' : ' selected'}>+ โฟลเดอร์ใหม่</option></select></label>
       <label class="f" for="prfn" ${E.folderId ? 'hidden' : ''}>ชื่อโฟลเดอร์ใหม่<input id="prfn" type="text" maxlength="60" value="${esc(E.folderName)}" placeholder="เช่น สินค้าแทรกในละคร"></label></section>
     <section class="ig-step"><h2><span class="ig-no">3</span>ลิงก์ขาย <span class="muted">ไม่บังคับ · ใช้ตอนโพสต์</span></h2>
       ${PR_LINKS.map(([k, l]) => `<label class="f" for="prl_${k}">${l}<input id="prl_${k}" data-prlink="${k}" type="url" inputmode="url" maxlength="500" value="${esc(E.links[k] || '')}" placeholder="https://"></label>`).join('')}</section>
@@ -2641,7 +2690,7 @@ function drawImg() {
   app.innerHTML = `${topbar('Studio', 'home')}<main class="ig">${PS_TABS('img')}
     <p class="bd-hint">ส่งพรอมต์ตามที่แก้ทุกตัวอักษร และต้องกดยืนยันก่อนส่งทุกครั้ง</p>
     <section class="ig-step"><h2><span class="ig-no">1</span>เลือกพรอมต์ที่เตรียมไว้</h2>
-      ${IG.folders.length ? `<label class="f" for="igf">โฟลเดอร์ <span class="muted" style="font-weight:400">(สลับได้ ของที่เลือกไว้ไม่หาย)</span><select id="igf">${IG.folders.map((f) => `<option value="${f.id}"${String(f.id) === String(IG.fid) ? ' selected' : ''}>${esc(f.name)}</option>`).join('')}</select></label>
+      ${IG.folders.length ? `<label class="f" for="igf">โฟลเดอร์ <span class="muted" style="font-weight:400">(สลับได้ ของที่เลือกไว้ไม่หาย)</span><select id="igf">${IG.folders.map((f) => `<option value="${f.id}"${String(f.id) === String(IG.fid) ? ' selected' : ''}>${esc(fLabel(f))}</option>`).join('')}</select></label>
       ${IG.chars.length ? `<span class="ig-cap">🧑 ตัวละคร</span><div class="chips">${IG.chars.map((it) => `<button type="button" class="chip" data-item="${it.id}">${esc(it.title.slice(0, 30))}</button>`).join('')}</div>` : ''}
       ${IG.scenes.length ? `<span class="ig-cap">🎬 ฉาก</span><div class="chips">${IG.scenes.map((it) => `<button type="button" class="chip" data-item="${it.id}">${esc(it.title.slice(0, 30))}</button>`).join('')}</div>` : ''}
       ${IG.props?.length ? `<span class="ig-cap">📦 สินค้า</span><div class="chips">${IG.props.map((it) => `<button type="button" class="chip" data-pitem="${it.id}">${esc(it.title.slice(0, 30))}</button>`).join('')}</div>` : ''}` : '<span class="muted">ยังไม่มีพรอมต์ตัวละคร/ฉากที่บันทึกไว้ · สร้างในแท็บ 🧑 / 🎬 แล้วกด 📁 บันทึก</span>'}
@@ -3409,7 +3458,7 @@ function drawAvatars(qs) {
     plibSave('char', `ตัวละคร ${gl} ${fields.age} ปี`, { fields, other, base: result, picks: AVCP.picks }); };
   // ส่งไปสร้างภาพ: บันทึกพรอมต์ลงโฟลเดอร์ "ตัวละคร" ให้อัตโนมัติ (ครั้งเดียวต่อผลลัพธ์) จะได้หาเจอทีหลังในทุกหน้า
   const cim = $('#cpimg'); if (cim) cim.onclick = async () => { cpKeep(); const gl = { man: 'ชาย', woman: 'หญิง', lgbtq: 'LGBTQ' }[AVCP.gender] || ''; const title = `ตัวละคร ${gl} ${AVCP.age || ''} ปี`.replace(/\s+/g, ' ');
-    if (AVCP.plibFor !== AVCP.result) { try { await api('api/plib/items', { method: 'POST', body: { kind: 'char', title, data: { base: AVCP.result, picks: AVCP.picks }, folderName: 'ตัวละคร' } }); AVCP.plibFor = AVCP.result; toast('บันทึกพรอมต์ไว้ในโฟลเดอร์ "ตัวละคร" แล้ว'); } catch (e) { toast(`บันทึกพรอมต์ไม่สำเร็จ: ${e.message}`); } }
+    if (AVCP.plibFor !== AVCP.result) { try { await api('api/plib/items', { method: 'POST', body: { kind: 'char', title, data: { base: AVCP.result, picks: AVCP.picks }, folderName: 'คลังกลาง' } }); AVCP.plibFor = AVCP.result; toast('บันทึกพรอมต์ไว้ในโฟลเดอร์ "คลังกลาง" แล้ว'); } catch (e) { toast(`บันทึกพรอมต์ไม่สำเร็จ: ${e.message}`); } }
     if (igAddFrom('char', title, { base: AVCP.result, picks: AVCP.picks })) go('prompts?tab=img'); };
   const cpc = $('#cpcopy'); if (cpc) cpc.onclick = () => {
     const t = cpOut(AVCP);

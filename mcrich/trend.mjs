@@ -74,10 +74,23 @@ export const scailInfo = (api) => {
   const F = fb[1].inputs.length, P = sc[1].inputs.previous_frame_count; if (!(F > P + 8)) return null;
   return { sc: sc[0], fb: fb[0], F, P, S: F - P };
 };
+// 🔗 Wan Animate 2 (เต้นตาม) ต่อช่วงยาว: ช่วงละ length เฟรม · ช่วงถัดไปรับเฟรมท้ายของช่วงก่อน (continue_motion 1 เฟรม) และเลื่อนท่าต้นแบบต่อ
+// ตามที่โหนดคำนวณ: ช่วง k ≥ 2 ส่ง video_frame_offset = (L−1)(k−1)+1 → โหนดลบ 1 เฟรมที่ซ้อน → เริ่มที่เฟรม (L−1)(k−1) · เฟรมแรกของช่วงซ้ำกับท้ายช่วงก่อน (ตัดทิ้งตอนต่อ)
+export const animInfo = (api) => {
+  const an = Object.entries(api || {}).find(([, n]) => /^WanAnimate2ToVideo$/.test(n?.class_type || '') && typeof n.inputs?.length === 'number' && typeof n.inputs?.video_frame_offset === 'number');
+  if (!an) return null; const F = an[1].inputs.length; if (!(F > 9)) return null;
+  return { kind: 'anim', an: an[0], F, P: 1, S: F - 1 };
+};
+export const chainInfoOf = (api) => scailInfo(api) || animInfo(api);
 export const chunkCount = (frames, info) => (frames <= info.F ? 1 : 1 + Math.ceil((frames - info.F) / info.S));
 // workflow ของช่วงที่ k (นับจาก 1): ตัดเฟรมต้นแบบเริ่มที่ S×(k−1) · ช่วง 2 ขึ้นไปรับวิดีโอช่วงก่อนเป็น previous_frames
 export const chunkApi = (api, info, k) => {
   const a = JSON.parse(JSON.stringify(api)); const off = info.S * (k - 1);
+  if (info.kind === 'anim') {
+    a[info.an].inputs.video_frame_offset = k > 1 ? off + info.P : 0;
+    if (k > 1) { a.mcprev = { class_type: 'LoadVideo', _meta: { title: 'ช่วงก่อนหน้า' }, inputs: { file: 'prev.mp4' } }; a.mcprevc = { class_type: 'GetVideoComponents', inputs: { video: ['mcprev', 0] } }; a[info.an].inputs.continue_motion = ['mcprevc', 0]; }
+    return a;
+  }
   a[info.fb].inputs.batch_index = off; a[info.sc].inputs.video_frame_offset = off;
   if (k > 1) { a.mcprev = { class_type: 'LoadVideo', _meta: { title: 'ช่วงก่อนหน้า' }, inputs: { file: 'prev.mp4' } }; a.mcprevc = { class_type: 'GetVideoComponents', inputs: { video: ['mcprev', 0] } }; a[info.sc].inputs.previous_frames = ['mcprevc', 0]; }
   return a;
@@ -136,7 +149,7 @@ export function registerTrend(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
     const f = pick && drama.poseFor(uid, slug, pick.id); return f ? { ...f, full: pick.frame === 'full', name0: m.name || slug } : null;
   };
   app.get('/api/trend/setup', auth, admin(async (req, res) => {
-    const roles = Object.fromEntries(Object.entries(ROLE).map(([m, r]) => { const w = comfy.role(r); return [m, w ? { name: w.name, cap: m === 'replace' && scailInfo(w.api) ? CHAIN_MAX : capOf(m, w), chain: m === 'replace' && !!scailInfo(w.api) } : null]; }));
+    const roles = Object.fromEntries(Object.entries(ROLE).map(([m, r]) => { const w = comfy.role(r); return [m, w ? { name: w.name, cap: ['replace', 'dance'].includes(m) && chainInfoOf(w.api) ? CHAIN_MAX : capOf(m, w), chain: ['replace', 'dance'].includes(m) && !!chainInfoOf(w.api) } : null]; }));
     const chars = (drama?.charList?.(req.uid) || []).map((m) => { const P = m.poses || []; const im = P.find((p) => p.frame === 'full') || P.find((p) => p.id === m.main) || P[0]; return { slug: m.slug, name: m.name || m.slug, full: P.some((p) => p.frame === 'full'), img: im ? `api/drama/chars/${m.slug}/${im.id}` : '' }; }).filter((c) => c.img);
     res.json({ modes: MODES, roles, chars, sc: !!SC_KEY() });
   }));
@@ -157,8 +170,10 @@ export function registerTrend(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
     if (!slugs.length) return res.status(400).json({ error: 'เลือกตัวละครอย่างน้อย 1 ตัว' });
     if (mode === 'replace' && slugs.length > 1) return res.status(400).json({ error: 'แบบ "แทนคนในคลิป" ทำได้ทีละ 1 ตัว · คู่ใช้แบบ "เต้นตาม"' });
     const imgs = slugs.map((s) => charImg(req.uid, s, mode)); if (imgs.some((x) => !x)) return res.status(400).json({ error: 'ตัวละครที่เลือกยังไม่มีภาพในคลัง' });
-    const chainInfo = mode === 'replace' ? scailInfo(w.api) : null;
-    const cap = chainInfo ? CHAIN_MAX : capOf(mode, w);
+    // ต่อช่วงได้: แทนคน (SCAIL-2) และเต้นตาม (Wan Animate 2) แบบตัวเดียว · เต้นคู่ยังทำได้ช่วงเดียว
+    const chainAll = ['replace', 'dance'].includes(mode) ? chainInfoOf(w.api) : null;
+    const chainInfo = chainAll && slugs.length === 1 ? chainAll : null;
+    const cap = chainInfo ? CHAIN_MAX : chainAll ? Math.floor(((chainAll.F - 1) / fpsOf(w.api)) * 10) / 10 : capOf(mode, w);
     const start = Math.max(0, Math.min(sm.dur - 0.5, Number(b.start) || 0)); let end = Math.min(sm.dur, Number(b.end) || sm.dur);
     if (!(end > start + 0.5)) return res.status(400).json({ error: 'ช่วงคลิปสั้นเกินไป' });
     // ลิปซิงก์คู่: แต่ละช่วงไม่เกิน cap · อื่นๆ: ทั้งช่วงไม่เกิน cap
@@ -217,7 +232,7 @@ export function registerTrend(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
   // ส่งช่วงที่ k ของคลิปแทนคนแบบยาว (prev = ไฟล์วิดีโอช่วงก่อนหน้า)
   async function sendChunk(it, k, prev) {
     const w0 = comfy.wfGet(it.chain.wf); if (!w0) throw new Error('ไม่พบ workflow แทนคนในคลิป');
-    const info = scailInfo(w0.api); if (!info) throw new Error('workflow แทนคนไม่รองรับการต่อช่วง');
+    const info = chainInfoOf(w0.api); if (!info) throw new Error('workflow นี้ไม่รองรับการต่อช่วง');
     const want = (kk) => w0.inputs.find((x) => x.kind === kk); const vIn = want('video') || want('file'), iIn = want('image');
     const w = { ...w0, api: chunkApi(w0.api, info, k), inputs: [...w0.inputs, ...(k > 1 ? [{ key: 'mcprev.file', node: 'mcprev', input: 'file', kind: 'video' }] : [])] };
     const img = it.chain.img;

@@ -3407,7 +3407,10 @@ function drawAvatars(qs) {
   const cpf = $('#cpfold'); if (cpf) cpf.onclick = () => { cpKeep(); const { result, other, ...fields } = AVCP;
     const gl = { man: 'ชาย', woman: 'หญิง', lgbtq: 'LGBTQ' }[fields.gender] || '';
     plibSave('char', `ตัวละคร ${gl} ${fields.age} ปี`, { fields, other, base: result, picks: AVCP.picks }); };
-  const cim = $('#cpimg'); if (cim) cim.onclick = () => { cpKeep(); const gl = { man: 'ชาย', woman: 'หญิง', lgbtq: 'LGBTQ' }[AVCP.gender] || ''; if (igAddFrom('char', `ตัวละคร ${gl} ${AVCP.age || ''} ปี`.replace(/\s+/g, ' '), { base: AVCP.result, picks: AVCP.picks })) go('prompts?tab=img'); };
+  // ส่งไปสร้างภาพ: บันทึกพรอมต์ลงโฟลเดอร์ "ตัวละคร" ให้อัตโนมัติ (ครั้งเดียวต่อผลลัพธ์) จะได้หาเจอทีหลังในทุกหน้า
+  const cim = $('#cpimg'); if (cim) cim.onclick = async () => { cpKeep(); const gl = { man: 'ชาย', woman: 'หญิง', lgbtq: 'LGBTQ' }[AVCP.gender] || ''; const title = `ตัวละคร ${gl} ${AVCP.age || ''} ปี`.replace(/\s+/g, ' ');
+    if (AVCP.plibFor !== AVCP.result) { try { await api('api/plib/items', { method: 'POST', body: { kind: 'char', title, data: { base: AVCP.result, picks: AVCP.picks }, folderName: 'ตัวละคร' } }); AVCP.plibFor = AVCP.result; toast('บันทึกพรอมต์ไว้ในโฟลเดอร์ "ตัวละคร" แล้ว'); } catch (e) { toast(`บันทึกพรอมต์ไม่สำเร็จ: ${e.message}`); } }
+    if (igAddFrom('char', title, { base: AVCP.result, picks: AVCP.picks })) go('prompts?tab=img'); };
   const cpc = $('#cpcopy'); if (cpc) cpc.onclick = () => {
     const t = cpOut(AVCP);
     if (navigator.clipboard) navigator.clipboard.writeText(t).then(() => toast('คัดลอก Prompt แล้ว')).catch(() => { const o = $('#cpout'); o.select(); document.execCommand('copy'); toast('คัดลอก Prompt แล้ว'); });

@@ -2955,7 +2955,7 @@ function drawTrend(keep = false) {
   const sec = (v) => `${Math.round(v * 10) / 10} วิ`;
   const form = `<section class="card" style="gap:10px"><b>1) คลิปต้นฉบับ</b>
       ${src ? `<div class="row" style="gap:10px;align-items:flex-start"><img src="${src.thumb}" alt="" style="width:84px;border-radius:10px"><div style="display:flex;flex-direction:column;gap:4px;font-size:14px"><span>ยาว ${sec(src.dur)}${src.audio ? ' · มีเสียง' : ' · ไม่มีเสียง'}</span><button type="button" class="linkbtn" id="trclr">เปลี่ยนคลิป</button></div></div>
-        <video src="api/trend/src/${src.id}.mp4" controls playsinline style="width:100%;max-height:320px;border-radius:12px;background:#000" id="trvid"></video>
+        <video src="api/trend/src/${src.id}.mp4#t=0.1" poster="api/trend/src/${src.id}.jpg" preload="metadata" controls playsinline style="width:100%;max-height:320px;border-radius:12px;background:#000" id="trvid"></video>
         <div class="grid2"><label class="f">เริ่มวินาทีที่<input type="number" inputmode="decimal" step="0.1" min="0" id="trs" value="${TR.start}"></label><label class="f">ถึงวินาทีที่<input type="number" inputmode="decimal" step="0.1" min="0" id="tre" value="${TR.end || src.dur}"></label></div>
         <button type="button" class="linkbtn" id="trnow" style="align-self:flex-start">ใช้เวลาที่หยุดคลิปไว้เป็นจุดเริ่ม</button>`
       : `<label class="f">วางลิงก์ TikTok / IG / FB / YouTube<input type="url" id="trurl" placeholder="https://www.tiktok.com/@.../video/..."></label>
@@ -2977,9 +2977,10 @@ function drawTrend(keep = false) {
       <span class="muted" style="font-size:12px">ได้ 2 ไฟล์: แบบไม่มีเพลง (ไว้โพสต์ แล้วกดใส่เสียงเทรนด์ในแอป TikTok/IG กันโดนเคลม) + แบบมีเสียงต้นฉบับ (ไว้ดูจังหวะ)</span></section>`;
   const list = TR.items.length ? TR.items.map((it) => `<article class="card" style="gap:8px"><div class="row" style="gap:10px;align-items:flex-start"><img src="${it.thumb}" alt="" style="width:64px;border-radius:8px">
       <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:3px"><b style="font-size:14px">${esc(it.title)}</b><span class="muted" style="font-size:12px">${esc(it.modeLabel)} · ${Math.round(it.dur * 10) / 10} วิ · ${it.chars.map((c) => esc(c.name)).join(' & ')}</span>
-      <span class="badge ${it.status === 'done' ? 'b-ok' : it.status === 'error' ? 'b-warn' : 'b-lime'}" style="align-self:flex-start">${TR_ST[it.status] || it.status}${!['done', 'error'].includes(it.status) ? ` ${it.parts.filter((p) => p.status === 'done').length}/${it.parts.length}` : ''}</span></div>
+      <span class="badge ${it.status === 'done' ? 'b-ok' : it.status === 'error' ? 'b-warn' : 'b-lime'}" style="align-self:flex-start">${TR_ST[it.status] || it.status}${!['done', 'error'].includes(it.status) ? ` ${it.parts.filter((p) => p.status === 'done').length}/${it.chunks || it.parts.length}${it.chunks ? ' ช่วง' : ''}` : ''}</span></div>
       <button type="button" class="linkbtn" data-trdel="${it.id}" aria-label="ลบ ${esc(it.title)}">ลบ</button></div>
       ${it.err ? `<span class="cal-warn">${esc(it.err)}</span>` : ''}
+      ${it.chunks && it.status !== 'done' ? `<button type="button" class="btn ghost sm" data-trres="${it.id}" style="align-self:flex-start">▶️ ทำต่อจากช่วงที่ค้าง (เสร็จแล้ว ${it.parts.filter((p) => p.status === 'done').length}/${it.chunks})</button>` : ''}
       ${it.status === 'done' ? `<video src="api/trend/${it.id}/file/${it.out?.audio ? 'audio' : 'silent'}.mp4" controls playsinline style="width:100%;max-height:420px;border-radius:12px;background:#000"></video>
         <div class="row" style="gap:6px;flex-wrap:wrap"><a class="btn sm" href="api/trend/${it.id}/file/silent.mp4?dl=1">⬇️ ไม่มีเพลง (โพสต์)</a>${it.out?.audio ? `<a class="btn dark sm" href="api/trend/${it.id}/file/audio.mp4?dl=1">⬇️ มีเสียงต้นฉบับ</a>` : ''}<button type="button" class="btn dark sm" data-trcp="${it.id}">📋 แคปชั่น</button></div>
         ${it.planned ? `<span class="muted" style="font-size:12px">✅ อยู่ในแผนโพสต์: ${esc(it.planned.series)} · ${esc(it.planned.ep)}</span>` : `<details class="card" style="padding:10px;background:var(--s2)"><summary><b>📅 ใส่แผนโพสต์</b></summary>
@@ -3004,6 +3005,11 @@ function drawTrend(keep = false) {
     try { const r = await api('api/trend', { method: 'POST', body: { srcId: TR.src.id, mode: TR.mode, chars: TR.chars, start: TR.start, end: TR.end, title: TR.title, prompt: TR.prompt, every: TR.every, cuts: TR.cuts } });
       TR.items = [r.item, ...TR.items]; TR.title = ''; toast(r.warn?.length ? r.warn.join(' · ') : 'ส่งทำบน pod แล้ว · เสร็จแล้วแจ้ง LINE'); trendPoll(); } catch (e) { toast(e.message); }
     TR.busy = false; re(); };
+  app.querySelectorAll('[data-trres]').forEach((b) => b.onclick = async () => {
+    const force = b.dataset.force === '1'; b.disabled = true;
+    try { const x = await api(`api/trend/${b.dataset.trres}/resume`, { method: 'POST', body: { force } }); TR.items = TR.items.map((y) => (y.id === x.item.id ? x.item : y)); toast(x.msg || 'ส่งแล้ว'); re(); }
+    catch (e) { toast(e.message); b.disabled = false; if (/กดอีกครั้ง/.test(e.message)) { b.dataset.force = '1'; b.textContent = '▶️ แตะอีกครั้ง: ส่งช่วงที่ค้างใหม่'; } }
+  });
   app.querySelectorAll('[data-trdel]').forEach((b) => b.onclick = async () => { if (!confirm('ลบคลิปนี้?')) return; try { await api(`api/trend/${b.dataset.trdel}`, { method: 'DELETE' }); TR.items = TR.items.filter((x) => x.id !== b.dataset.trdel); re(); } catch (e) { toast(e.message); } });
   app.querySelectorAll('[data-trcp]').forEach((b) => b.onclick = () => { const it = TR.items.find((x) => x.id === b.dataset.trcp); copyTxt(`${it.caption}\n${it.tags.join(' ')}`); });
   app.querySelectorAll('[data-trpl] [data-p]').forEach((b) => b.onclick = () => b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') === 'true' ? 'false' : 'true'));

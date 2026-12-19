@@ -230,7 +230,7 @@ export function registerTrend(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
   comfy.onDone(async (j) => {
     if (j.ref?.kind !== 'trend') return;
     const f = itemF(j.ref.trendId); const it = f && readJ(f); if (!it) return;
-    const p = it.parts[j.ref.part]; if (!p) return;
+    const p = it.parts[j.ref.part]; if (!p || (p.job && p.job !== j.id)) return; // งานเก่าที่ถูกส่งใหม่แทนแล้ว ไม่ต้องสนใจ
     p.status = j.status; if (j.status === 'error') p.err = clean(j.error, 200);
     const o = (j.outputs || []).find((x) => x.kind === 'video'); if (o) p.file = comfy.outFile(j, o.f);
     if (j.status === 'error') { it.status = 'error'; it.err = `${p.char}: ${p.err || 'งานบน pod ไม่สำเร็จ'}`; saveItem(it); notify?.(it.uid, `❌ คลิปเทรนด์ไม่สำเร็จ: ${it.title}\n${it.err}${link ? `\n${link}` : ''}`).catch(() => {}); return; }
@@ -294,6 +294,22 @@ export function registerTrend(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
   app.delete('/api/trend/:id', auth, admin(async (req, res) => {
     const it = getItem(req.uid, req.params.id); if (!it) return res.status(404).json({ error: 'ไม่พบ' });
     fs.rmSync(dirOf(it), { recursive: true, force: true }); fs.rmSync(itemF(it.id), { force: true }); res.json({ ok: true });
+  }));
+  // ▶️ ทำต่อ: คลิปแทนคนแบบต่อช่วงที่ค้าง/ล้ม (เช่น ปิด pod กลางทาง) → ส่งต่อจากช่วงแรกที่ยังไม่เสร็จ โดยยึดท้ายช่วงก่อนหน้าเหมือนเดิม (ช่วงที่เสร็จแล้วไม่ทำซ้ำ)
+  app.post('/api/trend/:id/resume', auth, admin(async (req, res) => {
+    const it = getItem(req.uid, req.params.id); if (!it) return res.status(404).json({ error: 'ไม่พบ' });
+    if (!it.chain) return res.status(400).json({ error: 'คลิปนี้ไม่ใช่แบบต่อช่วง · สั่งทำใหม่แทน' });
+    if (it.status === 'done') return res.status(400).json({ error: 'คลิปนี้เสร็จแล้ว' });
+    const ok = (p) => p?.status === 'done' && p.file && fs.existsSync(p.file);
+    let k = 1; while (k <= it.chain.N && ok(it.parts[k - 1])) k++;
+    if (k > it.chain.N) { finish(it.id).catch((e) => log('trend finish', it.id, e.message)); return res.json({ item: view(it), msg: 'ทุกช่วงเสร็จแล้ว · กำลังประกอบคลิป' }); }
+    const cur = it.parts[k - 1]; const live = cur?.job && comfy.jobGet(cur.job);
+    if (live && ['waiting', 'queued', 'running'].includes(live.status) && !req.body?.force) return res.status(409).json({ error: `ช่วง ${k} ยังอยู่ในคิว pod (${live.status}) · ถ้าแน่ใจว่าค้าง กดอีกครั้ง`, stuck: true });
+    try {
+      it.parts = it.parts.slice(0, k); it.status = 'running'; it.err = '';
+      await sendChunk(it, k, k > 1 ? it.parts[k - 2].file : null); saveItem(it);
+      res.json({ item: view(it), msg: `ส่งต่อจากช่วง ${k}/${it.chain.N} แล้ว` });
+    } catch (e) { it.status = 'error'; it.err = `ส่งช่วง ${k} ไม่สำเร็จ: ${clean(e.message, 200)}`; saveItem(it); res.status(502).json({ error: it.err }); }
   }));
   // ใส่แผนโพสต์ (คลิปเดี่ยว · ซีรีส์ "<ชื่อ> · เทรนด์")
   app.post('/api/trend/:id/plan', auth, admin(async (req, res) => {

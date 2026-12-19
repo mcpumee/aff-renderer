@@ -701,7 +701,7 @@ details.card:not([open]) > :not(summary) { display: none; }
 .cf-slot b { display: block; font-size: 13px; }
 .cf-slot .muted { display: block; font-size: 11px; }
 .cf-slot.on { border: 1px solid var(--lime, #c8f031); }
-.cf-slot.bad { border: 1px solid #d64; background: #fff3ee; }
+.cf-slot.bad { border: 1px solid #d64; background: rgba(221, 102, 68, 0.12); }
 .cf-si { font-size: 18px; width: 24px; text-align: center; }
 .cf-sv { font-size: 12px; text-align: right; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cf-slot:not(.on):not(.bad) .cf-sv { color: var(--muted, #888); }

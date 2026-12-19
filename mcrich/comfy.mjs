@@ -160,7 +160,8 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
   const ROLE_SIG = { lipsync: /infinite_?talk|multi_?talk/i, motion: /i2v|image_?to_?video|imagetovideo/i, sfx: /mmaudio/i, tdance: /animate/i, treplace: /animate/i, tmusic: /danc/i };
   const wfFits = (w) => {
     const sig = Object.values(w?.api || {}).map((n) => [n?.class_type || '', ...Object.values(n?.inputs || {}).filter((v) => typeof v === 'string' && /\.(safetensors|gguf|pth?|ckpt|bin)$/i.test(v))].join(' ')).join(' ');
-    const fam = { talk: ROLE_SIG.lipsync.test(sig), sfx: ROLE_SIG.sfx.test(sig), anim: ROLE_SIG.tdance.test(sig), dance: ROLE_SIG.tmusic.test(sig) };
+    const fam = { talk: ROLE_SIG.lipsync.test(sig), sfx: ROLE_SIG.sfx.test(sig), anim: ROLE_SIG.tdance.test(sig) || /scail/i.test(sig), dance: ROLE_SIG.tmusic.test(sig) };
+    // SCAIL (WanSCAILToVideo) = แทนคนในคลิป (ไม่มีคำว่า animate ในชื่อโหนด)
     const out = [];
     // 2 คน = InfiniteTalk + Load Audio 2 ช่องขึ้นไป
     if (fam.talk) out.push(Object.values(w?.api || {}).filter((n) => /LoadAudio/i.test(n?.class_type || '')).length >= 2 ? 'lipsync2' : 'lipsync');

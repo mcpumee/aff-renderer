@@ -979,6 +979,11 @@ function stDramaHtml() {
       ${stShopHtml(D, E)}
       ${stTeaserHtml(E)}
       ${em?.warn?.length && !em.pending ? `<details class="bd-more"><summary>หมายเหตุ ${em.warn.length} ข้อ</summary><ul class="st-miss">${em.warn.slice(0, 8).map((w) => `<li>${esc(w)}</li>`).join('')}</ul></details>` : ''}
+      ${SCV?.admin ? (() => { const live = subs.filter((x) => !x.B.pass); const nPick = live.reduce((a, x) => a + stEpPicks(D, x.B).length, 0); const nPrep = live.filter((x) => !stCheck(D, x.B).miss.some((m) => ['line', 'char', 'loc', 'prop'].includes(m.k))).filter((x) => !x.B.plan?.ok || !x.B.shots?.ok || (stEpRunnable(D, [x]).length && !stRevJobs(x.B).length)).length;
+        return `<div class="bd-auto"><b>🪄 ทำทั้ง EP แบบง่าย</b><span class="bd-hint">① กดเตรียม: AI สรุปเหตุการณ์ + เขียนพรอมต์ช็อต (อนุมัติให้เลย) แล้วส่งภาพช็อตเข้าคิว · pod ปิดอยู่ก็สั่งได้ ② ภาพเสร็จแล้ว เลือกภาพในการ์ดแต่ละฉาก (ไม่แตะ = ใช้ภาพล่าสุด) แล้วกดทำคลิป ③ ระบบต่อคลิปฉากย่อยให้เอง → ดูแล้วกด ✅ ผ่าน → 🎞️ ต่อเฉพาะฉากที่ผ่าน</span>
+          <div class="bd-acts"><button type="button" class="btn sm" id="stauto" ${ST.planBusy || !nPrep ? 'disabled' : ''}>${ST.planBusy && ST.auto ? 'กำลังเตรียม…' : ST_ARM === `auto:${E.id}` ? `กดอีกครั้ง: เตรียม ${nPrep} ฉากย่อย + ส่งภาพช็อต` : `① เตรียม + ส่งภาพช็อตทั้ง EP${nPrep ? ` (${nPrep})` : ''}`}</button>
+          <button type="button" class="btn sm" id="stclipep" ${nPick ? '' : 'disabled'}>${ST_ARM === `clipep:${E.id}` ? `กดอีกครั้ง: ทำคลิป ${nPick} บรรทัด` : `② ทำคลิปทั้ง EP จากภาพที่เลือก (${nPick})`}</button></div>
+          ${ST.auto ? `<span class="bd-hint" role="status">${esc(ST.auto)}</span>` : ''}</div>`; })() : ''}
       ${toRun.length ? `<button type="button" class="btn" id="strunep">${ST_ARM === `run:${E.id}` ? `กดอีกครั้งเพื่อยืนยัน · ${toRun.length} ฉากย่อย · ${nLines} ภาพ + ${nLines} คลิป` : `ส่งผลิตทุกฉากย่อยที่พร้อม (${toRun.length})`}</button>` : ''}
       ${(() => { const nP = subs.filter((x) => x.B.pass).length; const eo = ST_ASM.eps?.[`${E.id}-ok`]; return `<div class="bd-row" style="flex-wrap:wrap;gap:6px"><b>✅ ผ่านแล้ว ${nP}/${all} ฉากย่อย</b>${nP === all && all ? '<span class="bd-tag ok">ครบทั้ง EP · กด "ต่อคลิปทั้ง EP" ได้เลย</span>' : ''}</div>
       <div class="bd-row" style="flex-wrap:wrap;gap:6px"><button type="button" class="btn sm" id="stasmok" ${!nP || eo?.pending ? 'disabled' : ''}>🎞️ ต่อเฉพาะฉากที่ผ่าน (${nP})</button>${stAsmLine(eo, `ep-${E.id}-ok`, `${code}-e${p2c(ST.dEp + 1)}-passed`) || ''}</div>`; })()}
@@ -1111,6 +1116,14 @@ function stRevJobs(B) {
   const from = B.shots?.at || 0;
   return Object.values(ST_JOBS).filter((j) => j.ref?.chain === 'hold' && (j.ref?.ctx?.subId === B.id || ids.has(j.id)) && (j.at || 0) >= from);
 }
+// ภาพที่จะใช้ทำคลิปของแต่ละบรรทัด: ที่แตะเลือกไว้ › ภาพเสร็จล่าสุด (ตรงกับที่การ์ดตรวจแสดงว่าเลือก)
+function stEpPicks(D, B) {
+  const js = stRevJobs(B);
+  return stCheck(D, B).talk.map((L) => {
+    const done = js.filter((j) => j.ref.ctx.lineId === L.id && j.status === 'done' && !j.chained && (j.outputs || []).some((o) => o.kind === 'image')).sort((a, b) => b.at - a.at);
+    const j = done.find((v) => v.id === ST_PICK[L.id]) || done[0]; return j && { lineId: L.id, job: j.id };
+  }).filter(Boolean);
+}
 function stRevHtml(D, B, r) {
   const js = stRevJobs(B); if (!js.length) return '';
   const act = (j) => ['waiting', 'queued', 'running'].includes(j.status);
@@ -1211,12 +1224,13 @@ function stDramaBind(keep = () => {}) {
   const put = async (body) => api(`api/plib/items/${ST.drama.id}/plans`, { method: 'PUT', body });
   const save = async (plans) => { await put({ plans }); for (const [id, p] of Object.entries(plans)) { const x = find(id); if (x) { if (p) x.B.plan = p; else delete x.B.plan; } } };
   const saveShots = async (id, v) => { await put({ shots: { [id]: v } }); const x = find(id); if (x) { if (v) x.B.shots = { ...v, at: Date.now() }; else delete x.B.shots; } };
+  const planBody = (list) => ({ title: ST.drama.title, cast: dmCastAI(D),
+    subs: list.map(({ S, B }) => ({ key: B.id, title: B.title, scene: S.title, loc: stLocImg(B)?.m.name || B.loc?.slug || '', props: stSubProps(B).map(stPropName), lines: (B.lines || []).map((L) => ({ who: who(L.c), text: L.text })) })) });
   const gen = async (list) => {
     if (!list.length) return toast('ทุกฉากย่อยใน EP นี้อนุมัติแล้ว · กด 🔁 สรุปใหม่ ทีละฉากย่อยได้');
     ST.planBusy = true; redraw();
     try {
-      const x = await api('api/prompts/story-plan', { method: 'POST', body: { title: ST.drama.title, cast: dmCastAI(D),
-        subs: list.map(({ S, B }) => ({ key: B.id, title: B.title, scene: S.title, loc: stLocImg(B)?.m.name || B.loc?.slug || '', props: stSubProps(B).map(stPropName), lines: (B.lines || []).map((L) => ({ who: who(L.c), text: L.text })) })) } });
+      const x = await api('api/prompts/story-plan', { method: 'POST', body: planBody(list) });
       await save(Object.fromEntries(x.plans.map((p) => [p.key, { text: p.plan, ok: false }])));
       toast(`สรุปแล้ว ${x.plans.length} ฉากย่อย · ตรวจ/แก้ แล้วกดอนุมัติ · วันนี้เหลือ ${x.left} ครั้ง`);
     } catch (e) { toast(e.message); }
@@ -1231,19 +1245,22 @@ function stDramaBind(keep = () => {}) {
     try { await save({ [x.B.id]: v ? { text: v, ok: false } : null }); toast(v ? 'บันทึกแล้ว · แก้แล้วต้องกดอนุมัติใหม่' : 'ลบเหตุการณ์แล้ว'); } catch (e) { toast(e.message); } redraw(); });
   app.querySelectorAll('[data-stsh]').forEach((d) => d.ontoggle = () => { ST.open = { ...(ST.open || {}), [d.dataset.stsh]: d.open }; });
   // ✍️ พรอมต์ช็อต: AI เขียนท่าทาง/การจัดภาพต่อบรรทัด → ประกอบเป็นพรอมต์เต็ม (ตัวละคร + ฉาก + สินค้า + แสงสีของฉากย่อย)
-  app.querySelectorAll('[data-stwr]').forEach((b) => b.onclick = async () => {
-    const x = find(b.dataset.stwr); if (!x) return; const { B } = x; const talk = stVis(D, B);
-    ST.planBusy = true; ST.open = { ...(ST.open || {}), [B.id]: true }; redraw();
-    try {
-      const r = await api('api/prompts/sub-shots', { method: 'POST', body: { plan: B.plan?.text || '', loc: stLocImg(B)?.m.name || '', style: B.style || '',
+  // เขียนพรอมต์ช็อตของฉากย่อย (ใช้ทั้งปุ่มทีละฉาก และ 🪄 ทำทั้ง EP)
+  const wrShots = async (x, ok = false) => {
+    const { B } = x; const talk = stVis(D, B);
+    const r = await api('api/prompts/sub-shots', { method: 'POST', body: { plan: B.plan?.text || '', loc: stLocImg(B)?.m.name || '', style: B.style || '',
         lines: talk.map((L) => ({ key: L.id, who: who(L.c), text: L.text, tone: L.tone || '', prop: L.prop?.slug ? `${prUseLabel(L.prop.use)} ${stPropName(L.prop.slug)}` : '', nar: stIsNar(L), see: (L.see || []).map(who) })) } });
       const act = Object.fromEntries(r.shots.map((s) => [s.key, s.action]));
       const lines = Object.fromEntries(talk.map((L) => [L.id, stShotPrompt(D, B, L, act[L.id])]));
       // 🎭 คู่เข้าเฟรมรวม: เก็บพรอมต์เดี่ยวไว้ แล้วใช้พรอมต์ภาพ 2 คน (ท่าทางจาก AI ของทั้งสองบรรทัด)
       for (const L of talk) { const N = stPair(B, L); if (!N) continue; lines[`${L.id}#solo`] = lines[L.id]; B.shots = { ...(B.shots || {}), lines }; lines[L.id] = stTwoPrompt(D, B, L, N); }
-      await saveShots(B.id, { ok: false, lines });
-      toast(`เขียนพรอมต์ ${talk.length} บรรทัดแล้ว · ตรวจแล้วกดอนุมัติ · วันนี้เหลือ ${r.left} ครั้ง`);
-    } catch (e) { toast(e.message); }
+      await saveShots(B.id, { ok, lines });
+      return { n: talk.length, left: r.left };
+  };
+  app.querySelectorAll('[data-stwr]').forEach((b) => b.onclick = async () => {
+    const x = find(b.dataset.stwr); if (!x) return;
+    ST.planBusy = true; ST.open = { ...(ST.open || {}), [x.B.id]: true }; redraw();
+    try { const w = await wrShots(x); toast(`เขียนพรอมต์ ${w.n} บรรทัดแล้ว · ตรวจแล้วกดอนุมัติ · วันนี้เหลือ ${w.left} ครั้ง`); } catch (e) { toast(e.message); }
     ST.planBusy = false; if (onBoard()) boardDraw();
   });
   app.querySelectorAll('[data-stsp]').forEach((t) => t.onchange = async () => { const [bid, lid] = t.dataset.stsp.split('|'); const x = find(bid); if (!x?.B.shots) return;
@@ -1387,6 +1404,47 @@ function stDramaBind(keep = () => {}) {
     } catch (e) { toast(e.message); }
     boardDraw(); stPoll();
   });
+  // 🪄 ทำทั้ง EP แบบง่าย ① เตรียม (AI สรุปเหตุการณ์ + เขียนพรอมต์ช็อต อนุมัติให้เลย) แล้วส่งภาพช็อตทุกฉากย่อยที่พร้อมเข้าคิว
+  const au = $('#stauto'); if (au) au.onclick = async () => {
+    const k = `auto:${E.id}`; if (ST_ARM !== k) { ST_ARM = k; redraw(); setTimeout(() => { if (ST_ARM === k) { ST_ARM = ''; if (onBoard()) redraw(); } }, 6000); return; }
+    ST_ARM = ''; ST.planBusy = true;
+    const step = (m) => { ST.auto = m; if (onBoard()) boardDraw(); };
+    const live = all.filter((x) => !x.B.pass); const errs = [];
+    try {
+      const noPlan = live.filter((x) => !x.B.plan?.text);
+      if (noPlan.length) { step(`AI สรุปเหตุการณ์ ${noPlan.length} ฉากย่อย…`); const r = await api('api/prompts/story-plan', { method: 'POST', body: planBody(noPlan) }); await save(Object.fromEntries(r.plans.map((p) => [p.key, { text: p.plan, ok: true }]))); }
+      const pend = live.filter((x) => x.B.plan && !x.B.plan.ok); if (pend.length) await save(Object.fromEntries(pend.map((x) => [x.B.id, { text: x.B.plan.text, ok: true }])));
+      for (const x of live) {
+        if (!x.B.plan?.ok || x.B.shots?.ok) continue;
+        // พรอมต์ช็อตต้องรู้ตัวละคร/ฉาก/สินค้าก่อน · ขาดอย่างใดอย่างหนึ่ง ข้ามไว้ (แจ้งท้ายสุด)
+        if (stCheck(D, x.B).miss.some((m) => ['line', 'char', 'loc', 'prop'].includes(m.k))) continue;
+        try {
+          if (!Object.keys(x.B.shots?.lines || {}).length) { step(`AI เขียนพรอมต์ช็อต ฉาก ${x.si + 1}.${x.bi + 1}…`); await wrShots(x, true); }
+          else await saveShots(x.B.id, { ok: true, lines: x.B.shots.lines });
+        } catch (e) { errs.push(`${x.si + 1}.${x.bi + 1}: ${e.message}`); }
+      }
+      const run = stEpRunnable(D, live).filter((x) => !stRevJobs(x.B).length); let n = 0;
+      for (const x of run) { step(`ส่งภาพช็อต ฉาก ${x.si + 1}.${x.bi + 1}…`); try { await runRev(x.B.id); n += stCheck(D, x.B).talk.length; } catch (e) { errs.push(`${x.si + 1}.${x.bi + 1}: ${e.message}`); } }
+      const blocked = live.filter((x) => !stCheck(D, x.B).ready).map((x) => `${x.si + 1}.${x.bi + 1} ${stCheck(D, x.B).miss[0]?.t || ''}`);
+      ST.auto = `ส่งภาพช็อต ${run.length} ฉากย่อย (${n} ภาพ)${blocked.length ? ` · ยังขาดของ ${blocked.length} ฉากย่อย: ${blocked.slice(0, 3).join(' / ')}${blocked.length > 3 ? ' …' : ''}` : ''}${errs.length ? ` · ไม่สำเร็จ ${errs.length}: ${errs[0]}` : ''} · ภาพเสร็จแล้วเลือกในแต่ละฉาก แล้วกด ② ทำคลิปทั้ง EP`;
+    } catch (e) { ST.auto = `หยุดกลางทาง: ${e.message}`; }
+    ST.planBusy = false; if (onBoard()) boardDraw(); stPoll();
+  };
+  // ② ทำคลิปทั้ง EP จากภาพที่เลือก (ฉากไหนไม่ได้แตะเลือก ใช้ภาพล่าสุด) · คลิปครบแล้วระบบต่อฉากย่อยให้เอง
+  const ce = $('#stclipep'); if (ce) ce.onclick = async () => {
+    const k = `clipep:${E.id}`; if (ST_ARM !== k) { ST_ARM = k; redraw(); setTimeout(() => { if (ST_ARM === k) { ST_ARM = ''; if (onBoard()) redraw(); } }, 6000); return; }
+    ST_ARM = ''; ce.disabled = true; let n = 0; const errs = [];
+    for (const x of all) {
+      if (x.B.pass) continue; const picks = stEpPicks(D, x.B); if (!picks.length) continue;
+      try { const r = await api('api/comfy/run-sub-clips', { method: 'POST', body: { itemId: ST.drama.id, picks } });
+        for (const j of r.jobs) ST_JOBS[j.id] = j; for (const p of picks) if (ST_JOBS[p.job]) ST_JOBS[p.job].chained = r.jobs.find((t) => t.ref?.lineId === p.lineId)?.id || '-';
+        n += r.jobs.length; for (const e of r.errors || []) errs.push(`${x.si + 1}.${x.bi + 1}: ${e}`);
+      } catch (e) { errs.push(`${x.si + 1}.${x.bi + 1}: ${e.message}`); }
+    }
+    try { const fresh = await api(`api/plib/items/${ST.drama.id}`); ST.drama.data = fresh.data || ST.drama.data; } catch {}
+    ST.auto = `ส่งทำคลิป ${n} บรรทัด${errs.length ? ` · ไม่สำเร็จ ${errs.length}: ${errs[0]}` : ''} · เสร็จแล้วระบบต่อคลิปฉากย่อยให้เอง → ดูแล้วกด ✅ ผ่าน → 🎞️ ต่อเฉพาะฉากที่ผ่าน`;
+    toast(ST.auto); boardDraw(); stPoll();
+  };
   app.querySelectorAll('[data-stuse]').forEach((b) => b.onclick = () => {
     const x = find(b.dataset.stuse); if (!x?.B.plan?.ok) return; const { S, B, si, bi } = x; keep();
     // ตัวละครที่พูดในฉากย่อย → จับคู่กับตัวละครในคลัง (ชื่อตรง) · ไม่เจอใช้ข้อมูลนิสัยจากบทแทน

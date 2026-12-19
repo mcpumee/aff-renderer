@@ -71,10 +71,10 @@ export function registerPromptLib(app, { q, auth, wrap, onScript }) {
       // เหมือนกันกับพรอมต์ช็อต (B.shots) · คลิปพูด (L.clip) ที่ระบบคิวบันทึกเอง: อันที่ใหม่กว่าชนะ
       const old = (await q('SELECT data FROM prompt_items WHERE id=$1', [cur.id])).rows[0]?.data || {}; const keep = new Map(); const clips = new Map();
       const ambs = new Map(); const sfxs = new Map();
-      for (const E of old.eps || []) for (const S of E.scenes || []) for (const B of S.subs || []) { keep.set(B.id, { plan: B.plan, shots: B.shots }); if (B.amb) ambs.set(B.id, B.amb); for (const L of B.lines || []) { if (L?.clip) clips.set(L.id, L.clip); if (L && Object.prototype.hasOwnProperty.call(L, 'sfx')) sfxs.set(L.id, L.sfx); } }
+      for (const E of old.eps || []) for (const S of E.scenes || []) for (const B of S.subs || []) { keep.set(B.id, { plan: B.plan, shots: B.shots, bridge: B.bridge, pass: B.pass }); if (B.amb) ambs.set(B.id, B.amb); for (const L of B.lines || []) { if (L?.clip) clips.set(L.id, L.clip); if (L && Object.prototype.hasOwnProperty.call(L, 'sfx')) sfxs.set(L.id, L.sfx); } }
       for (const E of data.eps || []) for (const S of E?.scenes || []) for (const B of S?.subs || []) {
         if (!B || typeof B !== 'object') continue; const k = keep.get(B.id) || {};
-        for (const f of ['plan', 'shots']) { if (k[f]) B[f] = k[f]; else delete B[f]; }
+        for (const f of ['plan', 'shots', 'bridge', 'pass']) { if (k[f]) B[f] = k[f]; else delete B[f]; }
         // เสียงบรรยากาศ (B.amb) / เสียงเฉพาะจุด (L.sfx) แก้ที่แท็บเขียนเรื่อง: มีในฐานข้อมูลแล้วใช้ของฐานข้อมูล (บทใหม่จาก Storyboard ใช้ของที่ส่งมา)
         if (ambs.has(B.id)) B.amb = ambs.get(B.id);
         for (const L of Array.isArray(B.lines) ? B.lines : []) { const c = L && clips.get(L.id); if (c && (!L.clip || (Number(c.at) || 0) > (Number(L.clip.at) || 0))) L.clip = c; if (L && sfxs.has(L.id)) { if (sfxs.get(L.id)) L.sfx = sfxs.get(L.id); else delete L.sfx; } }
@@ -108,7 +108,10 @@ export function registerPromptLib(app, { q, auth, wrap, onScript }) {
     const twos = req.body?.two && typeof req.body.two === 'object' ? req.body.two : {};
     // 🔄 เริ่มฉากย่อยใหม่: { subId: true } = ล้างคลิป/ภาพที่ลองของทุกบรรทัด + พรอมต์ช็อตกลับเป็นรออนุมัติ (เก็บข้อความพรอมต์ไว้) · ไฟล์งานเดิมไม่ลบ
     const resets = req.body?.reset && typeof req.body.reset === 'object' ? req.body.reset : {};
+    // ✅ ฉากย่อยผ่านแล้ว (ล็อก): { subId: true|false } · ล็อกแล้วห้ามสร้างภาพ/คลิปทับ และใช้ใน "ต่อเฉพาะฉากที่ผ่าน"
+    const passes = req.body?.pass && typeof req.body.pass === 'object' ? req.body.pass : {};
     const data = cur.data || {}; let n = 0;
+    for (const E of data.eps || []) for (const S of E.scenes || []) for (const B of S.subs || []) if (resets[B.id] && B.pass && passes[B.id] !== false) return res.status(409).json({ error: 'ฉากย่อยนี้ผ่านแล้ว (ล็อกไว้) · ปลดล็อกก่อนล้าง' });
     for (const E of data.eps || []) for (const S of E.scenes || []) for (const B of S.subs || []) {
       if (Object.prototype.hasOwnProperty.call(ambs, B.id)) {
         const x = ambs[B.id]; n++;
@@ -116,6 +119,7 @@ export function registerPromptLib(app, { q, auth, wrap, onScript }) {
         else { const t = x.text !== undefined ? clean(String(x.text).replace(/[\u0E00-\u0E7F]+/g, ' '), 300) : B.amb?.text || ''; const same = t === (B.amb?.text || '');
           B.amb = { text: t, ...(same && B.amb?.f ? { f: B.amb.f, at: B.amb.at } : {}), lvl: ['low', 'mid', 'high'].includes(x.lvl) ? x.lvl : B.amb?.lvl || 'mid' }; }
       }
+      if (Object.prototype.hasOwnProperty.call(passes, B.id)) { n++; if (passes[B.id]) B.pass = { at: Date.now() }; else delete B.pass; }
       if (resets[B.id]) { n++; for (const L of B.lines || []) { delete L.clip; delete L.shotTry; } if (B.shots) B.shots = { ...B.shots, ok: false, at: Date.now() }; if (B.bridge) { delete B.bridge.shot; delete B.bridge.clip; delete B.bridge.tries; } }
       if (Object.prototype.hasOwnProperty.call(bridges, B.id)) {
         const x = bridges[B.id]; n++;

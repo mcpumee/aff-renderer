@@ -196,10 +196,13 @@ export function registerAssemble(app, { q, auth, wrap, log, DATA_DIR, drama, not
   }
   async function buildEp(uid, itemId, epId) {
     const it = await getItem(uid, itemId); if (!it) throw new Error('ไม่พบบท');
-    const D = it.data || {}; const E = (D.eps || []).find((e) => e.id === epId); if (!E) throw new Error('ไม่พบ EP');
+    // epId ลงท้าย "-ok" = ✅ ต่อเฉพาะฉากย่อยที่ผ่านแล้ว (เรียงตามลำดับเดิม)
+    const onlyOk = /-ok$/.test(epId); const eid = onlyOk ? epId.slice(0, -3) : epId;
+    const D = it.data || {}; const E = (D.eps || []).find((e) => e.id === eid); if (!E) throw new Error('ไม่พบ EP');
     const mf = metaF(itemId, `ep-${epId}`); writeJ(mf, { ...readJ(mf, {}), pending: 'running' });
     const parts = []; const cues = []; const warn = []; let t = 0; let draft = false;
     for (const [si, S] of (E.scenes || []).entries()) for (const [bi, B] of (S.subs || []).entries()) {
+      if (onlyOk && !B.pass) continue;
       let m; try { m = await buildSub(uid, itemId, B.id); } catch (e) { warn.push(`ฉาก ${si + 1}.${bi + 1}: ${e.message}`); continue; }
       if (!m || m.status !== 'done') { warn.push(`ฉาก ${si + 1}.${bi + 1}: ยังไม่มีบรรทัดที่มีเสียง (ข้าม)`); continue; }
       if (m.draft) { draft = true; warn.push(`ฉาก ${si + 1}.${bi + 1}: ยังเป็นร่าง`); }
@@ -216,10 +219,10 @@ export function registerAssemble(app, { q, auth, wrap, log, DATA_DIR, drama, not
       for (const blk of srt.split(/\n\n+/)) { const mm = blk.match(/(\d+):(\d+):(\d+),(\d+) --> (\d+):(\d+):(\d+),(\d+)\n([\s\S]+)/); if (!mm) continue; const s2 = (a) => Number(a[0]) * 3600 + Number(a[1]) * 60 + Number(a[2]) + Number(a[3]) / 1000; cues.push({ a: t + s2(mm.slice(1, 5)), b: t + s2(mm.slice(5, 9)), t: mm[9].trim() }); }
       t += (await probe(fx)).dur;
     }
-    if (!parts.length) { const m = { status: 'error', at: Date.now(), err: 'EP นี้ยังไม่มีฉากย่อยที่ต่อได้ (ต้องมีเสียงอย่างน้อย 1 บรรทัด)', warn }; writeJ(mf, m); return m; }
+    if (!parts.length) { const m = { status: 'error', at: Date.now(), err: onlyOk ? 'ยังไม่มีฉากย่อยที่ติ๊ก ✅ ผ่านแล้ว' : 'EP นี้ยังไม่มีฉากย่อยที่ต่อได้ (ต้องมีเสียงอย่างน้อย 1 บรรทัด)', warn }; writeJ(mf, m); return m; }
     const mp4 = path.join(dirOf(itemId), `ep-${epId}.mp4`); await concat(parts, mp4);
     fs.writeFileSync(path.join(dirOf(itemId), `ep-${epId}.srt`), srtOf(cues));
-    const m = { status: 'done', at: Date.now(), ver: crypto.createHash('sha1').update(parts.join('|')).digest('hex').slice(0, 16), dur: Math.round(t * 10) / 10, subs: parts.length, draft, warn, label: E.title || 'EP' };
+    const m = { status: 'done', at: Date.now(), ver: crypto.createHash('sha1').update(parts.join('|')).digest('hex').slice(0, 16), dur: Math.round(t * 10) / 10, subs: parts.length, draft, warn, label: `${E.title || 'EP'}${onlyOk ? ' (เฉพาะฉากที่ผ่าน)' : ''}` };
     writeJ(mf, m); drama?.touch?.(uid); return m;
   }
 
@@ -276,8 +279,9 @@ export function registerAssemble(app, { q, auth, wrap, log, DATA_DIR, drama, not
   }));
   app.post('/api/assemble/ep', auth, admin(async (req, res) => {
     const it = await getItem(req.uid, req.body?.itemId); if (!it) return res.status(404).json({ error: 'ไม่พบบท' });
-    if (!(it.data?.eps || []).some((e) => e.id === String(req.body?.epId || ''))) return res.status(404).json({ error: 'ไม่พบ EP' });
-    enqueue({ type: 'ep', uid: req.uid, itemId: it.id, id: String(req.body.epId) }); res.json({ ok: true });
+    const eid = String(req.body?.epId || ''); if (!(it.data?.eps || []).some((e) => e.id === eid)) return res.status(404).json({ error: 'ไม่พบ EP' });
+    if (req.body?.onlyOk && !(it.data.eps.find((e) => e.id === eid).scenes || []).some((S) => (S.subs || []).some((B) => B.pass))) return res.status(400).json({ error: 'ยังไม่มีฉากย่อยที่ติ๊ก ✅ ผ่านแล้ว' });
+    enqueue({ type: 'ep', uid: req.uid, itemId: it.id, id: req.body?.onlyOk ? `${eid}-ok` : eid }); res.json({ ok: true });
   }));
   app.get('/api/assemble/status', auth, admin(async (req, res) => {
     const it = await getItem(req.uid, req.query.itemId); if (!it) return res.status(404).json({ error: 'ไม่พบบท' });

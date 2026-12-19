@@ -417,6 +417,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
     const D = it.data || {}; const at = subFind(D, String(b.subId || ''));
     if (!at) return res.status(404).json({ error: 'ไม่พบฉากย่อยนี้' });
     const { B } = at;
+    if (B.pass) return res.status(409).json({ error: 'ฉากย่อยนี้ผ่านแล้ว (ล็อกไว้) · ปลดล็อกในบอร์ดฉากก่อนทำใหม่' });
     if (!B.shots?.ok) return res.status(400).json({ error: 'อนุมัติพรอมต์ช็อตของฉากย่อยนี้ก่อน' });
     // review = ทำภาพช็อตอย่างเดียว (ยังไม่ทำคลิป) ให้ตรวจตัวละคร/สินค้า/องค์ประกอบก่อน → อนุมัติที่ /run-sub-clips · lineIds = ทำใหม่เฉพาะบางบรรทัด
     const review = b.review === true; const only = Array.isArray(b.lineIds) && b.lineIds.length ? new Set(b.lineIds.slice(0, 60).map(String)) : null;
@@ -517,6 +518,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
     const D = it.data || {}; let B = null;
     for (const E of D.eps || []) for (const S of E.scenes || []) for (const x of S.subs || []) if (x.id === subId) B = x;
     const br = B?.bridge; if (!br) return res.status(400).json({ error: 'ฉากย่อยนี้ยังไม่มีช็อตเชื่อม' });
+    if (B.pass) return res.status(409).json({ error: 'ฉากย่อยนี้ผ่านแล้ว (ล็อกไว้) · ปลดล็อกในบอร์ดฉากก่อนทำใหม่' });
     try {
       if (b.step === 'pick') {
         const j = jobGet(String(b.job || '')); const o = j && (j.outputs || []).find((x) => x.f === b.f && x.kind === 'image');
@@ -559,6 +561,8 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
   app.post('/api/comfy/run-sub-clips', auth, admin(async (req, res) => {
     const b = req.body || {}; const picks = (Array.isArray(b.picks) ? b.picks : []).slice(0, 60);
     if (!picks.length) return res.status(400).json({ error: 'ยังไม่ได้เลือกภาพ' });
+    { const it0 = (await q("SELECT data FROM prompt_items WHERE id=$1 AND user_id=$2 AND kind='script'", [Number(b.itemId), req.uid])).rows[0]; const ids = new Set(picks.map((p) => String(p?.lineId || '')));
+      for (const E of it0?.data?.eps || []) for (const S of E.scenes || []) for (const B of S.subs || []) if (B.pass && (B.lines || []).some((L) => ids.has(L.id))) return res.status(409).json({ error: 'ฉากย่อยนี้ผ่านแล้ว (ล็อกไว้) · ปลดล็อกในบอร์ดฉากก่อนทำใหม่' }); }
     const out = []; const errs = [];
     for (const p of picks) {
       const j = jobGet(String(p?.job || '')); const c = j?.ref?.ctx || {};

@@ -935,6 +935,8 @@ function stDramaHtml() {
       ${stShopHtml(D, E)}
       ${em?.warn?.length && !em.pending ? `<details class="bd-more"><summary>หมายเหตุ ${em.warn.length} ข้อ</summary><ul class="st-miss">${em.warn.slice(0, 8).map((w) => `<li>${esc(w)}</li>`).join('')}</ul></details>` : ''}
       ${toRun.length ? `<button type="button" class="btn" id="strunep">${ST_ARM === `run:${E.id}` ? `กดอีกครั้งเพื่อยืนยัน · ${toRun.length} ฉากย่อย · ${nLines} ภาพ + ${nLines} คลิป` : `ส่งผลิตทุกฉากย่อยที่พร้อม (${toRun.length})`}</button>` : ''}
+      ${(() => { const nP = subs.filter((x) => x.B.pass).length; const eo = ST_ASM.eps?.[`${E.id}-ok`]; return `<div class="bd-row" style="flex-wrap:wrap;gap:6px"><b>✅ ผ่านแล้ว ${nP}/${all} ฉากย่อย</b>${nP === all && all ? '<span class="bd-tag ok">ครบทั้ง EP · กด "ต่อคลิปทั้ง EP" ได้เลย</span>' : ''}</div>
+      <div class="bd-row" style="flex-wrap:wrap;gap:6px"><button type="button" class="btn sm" id="stasmok" ${!nP || eo?.pending ? 'disabled' : ''}>🎞️ ต่อเฉพาะฉากที่ผ่าน (${nP})</button>${stAsmLine(eo, `ep-${E.id}-ok`, `${code}-e${p2c(ST.dEp + 1)}-passed`) || ''}</div>`; })()}
       <div class="bd-acts"><button type="button" class="btn ghost sm" id="stasmep" ${em?.pending ? 'disabled' : ''}>${ST_ARM === `ep:${E.id}` ? `ยังไม่พร้อม ${notReady} ฉากย่อย · กดอีกครั้งเพื่อต่อแบบร่าง` : 'ต่อคลิปทั้ง EP'}</button>
         <button type="button" class="btn ghost sm" id="stplanall" ${ST.planBusy || !nNoPlan ? 'disabled' : ''}>${ST.planBusy ? 'AI กำลังสรุป…' : 'สรุปเหตุการณ์ทั้ง EP'}</button>
         ${nPend ? `<button type="button" class="btn ghost sm" id="stokall">อนุมัติเหตุการณ์ (${nPend})</button>` : '<button type="button" id="stokall" hidden></button>'}</div>
@@ -971,7 +973,9 @@ function stSubHtml(D, S, B, si, bi, code) {
   const first = (k) => r.miss.find((m) => m.k === k);
   // งานถัดไป (เรียงตามลำดับผลิต)
   let nx;
-  if (!P) nx = `<button type="button" class="btn sm" data-stre="${B.id}" ${ST.planBusy ? 'disabled' : ''}>สรุปเหตุการณ์ (AI)</button>`;
+  const passBtn = SCV?.admin && (made || am?.status === 'done') ? `<button type="button" class="btn ghost sm" data-stpass="${B.id}">${B.pass ? (ST_ARM === `unpass:${B.id}` ? 'แตะอีกครั้ง: ปลดล็อกเพื่อแก้' : '🔓 ปลดล็อก') : '✅ ผ่านแล้ว (ล็อกฉากนี้)'}</button>` : '';
+  if (B.pass) nx = `<span class="bd-tag ok">✅ ผ่านแล้ว · ล็อกไว้</span>${am?.status === 'done' && !am.pending ? ` <a class="btn sm" href="api/assemble/file/${ST.drama.id}/sub-${B.id}.mp4" target="_blank" rel="noopener">ดูคลิปฉากย่อย</a>` : ` <button type="button" class="btn sm" data-stasm="${B.id}" ${am?.pending ? 'disabled' : ''}>${am?.pending ? 'กำลังต่อคลิป…' : 'ต่อคลิปฉากย่อย'}</button>`} ${passBtn}`;
+  else if (!P) nx = `<button type="button" class="btn sm" data-stre="${B.id}" ${ST.planBusy ? 'disabled' : ''}>สรุปเหตุการณ์ (AI)</button>`;
   else if (!P.ok) nx = `<button type="button" class="btn sm" data-stok="${B.id}">อนุมัติเหตุการณ์</button>`;
   else if (!ok.line || first('voice')) nx = `<a class="btn sm" href="${fix}">${!ok.line ? 'แก้บท' : 'สร้างเสียง'}</a>`;
   else if (!ok.char) nx = `<a class="btn sm" href="#prompts?tab=img">สร้างภาพตัวละคร</a>`;
@@ -984,14 +988,15 @@ function stSubHtml(D, S, B, si, bi, code) {
   else if (!made) nx = `<button type="button" class="btn sm" data-strev="${B.id}">${ST_ARM === `rev:${B.id}` ? `กดอีกครั้ง: ทำภาพช็อต ${r.talk.length} ภาพ (ยังไม่ทำคลิป)` : `🎨 ทำภาพช็อตก่อน ตรวจแล้วค่อยทำคลิป (${r.talk.length} บรรทัด)`}</button>
     <button type="button" class="btn ghost sm" data-strun="${B.id}">${ST_ARM === B.id ? `กดอีกครั้ง · ${r.talk.length} ภาพ + ${r.talk.length} คลิป ไม่ตรวจ` : 'ทำทั้งภาพและคลิปเลย (ไม่ตรวจ)'}</button>`;
   else if (am?.status !== 'done' || am.pending) nx = `<button type="button" class="btn sm" data-stasm="${B.id}" ${am?.pending ? 'disabled' : ''}>${am?.pending ? 'กำลังต่อคลิป…' : 'ต่อคลิปฉากย่อย'}</button>`;
-  else nx = `<a class="btn sm" href="api/assemble/file/${ST.drama.id}/sub-${B.id}.mp4" target="_blank" rel="noopener">ดูคลิปฉากย่อย</a>`;
-  const state = busy ? ['run', 'กำลังผลิต'] : made ? ['done', `ผลิตแล้ว ${r.clips}/${r.talk.length}`] : r.ready ? ['ready', 'พร้อมผลิต'] : ['miss', `ขาด ${r.miss.length}`];
+  else nx = `<a class="btn sm" href="api/assemble/file/${ST.drama.id}/sub-${B.id}.mp4" target="_blank" rel="noopener">ดูคลิปฉากย่อย</a> ${passBtn}`;
+  if (!B.pass && passBtn && !nx.includes('data-stpass')) nx += ` ${passBtn}`;
+  const state = B.pass ? ['done', '✅ ผ่านแล้ว'] : busy ? ['run', 'กำลังผลิต'] : made ? ['done', `ผลิตแล้ว ${r.clips}/${r.talk.length}`] : r.ready ? ['ready', 'พร้อมผลิต'] : ['miss', `ขาด ${r.miss.length}`];
   const open = ST.open?.[B.id] ?? (sel || (P && !P.ok) || (B.shots && !B.shots.ok));
   return `<article class="bd-sub${sel ? ' sel' : ''}">
     <header><span class="bd-no">${si + 1}.${bi + 1}</span><b>${esc(B.title || `ฉากย่อย ${bi + 1}`)}</b><span class="bd-state ${state[0]}">${state[1]}</span></header>
     <ol class="bd-strip" aria-label="ขั้นตอน">${ST_STEPS.filter(([k]) => !(k === 'prop' && ok.prop === null)).map(([k, l]) => `<li class="${ok[k] ? 'on' : ''}" title="${l}${ok[k] ? ' ✓' : ''}"><i></i><span>${l}</span></li>`).join('')}</ol>
     <div class="bd-next">${nx}</div>
-    ${!busy || stRevJobs(B).length ? stRevHtml(D, B, r) : ''}
+    ${!B.pass && (!busy || stRevJobs(B).length) ? stRevHtml(D, B, r) : ''}
     <details class="bd-more" data-stsh="${B.id}"${open ? ' open' : ''}><summary>รายละเอียด${r.miss.length ? ` · ขาด ${r.miss.length}` : ''}</summary>
       ${r.miss.length ? `<ul class="st-miss">${r.miss.map((m) => `<li>${esc(m.t)} ${['line', 'voice', 'loc'].includes(m.k) ? `<a href="${fix}">${ST_FIX[m.k]}</a>` : m.k === 'char' ? '<a href="#prompts?tab=img">ไปสร้างภาพ</a>' : m.k === 'prop' ? '<a href="#prompts?tab=prop">ไปคลังสินค้า</a>' : ''}</li>`).join('')}</ul>` : ''}
       <details class="st-shots bd-sec" data-stsec="${B.id}|ev"${stSecOpen(B, 'ev') || (P && !P.ok) ? ' open' : ''}><summary class="bd-row"><b>📝 เหตุการณ์</b>${P ? (P.ok ? '<span class="bd-tag ok">อนุมัติแล้ว</span>' : '<span class="bd-tag">รออนุมัติ</span>') : '<span class="muted">ยังไม่สรุป</span>'}</summary>
@@ -1000,7 +1005,7 @@ function stSubHtml(D, S, B, si, bi, code) {
         <button type="button" class="btn ghost sm" data-stuse="${B.id}" ${P?.ok ? '' : 'disabled title="อนุมัติเหตุการณ์ก่อน"'}>ส่งไปหน้าเขียนเรื่อง</button></div></details>
       ${stBridgeHtml(D, B)}
       ${stShotsHtml(D, B, r, true)}
-      ${SCV?.admin && (B.shots || (B.lines || []).some((L) => L.clip)) ? `<button type="button" class="btn ghost sm" data-streset="${B.id}" style="align-self:flex-start">${ST_ARM === `reset:${B.id}` ? 'แตะอีกครั้ง: ล้างภาพ+คลิปของฉากย่อยนี้ (พรอมต์ยังอยู่)' : '🔄 เริ่มฉากย่อยนี้ใหม่ (ล้างภาพ+คลิป)'}</button>` : ''}
+      ${SCV?.admin && !B.pass && (B.shots || (B.lines || []).some((L) => L.clip)) ? `<button type="button" class="btn ghost sm" data-streset="${B.id}" style="align-self:flex-start">${ST_ARM === `reset:${B.id}` ? 'แตะอีกครั้ง: ล้างภาพ+คลิปของฉากย่อยนี้ (พรอมต์ยังอยู่)' : '🔄 เริ่มฉากย่อยนี้ใหม่ (ล้างภาพ+คลิป)'}</button>` : ''}
       ${stAmbHtml(D, B)}
       ${runs.length ? `<details class="st-shots bd-sec" data-stsec="${B.id}|runs"${stSecOpen(B, 'runs') ? ' open' : ''}><summary class="bd-row"><b>🖥️ งานบน pod (${runs.length})</b>${busy ? '<span class="bd-tag">กำลังทำ</span>' : ''}</summary><div class="st-runs">${runs.map((x) => `<div><span>${esc(x.who)}: ${esc(x.text.slice(0, 26))}</span> <span>ภาพ ${x.shot ? stSt(x.shot) : '—'}</span> <span>คลิป ${x.cover && x.clip ? '🎭 อยู่ในคลิปเดียวกับบรรทัดก่อน' : x.clip ? `${stSt(x.clip)}${x.clip.status === 'done' && x.clip.outputs?.[0] ? ` <a href="api/comfy/out/${x.clip.id}/${x.clip.outputs[0].f}" target="_blank" rel="noopener">ดู</a>` : ''}` : x.shot?.chainErr ? `ไม่สำเร็จ: ${esc(x.shot.chainErr)}` : '—'}</span></div>`).join('')}</div></details>` : ''}
       <div class="bd-row"><span>คลิปฉากย่อย</span>${stAsmLine(am, `sub-${B.id}`, `${code}-e${p2c(ST.dEp + 1)}-sc${p2c(si + 1)}-sub${p2c(bi + 1)}-full`) || '<span class="muted">ยังไม่ได้ต่อ</span>'}
@@ -1159,6 +1164,15 @@ function stDramaBind(keep = () => {}) {
   app.querySelectorAll('[data-stsp]').forEach((t) => t.onchange = async () => { const [bid, lid] = t.dataset.stsp.split('|'); const x = find(bid); if (!x?.B.shots) return;
     const lines = { ...x.B.shots.lines, [lid]: t.value }; try { await saveShots(bid, { ok: false, lines }); toast('บันทึกพรอมต์แล้ว · ต้องกดอนุมัติใหม่'); } catch (e) { toast(e.message); } redraw(); });
   // 🔄 เริ่มฉากย่อยใหม่: ล้างคลิป/ภาพที่ลองทุกบรรทัด · พรอมต์กลับเป็นรออนุมัติ (แก้/รวมเฟรม/จัดมุม แล้วอนุมัติ → ทำภาพใหม่)
+  // ✅ ผ่านแล้ว / 🔓 ปลดล็อก (ปลดต้องแตะ 2 ครั้ง)
+  app.querySelectorAll('[data-stpass]').forEach((b) => b.onclick = async () => {
+    const id = b.dataset.stpass; const x = find(id); if (!x) return; const on = !x.B.pass;
+    if (!on) { const k = `unpass:${id}`; if (ST_ARM !== k) { ST_ARM = k; redraw(); setTimeout(() => { if (ST_ARM === k) { ST_ARM = ''; if (onBoard()) redraw(); } }, 6000); return; } ST_ARM = ''; }
+    try { await put({ pass: { [id]: on } }); if (on) x.B.pass = { at: Date.now() }; else delete x.B.pass; toast(on ? 'ผ่านแล้ว · ล็อกฉากนี้ (ไม่ถูกสร้างทับ)' : 'ปลดล็อกแล้ว · แก้/ทำใหม่ได้'); } catch (e) { toast(e.message); } redraw(); });
+  const aok = $('#stasmok'); if (aok) aok.onclick = async () => {
+    aok.disabled = true; const E = (ST.drama.data.eps || [])[ST.dEp];
+    try { await api('api/assemble/ep', { method: 'POST', body: { itemId: ST.drama.id, epId: E.id, onlyOk: true } }); ST_ASM.eps[`${E.id}-ok`] = { ...(ST_ASM.eps[`${E.id}-ok`] || {}), pending: 'queued' }; toast('เริ่มต่อเฉพาะฉากที่ผ่าน · เรียงตามลำดับเดิม'); } catch (e) { toast(e.message); }
+    redraw(); stPoll(true); };
   app.querySelectorAll('[data-streset]').forEach((b) => b.onclick = async () => {
     const id = b.dataset.streset; const k = `reset:${id}`; if (ST_ARM !== k) { ST_ARM = k; redraw(); setTimeout(() => { if (ST_ARM === k) { ST_ARM = ''; if (onBoard()) redraw(); } }, 6000); return; }
     ST_ARM = ''; try { await put({ reset: { [id]: true } }); const x = find(id); if (x) { for (const L of x.B.lines || []) { delete L.clip; delete L.shotTry; } if (x.B.shots) x.B.shots = { ...x.B.shots, ok: false, at: Date.now() }; if (x.B.bridge) { delete x.B.bridge.shot; delete x.B.bridge.clip; delete x.B.bridge.tries; } ST.sec = { ...(ST.sec || {}), [`${id}|shot`]: true }; }

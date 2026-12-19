@@ -80,9 +80,9 @@ export function registerPromo(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
   // ภาพตัวละคร: พูด = ภาพต้นแบบ/หน้าตรง · เต้น/แทนคน = ภาพเต็มตัวก่อน
   const charOf = (uid, slug, mode) => {
     const m = (drama?.charList?.(uid) || []).find((x) => x.slug === slug); if (!m) return null;
-    const P = m.poses || []; const full = P.find((p) => p.frame === 'full' && p.view === 'front') || P.find((p) => p.frame === 'full');
+    const P = (m.poses || []).filter((p) => p.frame !== 'sheet'); const full = P.find((p) => p.frame === 'full' && p.view === 'front') || P.find((p) => p.frame === 'full');
     const main = P.find((p) => p.id === m.main) || P.find((p) => p.view === 'front') || P[0];
-    const pick = mode === 'talk' ? main : (full || main); const f = pick && drama.poseFor(uid, slug, pick.id);
+    const pick = mode === 'talk' ? main : (full || main); const f = pick && drama.poseFor(uid, slug, pick.id, { anim: true });
     return f ? { file: f.file, fname: f.name, sub: f.sub, slug, name: m.name || slug, full: pick.frame === 'full', voice: /^[\w-]{6,60}$/.test(m.profile?.voiceId || '') ? m.profile.voiceId : '', outfit: clean(m.profile?.outfitEn, 300), speech: clean(m.profile?.speech, 200), traits: clean(m.profile?.traits, 200) } : null;
   };
   async function propOf(uid, slug) {

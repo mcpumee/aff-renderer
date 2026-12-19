@@ -1438,7 +1438,7 @@ const dmP2 = (n) => String(n).padStart(2, '0');
 const dmCast = (D, cid) => { if (cid === '_nar') return 'nar'; const i = (D.cast || []).findIndex((c) => c.id === cid); return i < 0 ? 'x' : dmSlug(D.cast[i].slug) || `c${i + 1}`; };
 const dmLine = (D, ei, si, bi, li, cid) => `${dmCode(D)}-s${dmP2(dmSeason(D))}e${dmP2(ei + 1)}-sc${dmP2(si + 1)}-sub${dmP2(bi + 1)}-l${dmP2(li + 1)}-${dmCast(D, cid)}`;
 const DM_VIEWS = [['front', 'มองตรง'], ['3q', 'เฉียง'], ['side-l', 'หันซ้าย'], ['side-r', 'หันขวา'], ['back', 'ด้านหลัง']];
-const DM_FRAMES = [['full', 'ทั้งตัว'], ['half', 'ครึ่งตัว'], ['close', 'ใบหน้า']];
+const DM_FRAMES = [['full', 'ทั้งตัว'], ['half', 'ครึ่งตัว'], ['close', 'ใบหน้า'], ['sheet', '🗂️ แผ่นอ้างอิง']];
 const DM_ACTS = [['stand', 'ยืน'], ['talk', 'พูด'], ['walk', 'เดิน'], ['run', 'วิ่ง'], ['sit', 'นั่ง'], ['point', 'ชี้']];
 let DM = { chars: null, status: null, add: null };
 // โปรไฟล์ตัวละครจากคลังกลาง (ชุดประจำตัว · ของติดตัว · นิสัย · วิธีพูด · เป้าหมาย)
@@ -2667,7 +2667,7 @@ const igId = () => Math.random().toString(36).slice(2, 9);
 // ป้ายท่าจากชนิดภาพที่เลือกในพรอมต์ตัวละคร (เช่น cu_f = หน้าใกล้ หน้าตรง) ใช้เป็นค่าเริ่มต้นตอนเก็บเข้าคลัง
 const igGuess = (hint) => {
   const h = String(hint || ''); if (h === 'shot') return { frame: 'half', view: 'front', act: 'talk' }; const g = h.split('_')[0]; const v = h.split('_')[1] || '';
-  const frame = g === 'cu' || g === 'dt' || h.startsWith('sh_face') ? 'close' : g === 'ub' ? 'half' : 'full';
+  const frame = h.startsWith('sh_') ? 'sheet' : g === 'cu' || g === 'dt' ? 'close' : g === 'ub' ? 'half' : 'full';
   const view = { f: 'front', l: '3q', r: '3q', s: 'side-l', b: 'back' }[v] || 'front';
   const act = { run: 'run', pt: 'point', w: 'walk' }[v] || 'stand';
   return { frame, view, act };
@@ -2886,7 +2886,7 @@ function igConfirm() {
 // ⭐ เก็บเข้าคลัง: ตัวละคร (ตั้งป้ายท่า) หรือ ฉาก → ตั้งชื่อไฟล์ตามระบบ + ส่งเข้า Drive
 function igKeep(j, f) {
   if (!j) return;
-  const chars = Object.values(DM.chars || {}); const g = igGuess(j.ref?.hint); const isScene = /^(scene|bg)$/.test(j.ref?.hint || ''); const isProp = /^(prop|p_)/.test(j.ref?.hint || ''); const props = DM.props || []; const cx = j.ref?.ctx || null; const moodDef = cx?.mood ? cx.mood.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 12).replace(/-+$/, '') : '';
+  const chars = Object.values(DM.chars || {}); const g = igGuess(j.ref?.hint); if (/reference sheet|turnaround sheet|expression sheet|close-up sheet|views on one sheet/i.test(j.ref?.prompt || '')) g.frame = 'sheet'; const isScene = /^(scene|bg)$/.test(j.ref?.hint || ''); const isProp = /^(prop|p_)/.test(j.ref?.hint || ''); const props = DM.props || []; const cx = j.ref?.ctx || null; const moodDef = cx?.mood ? cx.mood.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 12).replace(/-+$/, '') : '';
   const bg = document.createElement('div'); bg.className = 'sheet-bg';
   const opt = (list, v) => list.map(([k, l]) => `<option value="${k}"${k === v ? ' selected' : ''}>${l}</option>`).join('');
   bg.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="เก็บเข้าคลัง"><span class="grab" aria-hidden="true"></span>

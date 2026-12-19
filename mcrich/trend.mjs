@@ -144,9 +144,9 @@ export function registerTrend(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
   // ภาพตัวละคร: เต้น/เพลง ใช้ภาพเต็มตัว (frame=full) ก่อน · ลิปซิงก์ใช้ภาพครึ่งตัว/หน้าตรง
   const charImg = (uid, slug, mode) => {
     const m = (drama?.charList?.(uid) || []).find((x) => x.slug === slug); if (!m) return null;
-    const P = m.poses || []; const full = P.find((p) => p.frame === 'full' && p.view === 'front') || P.find((p) => p.frame === 'full');
+    const P = (m.poses || []).filter((p) => p.frame !== 'sheet'); const full = P.find((p) => p.frame === 'full' && p.view === 'front') || P.find((p) => p.frame === 'full');
     const pick = mode === 'lipsync' ? (P.find((p) => p.id === m.main) || P.find((p) => p.view === 'front') || P[0]) : (full || P.find((p) => p.id === m.main) || P[0]);
-    const f = pick && drama.poseFor(uid, slug, pick.id); return f ? { ...f, full: pick.frame === 'full', name0: m.name || slug } : null;
+    const f = pick && drama.poseFor(uid, slug, pick.id, { anim: true }); return f ? { ...f, full: pick.frame === 'full', name0: m.name || slug } : null;
   };
   app.get('/api/trend/setup', auth, admin(async (req, res) => {
     const roles = Object.fromEntries(Object.entries(ROLE).map(([m, r]) => { const w = comfy.role(r); return [m, w ? { name: w.name, cap: ['replace', 'dance'].includes(m) && chainInfoOf(w.api) ? CHAIN_MAX : capOf(m, w), chain: ['replace', 'dance'].includes(m) && !!chainInfoOf(w.api) } : null]; }));

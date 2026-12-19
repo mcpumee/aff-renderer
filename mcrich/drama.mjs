@@ -39,7 +39,7 @@ export function* lines(D) {
 }
 // ป้ายท่าตัวละคร
 export const VIEWS = ['front', '3q', 'side-l', 'side-r', 'back'];
-export const FRAMES = ['full', 'half', 'close'];
+export const FRAMES = ['full', 'half', 'close', 'sheet']; // sheet = แผ่นอ้างอิงหลายมุม ใช้เป็นภาพอ้างอิงตอนวาดภาพช็อตเท่านั้น
 export const ACT_RE = /^[a-z][a-z0-9]{0,15}$/;
 export function poseLabel(p) {
   const view = VIEWS.includes(p?.view) ? p.view : 'front';
@@ -58,6 +58,10 @@ export function poseNames(slug, poses) {
 export const locNames = (slug, imgs) => Object.fromEntries((imgs || []).map((im, i) => [im.id, `${slug}_${p2(i + 1)}${im.ext || '.png'}`]));
 // ท่าที่ใช้ทำคลิปพูด: ท่าที่เลือกในบรรทัด > หน้าตรง > ท่าแรก
 export const pickPose = (poses, id) => (poses || []).find((p) => p.id === id) || (poses || []).find((p) => p.view === 'front') || (poses || [])[0] || null;
+// ภาพที่ใช้ขยับเป็นคลิปตรงๆ (พูด/เต้น/แทนคน/ภาพนิ่งใน EP) ห้ามเป็นแผ่นอ้างอิง — ไม่งั้นทั้งแผ่นจะขยับตามเสียง
+export const isSheet = (p) => p?.frame === 'sheet';
+export const animPoses = (poses) => (poses || []).filter((p) => !isSheet(p));
+export const pickAnim = (poses, id) => pickPose(animPoses(poses), id);
 
 const clean = (v, n) => String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
 const IMG_EXT = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.webp' };
@@ -90,9 +94,9 @@ export function registerDrama(app, { q, auth, wrap, log, DATA_DIR, drive }) {
   const charView = (m) => { const names = poseNames(m.slug, m.poses); return { slug: m.slug, name: m.name || '', profile: profileOf(m), main: m.poses.some((p) => p.id === m.main) ? m.main : '', poses: m.poses.map((p) => ({ ...p, file: names[p.id], url: `api/drama/chars/${m.slug}/${p.id}?v=${p.at}` })) }; };
   const poseFile = (uid, slug, p) => path.join(cDir(uid, slug), `${p.id}${p.ext || '.png'}`);
   // ใช้กับ ComfyUI: ภาพท่าของตัวละคร → { file, name, sub } หรือ null
-  function poseFor(uid, slug, poseId) {
+  function poseFor(uid, slug, poseId, opt = {}) {
     if (!slug || toSlug(slug) !== slug) return null;
-    const m = meta(uid, slug); const p = pickPose(m.poses, poseId); if (!p) return null;
+    const m = meta(uid, slug); const p = (opt.anim ? pickAnim : pickPose)(m.poses, poseId); if (!p) return null;
     const f = poseFile(uid, slug, p); if (!fs.existsSync(f)) return null;
     return { file: f, name: poseNames(slug, m.poses)[p.id], sub: `char/${slug}`, id: p.id };
   }
@@ -594,5 +598,7 @@ export function registerDrama(app, { q, auth, wrap, log, DATA_DIR, drive }) {
   }));
   app.post('/api/drama/sync', auth, admin(async (req, res) => { touch(req.uid, 500); res.json({ ok: true }); }));
 
-  return { touch, poseFor, poseExact, locFor, propFor, charList, locList, importPose, locKeep, propRole, propAsset, setAssemble: (m) => { ASM.m = m; }, addSource: (fn) => EXTRA.push(fn) };
+  // มีท่าแต่เป็นแผ่นอ้างอิงทั้งหมด → ต้องทำภาพช็อตก่อนจึงทำคลิปได้
+  const sheetOnly = (uid, slug) => { if (!slug || toSlug(slug) !== slug) return false; const P = meta(uid, slug).poses || []; return P.length > 0 && P.every(isSheet); };
+  return { touch, sheetOnly, poseFor, poseExact, locFor, propFor, charList, locList, importPose, locKeep, propRole, propAsset, setAssemble: (m) => { ASM.m = m; }, addSource: (fn) => EXTRA.push(fn) };
 }

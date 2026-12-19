@@ -99,7 +99,7 @@ export function registerAssemble(app, { q, auth, wrap, log, DATA_DIR, drama, not
       if (!nar) {
         const sj = job(L.clip?.shot); const so = sj?.status === 'done' ? (sj.outputs || []).find((o) => o.kind === 'image') : null;
         if (so && fs.existsSync(path.join(OUT, sj.id, so.f))) img = path.join(OUT, sj.id, so.f);
-        if (!img) { const slug = castSlug(D, L.c); const m = chars.get(slug); const p = (m?.poses || []).find((x) => x.id === m.main) ? m.main : L.pose; img = drama?.poseFor?.(uid, slug, p)?.file || null; }
+        if (!img) { const slug = castSlug(D, L.c); const m = chars.get(slug); const p = (m?.poses || []).find((x) => x.id === m.main) ? m.main : L.pose; img = drama?.poseFor?.(uid, slug, p, { anim: true })?.file || null; }
       }
       if (!img && loc) img = loc.file;
       if (img && !fs.existsSync(img)) img = null;

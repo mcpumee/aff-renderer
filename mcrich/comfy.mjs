@@ -340,7 +340,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
     res.setHeader('content-type', MEDIA[ext] || 'image/png'); fs.createReadStream(f).pipe(res);
   }));
   // ดึงท่าตัวละครจาก pod: อ่าน input/char/index.json (สร้างด้วย `mcs index`) แล้วนำเข้าคลังตัวละคร
-  const POSE_RE = /^([a-z0-9-]{1,20})_(front|3q|side-l|side-r|back)_(full|half|close)_([a-z][a-z0-9]{0,15})(?:-([a-z0-9-]{1,12}))?_\d{1,3}\.(png|jpe?g|webp)$/;
+  const POSE_RE = /^([a-z0-9-]{1,20})_(front|3q|side-l|side-r|back)_(full|half|close|sheet)_([a-z][a-z0-9]{0,15})(?:-([a-z0-9-]{1,12}))?_\d{1,3}\.(png|jpe?g|webp)$/;
   app.post('/api/comfy/import-poses', auth, admin(async (req, res) => {
     if (!drama?.importPose) return res.status(500).json({ error: 'ระบบคลังตัวละครยังไม่พร้อม' });
     let r; try { r = await cf(`/view?${new URLSearchParams({ filename: 'index.json', subfolder: 'char', type: 'input' })}`); } catch (e) { return res.status(400).json({ error: e.message }); }
@@ -398,7 +398,8 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
     if (L.c === '_nar') throw bad(400, 'บรรทัดผู้บรรยายไม่มีตัวละครในภาพ');
     // ภาพ: ภาพช็อตที่ส่งมา › ท่าจากคลังตัวละครกลาง (ตามชื่ออังกฤษ) › ภาพเดิมของบท
     const slug = castSlug(D, L.c);
-    const pose = shot ? null : drama?.poseFor(uid, slug, L.pose);
+    const pose = shot ? null : drama?.poseFor(uid, slug, L.pose, { anim: true });
+    if (!shot && !pose && drama?.sheetOnly?.(uid, slug)) throw bad(400, `ตัวละคร ${slug} มีแต่แผ่นอ้างอิง (หลายมุม) ใช้ทำคลิปพูดตรงๆ ไม่ได้ · ทำ 🎨 ภาพช็อต แล้วเลือกภาพก่อน`);
     const img = shot || pose?.file || castImg(it.id, L.c);
     if (!fs.existsSync(img)) throw bad(400, 'ตัวละครนี้ยังไม่มีภาพ (เพิ่มท่าที่หน้าแรกของบท)');
     const sped = await speedFile(aSrc, lineSpeed(D, L)).catch(() => aSrc);

@@ -247,7 +247,9 @@ export function registerTrend(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
     const f = itemF(j.ref.trendId); const it = f && readJ(f); if (!it) return;
     const p = it.parts[j.ref.part]; if (!p || (p.job && p.job !== j.id)) return; // งานเก่าที่ถูกส่งใหม่แทนแล้ว ไม่ต้องสนใจ
     p.status = j.status; if (j.status === 'error') p.err = clean(j.error, 200);
-    const o = (j.outputs || []).find((x) => x.kind === 'video'); if (o) p.file = comfy.outFile(j, o.f);
+    // เลือกคลิปผลงานของงานนี้ (ชื่อขึ้นต้นด้วย prefix ที่ตั้งไว้ <id>_<ช่วง>) · ไม่ใช่คลิปต้นแบบ/ช่วงก่อนหน้าที่ LoadVideo รายงานมา
+    const vids = (j.outputs || []).filter((x) => x.kind === 'video' && x.type !== 'input');
+    const o = vids.find((x) => String(x.src || '').startsWith(`${it.id}_`)) || vids.find((x) => !/^trend_/.test(String(x.src || ''))) || vids[0]; if (o) p.file = comfy.outFile(j, o.f);
     if (j.status === 'error') { it.status = 'error'; it.err = `${p.char}: ${p.err || 'งานบน pod ไม่สำเร็จ'}`; saveItem(it); notify?.(it.uid, `❌ คลิปเทรนด์ไม่สำเร็จ: ${it.title}\n${it.err}${link ? `\n${link}` : ''}`).catch(() => {}); return; }
     if (j.status === 'done' && !o) { it.status = 'error'; it.err = 'pod ไม่ได้ส่งวิดีโอกลับมา'; saveItem(it); return; }
     saveItem(it);

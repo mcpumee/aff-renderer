@@ -760,7 +760,9 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
           } else if (rec.status?.completed || rec.outputs) {
             const files = [];
             for (const o of Object.values(rec.outputs || {})) for (const key of ['images', 'gifs', 'videos', 'video', 'audio']) for (const x of o[key] || []) if (x?.filename) files.push(x);
-            const keep = files.filter((x) => x.type !== 'temp'); const pick = keep.length ? keep : files;
+            // ไฟล์ผลลัพธ์จริง = type "output" · LoadVideo/LoadImage รายงานไฟล์ input ของตัวเองมาด้วย (คลิปต้นแบบ/ช่วงก่อนหน้า) ห้ามนับเป็นผลลัพธ์
+            // (เคยทำให้คลิปเทรนด์ต่อช่วงหยิบคลิปต้นฉบับมาแทนผลงาน → ตัวละครไม่เข้าไปแทน)
+            const outs = files.filter((x) => (x.type || 'output') === 'output'); const keep = outs.length ? outs : files.filter((x) => x.type !== 'temp' && x.type !== 'input'); const pick = keep.length ? keep : files;
             const d = path.join(OUT, j.id); fs.mkdirSync(d, { recursive: true });
             j.outputs = [];
             for (const [i, x] of pick.slice(0, 20).entries()) {
@@ -769,7 +771,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
               const ext = (path.extname(x.filename) || '.bin').toLowerCase();
               const name = `${String(i + 1).padStart(2, '0')}${ext}`;
               fs.writeFileSync(path.join(d, name), Buffer.from(await r.arrayBuffer()));
-              j.outputs.push({ f: name, kind: /^\.(mp4|webm|mov|gif)$/.test(ext) ? 'video' : /^\.(mp3|wav|flac|ogg)$/.test(ext) ? 'audio' : 'image', src: x.filename, dl: j.code ? `${j.code}-clip${pick.length > 1 ? i + 1 : ''}${ext}` : x.filename });
+              j.outputs.push({ f: name, kind: /^\.(mp4|webm|mov|gif)$/.test(ext) ? 'video' : /^\.(mp3|wav|flac|ogg)$/.test(ext) ? 'audio' : 'image', src: x.filename, type: x.type || 'output', dl: j.code ? `${j.code}-clip${pick.length > 1 ? i + 1 : ''}${ext}` : x.filename });
             }
             j.status = j.outputs.length ? 'done' : 'error'; if (!j.outputs.length) j.error = 'รันเสร็จแต่ไม่มีไฟล์ผลลัพธ์ (มีโหนด Save/Video Combine ไหม)';
             j.done = Date.now();

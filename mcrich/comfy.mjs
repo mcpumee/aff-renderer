@@ -99,6 +99,19 @@ export function qwenGraph({ prompt, neg = '', refs = [], ratio = '9:16', batch =
   return g;
 }
 
+// 🎭 ปรับ workflow คลิป 2 คน (ทดสอบแล้วค่อยเปิดใช้): หน้ากากแบ่งซ้าย/ขวา → เฉพาะช่วงหัว-ไหล่ (บน 58%) · more = step 10 + LoRA 0.8 + เสียง 1.15
+export function tuneTwo(api, mode) {
+  if (!mode) return api; const a = JSON.parse(JSON.stringify(api)); const n = Object.values(a);
+  const masks = n.filter((x) => /^SolidMask$/.test(x?.class_type || '') && Number(x.inputs?.value) === 1 && typeof x.inputs?.height === 'number');
+  for (const m of masks) m.inputs.height = Math.round(m.inputs.height * 0.58);
+  if (mode === 'face_more') for (const x of n) {
+    const i = x?.inputs || {};
+    if (typeof i.steps === 'number' && i.steps < 10) i.steps = 10;
+    if (/Lora/i.test(x.class_type || '') && typeof i.strength_model === 'number' && i.strength_model > 0.8) i.strength_model = 0.8;
+    if (typeof i.audio_scale === 'number') i.audio_scale = 1.15;
+  }
+  return a;
+}
 export const STOP_IDLE_MIN = Number(process.env.MCRICH_POD_IDLE_MIN) || 15;
 // สั่งหยุด pod ผ่าน Runpod API (REST v1 → GraphQL สำรอง) · คืน true เมื่อสำเร็จ
 export async function stopPod(pod, key, f = fetch) {
@@ -164,7 +177,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
 
   // ---- ตั้งค่า / ทดสอบ ----
   app.get('/api/comfy/config', auth, admin(async (_req, res) => {
-    const c = cfg(); res.json({ base: c.base || '', url: base(), user: c.user || '', hasPass: !!process.env.COMFYUI_PASSWORD, autoStop: !!c.autoStop, hasRunpodKey: !!process.env.RUNPOD_API_KEY, idleMin: STOP_IDLE_MIN, stopped: c.stopped || null, lipsync: c.lipsync || '', lipsync2: c.lipsync2 || '', motion: c.motion || '', sfx: c.sfx || '', tdance: c.tdance || '', treplace: c.treplace || '', tmusic: c.tmusic || '', tail: c.tail === undefined ? TAIL_DEF : tailSec(c.tail) });
+    const c = cfg(); res.json({ base: c.base || '', url: base(), user: c.user || '', hasPass: !!process.env.COMFYUI_PASSWORD, two: c.two || '', autoStop: !!c.autoStop, hasRunpodKey: !!process.env.RUNPOD_API_KEY, idleMin: STOP_IDLE_MIN, stopped: c.stopped || null, lipsync: c.lipsync || '', lipsync2: c.lipsync2 || '', motion: c.motion || '', sfx: c.sfx || '', tdance: c.tdance || '', treplace: c.treplace || '', tmusic: c.tmusic || '', tail: c.tail === undefined ? TAIL_DEF : tailSec(c.tail) });
   }));
   app.put('/api/comfy/config', auth, admin(async (req, res) => {
     const b = req.body || {}; const c = cfg();
@@ -176,7 +189,8 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
     for (const k of ['tdance', 'treplace', 'tmusic']) if (b[k] !== undefined) c[k] = wfGet(b[k]) ? b[k] : ''; // 🕺 คลิปเทรนด์: เต้นตาม (Wan Animate 2) · แทนคนในคลิป (Wan 2.2 Animate Mix) · เต้นจากเพลง (Wan Dancer)
     if (b.sfx !== undefined) c.sfx = wfGet(b.sfx) ? b.sfx : '';               // เสียงเฉพาะจุดจากวิดีโอ (MMAudio: วิดีโอ + ข้อความ)
     if (b.tail !== undefined) c.tail = tailSec(b.tail);
-    if (b.autoStop !== undefined) c.autoStop = !!b.autoStop;                    // ⏹️ ปิด pod อัตโนมัติเมื่อคิวหมด (ต้องมี RUNPOD_API_KEY)
+    if (b.autoStop !== undefined) c.autoStop = !!b.autoStop;
+    if (b.two !== undefined) c.two = ['', 'face', 'face_more'].includes(b.two) ? b.two : '';   // 🎭 ปรับคลิป 2 คน: face = หน้ากากเฉพาะหัว-ไหล่ (ลดปากคนฟังขยับ) · face_more = + ขยับมากขึ้น                    // ⏹️ ปิด pod อัตโนมัติเมื่อคิวหมด (ต้องมี RUNPOD_API_KEY)
     writeJ(CFG, c); res.json({ ok: true, url: base() });
   }));
   app.get('/api/comfy/test', auth, admin(async (_req, res) => {
@@ -618,7 +632,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
       const dir = code ? subDir(D, at.ei, at.si, at.bi) : 'mcrich';
       const txt = w.inputs.find((x) => x.kind === 'text' && !/neg/i.test(`${x.input} ${x.title}`));
       const prompt = 'Static camera. Two people are having a real conversation across the table. The person on the left speaks first, then the person on the right answers. Whoever speaks moves naturally: shoulders, arms and hands gesture with the rhythm of the words, head nods and tilts, natural breathing and blinking. The listener keeps eye contact, nods and reacts. Both stay in their seats and positions, eyes at the same height looking at each other. Photorealistic, realistic lighting.';
-      const t = await submitOrWait({ w, values: txt ? { [txt.key]: prompt } : {}, talkSecs: secs,
+      const t = await submitOrWait({ w: cfg().two ? { ...w, api: tuneTwo(w.api, cfg().two) } : w, values: txt ? { [txt.key]: prompt } : {}, talkSecs: secs,
         files: { [imgIn.key]: { path: path.join(OUT, j.id, o.f), name: `two${path.extname(o.f)}`, as: `${code || `two_${crypto.randomBytes(3).toString('hex')}`}_two${path.extname(o.f)}`, sub: dir },
           [auds[0].key]: { path: p1, name: 'a1.mp3', ...(code ? { as: `${code}-a1.mp3`, sub: dir } : {}) }, [auds[1].key]: { path: p2, name: 'a2.mp3', ...(code ? { as: `${code}-a2.mp3`, sub: dir } : {}) } },
         ref: { itemId: it.id, lineId: at.L.id, pair: bt.L.id }, label: `${code || ''} · 🎭 ${clean(at.L.text, 24)} / ${clean(bt.L.text, 24)}`, uid: j.uid, code, prefix: code ? `${dir}/${code}` : '' });

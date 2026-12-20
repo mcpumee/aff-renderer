@@ -861,6 +861,9 @@ function stCanPair(B, L) { const ls = B.lines || []; const N = ls[ls.indexOf(L) 
 function stPairedBy(B, L) { const ls = B.lines || []; const P = ls[ls.indexOf(L) - 1]; return P && stPair(B, P) === L ? P : null; }
 // พรอมต์ภาพ 2 คน (ไม่ใช้ AI): ท่าทางของแต่ละคนจากพรอมต์เดิม · คนพูดก่อน = ซ้าย · ภาพฉากหลัก = image3
 function stTwoPrompt(D, B, L, N) {
+  return stDress(D, B, L, stTwoRaw(D, B, L, N), N);
+}
+function stTwoRaw(D, B, L, N) {
   const act = (id) => String(B.shots?.lines?.[`${id}#solo`] ?? B.shots?.lines?.[id] ?? '').split('\n').map((x) => x.trim()).find((x) => x && !/^(The person|The .+ from image\d|Camera angle|Only one person|Draw the product|Two people|LEFT|RIGHT)/i.test(x) && !/image\d/.test(x)) || '';
   const nm = (c) => D.cast?.find((x) => x.id === c)?.name || '';
   const a = act(L.id).replace(/\b(the|a) (person|woman|man|girl|boy)\b/i, '').slice(0, 260), b = act(N.id).replace(/\b(the|a) (person|woman|man|girl|boy)\b/i, '').slice(0, 260);
@@ -869,6 +872,23 @@ function stTwoPrompt(D, B, L, N) {
     `RIGHT half of the frame: the person from image2 (${nm(N.c)}), exact face, hair and outfit from image2, body turned toward the left, looking back.${b ? ` ${b}` : ''}`,
     'Their eyes are at the same height, natural real-life proportions, both visible from the waist up, clear space between them in the middle of the frame, nobody overlapping. Exactly two people in the frame, no other people.',
     'Photorealistic cinematic still for a Thai drama, vertical 9:16, no text, no logos.', (B.style || '').trim()].filter(Boolean).join('\n');
+}
+// 👗 ตัวละครที่อยู่ในฉาก (พูด หรือ เห็นในภาพบรรยาย)
+const stSceneCast = (D, S) => { const ids = []; for (const B of S.subs || []) for (const L of B.lines || []) { if (L.c && L.c !== '_nar' && String(L.text || '').trim()) ids.push(L.c); for (const c of L.see || []) ids.push(c); } return [...new Set(ids)].filter((c) => (D.cast || []).some((x) => x.id === c)); };
+const stWearMiss = (D, S) => stSceneCast(D, S).filter((c) => !S.outfits?.[c]?.en);
+function stWearHtml(D, S) {
+  if (!SCV?.admin) return ''; const ids = stSceneCast(D, S); if (!ids.length) return '';
+  const O = S.outfits || {}; const nSet = ids.filter((c) => O[c]?.en).length; const open = ST.sec?.[`wear|${S.id}`] ?? nSet < ids.length;
+  return `<details class="st-shots bd-sec st-wear" data-stsec="wear|${S.id}"${open ? ' open' : ''}><summary class="bd-row"><b>👗 ชุดในฉากนี้</b><span class="bd-tag${nSet === ids.length ? ' ok' : ''}">${nSet}/${ids.length} ตัวละคร</span></summary>
+    <span class="bd-hint">เปลี่ยนชุดเมื่อเข้าฉากใหม่ · แตะชุดในตู้ หรือพิมพ์พรอมต์อังกฤษเอง ระบบส่งตรงไป ComfyUI ไม่แก้คำ · ไม่ตั้ง = ใช้ชุดในภาพตัวละคร</span>
+    ${ids.map((cid) => { const c = D.cast.find((x) => x.id === cid); const slug = dmCast(D, cid); const pf = dmProfile(slug) || {}; const o = O[cid]; const wr = pf.wardrobe || [];
+      const chips = [...(pf.outfitEn ? [{ id: '_base', th: 'ชุดประจำตัว', en: pf.outfitEn }] : []), ...wr];
+      const kept = o?.en && (wr.some((w) => w.en === o.en) || o.en === pf.outfitEn);
+      return `<div class="wr-row"><div class="bd-row"><b>${esc(c?.name || slug)}</b>${o?.en ? (o.by === 'me' ? '<span class="bd-tag">พี่แก้เอง</span>' : '<span class="bd-tag ok">AI เลือก</span>') : '<span class="muted" style="font-size:12px">ยังไม่ตั้ง</span>'}${o?.th ? `<span class="muted" style="font-size:12px">${esc(o.th)}</span>` : ''}</div>
+        ${chips.length ? `<div class="chips">${chips.map((w) => `<button type="button" class="chip" data-wrpick="${S.id}|${cid}|${w.id}" aria-pressed="${!!o?.en && o.en === w.en}">${esc(w.th || w.en.slice(0, 32))}</button>`).join('')}</div>` : ''}
+        <label class="f"><span style="font-size:12px">พรอมต์ชุด EN · ส่งตรงไป ComfyUI</span><textarea rows="2" class="wr-en${o?.by === 'me' ? ' me' : ''}" data-wren="${S.id}|${cid}" placeholder="เช่น white short-sleeved shirt, black slacks, sneakers">${esc(o?.en || '')}</textarea></label>
+        ${o?.en ? `<div class="bd-acts">${kept ? '<span class="muted" style="font-size:12px">อยู่ในตู้เสื้อผ้าแล้ว</span>' : `<button type="button" class="btn ghost sm" data-wrkeep="${S.id}|${cid}">เก็บเข้าตู้เสื้อผ้า</button>`}<button type="button" class="btn ghost sm" data-wrclr="${S.id}|${cid}">ล้าง</button></div>` : ''}</div>`; }).join('')}
+  </details>`;
 }
 function stShotRefs(D, B, L) {
   const loc = stLocImg(B);
@@ -914,19 +934,34 @@ function stApplyAngle(B, L, text) {
   ls.splice(j >= 0 ? j : Math.min(ls.length, 2), 0, a.line);
   return ls.join('\n');
 }
+// 👗 ชุดต่อฉาก: ฉากของฉากย่อย · พรอมต์ชุดอังกฤษของตัวละครในฉากนั้น (ผู้ใช้แก้เอง ส่งตรง ไม่กรอง)
+function stSceneOf(D, B) { for (const E of D?.eps || []) for (const S of E.scenes || []) if ((S.subs || []).includes(B) || (S.subs || []).some((x) => x.id === B.id)) return S; return null; }
+const stWearEn = (D, B, cid) => String(stSceneOf(D, B)?.outfits?.[cid]?.en || '').trim();
+// ใส่บรรทัดชุดในพรอมต์ภาพช็อต (ใช้ทั้งตอนเขียนพรอมต์ใหม่ และตอนเปลี่ยนชุดของฉาก)
+// มีชุดของฉาก → ล็อกแค่หน้า+ผมจากภาพตัวละคร แล้วสั่งชุดตามที่ตั้ง · ไม่มี → แบบเดิม (ชุดประจำตัว/ชุดในภาพ)
+function stDress(D, B, L, text, N = stPair(B, L)) {
+  const nar = stIsNar(L); const ids = N ? [L.c, N.c] : nar ? (L.see || []).slice(0, 2) : [L.c];
+  const who = (i) => (N ? `The person from image${i + 1} (${i ? 'right' : 'left'})` : nar ? `Person ${i + 1}` : 'The person');
+  let ls = String(text || '').split('\n').filter((x) => !/^(The person|Person \d+|The person from image\d \((?:left|right)\)) wears exactly: /.test(x));
+  const W = ids.map((cid, i) => { const en = stWearEn(D, B, cid); if (en) return { i, scene: true, line: `${who(i)} wears exactly: ${en}. Keep this outfit identical, no other clothes.` }; const f = N ? '' : dmOutfit(stPose(D, cid).slug, who(i)); return { i, scene: false, line: f }; }); // ภาพ 2 คนเดิมไม่ใส่ชุดประจำตัว (คงแบบที่ใช้ได้ผลแล้ว)
+  // คนที่ i ในพรอมต์ = วลี "face, hair ..." ตัวที่ i ตามลำดับ
+  let k = 0; ls = ls.map((x) => x.replace(/exact face, hair and outfit|exact face and hair \(clothes as described below\)/g, () => (W[k++]?.scene ? 'exact face and hair (clothes as described below)' : 'exact face, hair and outfit')));
+  const add = W.map((w) => w.line).filter(Boolean); if (!add.length) return ls.join('\n');
+  const at = N ? ls.findIndex((x) => /^RIGHT half/.test(x)) + 1 || 1 : 1;
+  ls.splice(Math.min(at, ls.length), 0, ...add);
+  return ls.join('\n');
+}
 function stShotPrompt(D, B, L, action) {
   const refs = stShotRefs(D, B, L); const hasLoc = refs.some((r) => r.t === 'loc');
   if (stIsNar(L)) {
     const ppl = refs.filter((r) => r.t === 'pose'); const li = refs.findIndex((r) => r.t === 'loc') + 1;
     const base = ppl.length ? `${ppl.map((_, i) => `person ${i + 1} is the person from image${i + 1}, keeping the exact face, hair and outfit`).join('; ')}.${li ? ` Inside the location from image${li}, keeping the place and lighting exactly as in image${li}.` : ''}`
       : li ? `The location from image${li}, keeping the place, furniture and lighting exactly as in image${li}.` : '';
-    const outfit = ppl.map((r, i) => dmOutfit(r.slug, `Person ${i + 1}`)).filter(Boolean);
-    return [base, ...outfit, (action || 'Atmospheric cinematic shot of the scene.').trim(), `${ppl.length ? 'Nobody is talking, mouths closed. ' : 'No people unless described. '}Cinematic, photorealistic, vertical 9:16, no text.`, (B.style || '').trim()].filter(Boolean).join('\n');
+    return stDress(D, B, L, [base, (action || 'Atmospheric cinematic shot of the scene.').trim(), `${ppl.length ? 'Nobody is talking, mouths closed. ' : 'No people unless described. '}Cinematic, photorealistic, vertical 9:16, no text.`, (B.style || '').trim()].filter(Boolean).join('\n'));
   }
   const base = hasLoc ? 'The person from image1, keeping the exact face, hair and outfit from image1, inside the location from image2. Keep the room, furniture and lighting exactly as in image2.' : 'The person from image1, keeping the exact face, hair and outfit from image1.';
   const extra = refs.map((r, i) => (r.t !== 'prop' ? '' : r.hand ? `image${i + 1} shows the true size of the ${r.title} in a person's hand; keep exactly that scale.` : `${r.use === 'place' ? `The ${r.title} from image${i + 1} is ${prUseText('place', i + 1).replace(/^with the product from image\d+ /, '')}.` : `The person is ${/^with /.test(prUseText(r.use, i + 1)) ? "shown " : ""}${prUseText(r.use, i + 1)}.`}${r.sz ? ` ${r.sz}` : ''}`)).filter(Boolean);
-  const pose = refs.find((r) => r.t === 'pose');
-  return stApplyAngle(B, L, [base, pose && dmOutfit(pose.slug, 'The person'), (action || 'Medium shot from the waist up, talking naturally to someone off-camera.').trim(), 'Only one person in the frame. Photorealistic, vertical 9:16.', ...extra, (B.style || '').trim()].filter(Boolean).join('\n'));
+  return stDress(D, B, L, stApplyAngle(B, L, [base, (action || 'Medium shot from the waist up, talking naturally to someone off-camera.').trim(), 'Only one person in the frame. Photorealistic, vertical 9:16.', ...extra, (B.style || '').trim()].filter(Boolean).join('\n')));
 }
 function stCheck(D, B) {
   const lines = (B.lines || []).filter((L) => String(L.text || '').trim()); const talk = stVis(D, B); const spk = stTalk(B); const tell = D?.mode === 'narrate'; const miss = [];
@@ -982,6 +1017,7 @@ function stDramaHtml() {
       ${SCV?.admin ? (() => { const live = subs.filter((x) => !x.B.pass); const nPick = live.reduce((a, x) => a + stEpPicks(D, x.B).length, 0); const nPrep = live.filter((x) => !stCheck(D, x.B).miss.some((m) => ['line', 'char', 'loc', 'prop'].includes(m.k))).filter((x) => !x.B.plan?.ok || !x.B.shots?.ok || (stEpRunnable(D, [x]).length && !stRevJobs(x.B).length)).length;
         return `<div class="bd-auto"><b>🪄 ทำทั้ง EP แบบง่าย</b><span class="bd-hint">① กดเตรียม: AI สรุปเหตุการณ์ + เขียนพรอมต์ช็อต (อนุมัติให้เลย) แล้วส่งภาพช็อตเข้าคิว · pod ปิดอยู่ก็สั่งได้ ② ภาพเสร็จแล้ว เลือกภาพในการ์ดแต่ละฉาก (ไม่แตะ = ใช้ภาพล่าสุด) แล้วกดทำคลิป ③ ระบบต่อคลิปฉากย่อยให้เอง → ดูแล้วกด ✅ ผ่าน → 🎞️ ต่อเฉพาะฉากที่ผ่าน</span>
           <div class="bd-acts"><button type="button" class="btn sm" id="stauto" ${ST.planBusy || !nPrep ? 'disabled' : ''}>${ST.planBusy && ST.auto ? 'กำลังเตรียม…' : ST_ARM === `auto:${E.id}` ? `กดอีกครั้ง: เตรียม ${nPrep} ฉากย่อย + ส่งภาพช็อต` : `① เตรียม + ส่งภาพช็อตทั้ง EP${nPrep ? ` (${nPrep})` : ''}`}</button>
+          <button type="button" class="btn ghost sm" id="stwearai" ${ST.planBusy ? 'disabled' : ''}>👗 AI เลือกชุดฉากที่ยังไม่ตั้ง (${(E.scenes || []).filter((S) => stWearMiss(D, S).length).length})</button>
           <button type="button" class="btn sm" id="stclipep" ${nPick ? '' : 'disabled'}>${ST_ARM === `clipep:${E.id}` ? `กดอีกครั้ง: ทำคลิป ${nPick} บรรทัด` : `② ทำคลิปทั้ง EP จากภาพที่เลือก (${nPick})`}</button></div>
           ${ST.auto ? `<span class="bd-hint" role="status">${esc(ST.auto)}</span>` : ''}</div>`; })() : ''}
       ${toRun.length ? `<button type="button" class="btn" id="strunep">${ST_ARM === `run:${E.id}` ? `กดอีกครั้งเพื่อยืนยัน · ${toRun.length} ฉากย่อย · ${nLines} ภาพ + ${nLines} คลิป` : `ส่งผลิตทุกฉากย่อยที่พร้อม (${toRun.length})`}</button>` : ''}
@@ -992,6 +1028,7 @@ function stDramaHtml() {
         ${nPend ? `<button type="button" class="btn ghost sm" id="stokall">อนุมัติเหตุการณ์ (${nPend})</button>` : '<button type="button" id="stokall" hidden></button>'}</div>
     </section>
     ${(E.scenes || []).map((S, si) => `<section class="bd-scene"><h3>ฉาก ${si + 1}<span>${esc(S.title || '')}</span></h3>
+      ${stWearHtml(D, S)}
       ${(S.subs || []).map((B, bi) => stSubHtml(D, S, B, si, bi, code)).join('') || '<span class="muted">ยังไม่มีฉากย่อย</span>'}</section>`).join('')}`;
 }
 // 🎬 ทีเซอร์ EP: AI เลือกจังหวะเด็ดจากคลิป EP ที่ต่อแล้ว → แก้ได้ → ทำคลิป 20–30 วิ (บนเซิร์ฟเวอร์ ไม่ใช้ pod)
@@ -1404,6 +1441,48 @@ function stDramaBind(keep = () => {}) {
     } catch (e) { toast(e.message); }
     boardDraw(); stPoll();
   });
+  // 👗 ชุดต่อฉาก: บันทึก → เขียนบรรทัดชุดในพรอมต์ช็อตเดิมของทุกฉากย่อยในฉากนั้นใหม่ (คงสถานะอนุมัติ)
+  const sceneById = (sid) => (E?.scenes || []).find((S) => S.id === sid);
+  const reDress = async (S) => {
+    for (const B of S.subs || []) {
+      if (B.pass || !B.shots?.lines) continue; const old = B.shots.lines; const lines = {};
+      for (const [k, t] of Object.entries(old)) { const lid = k.split('#')[0]; const L = (B.lines || []).find((x) => x.id === lid); lines[k] = L ? stDress(D, B, L, t, k.includes('#solo') ? null : stPair(B, L)) : t; }
+      if (JSON.stringify(lines) !== JSON.stringify(old)) await saveShots(B.id, { ok: !!B.shots.ok, lines });
+    }
+  };
+  const saveWear = async (map) => { // { sceneId: { castId: {...}|null } }
+    await put({ outfits: map });
+    for (const [sid, m] of Object.entries(map)) { const S = sceneById(sid); if (!S) continue; const o = { ...(S.outfits || {}) };
+      for (const [cid, f] of Object.entries(m || {})) { if (f?.en) o[cid] = { ...f, at: Date.now() }; else delete o[cid]; }
+      if (Object.keys(o).length) S.outfits = o; else delete S.outfits; await reDress(S); }
+  };
+  const wearAI = async (scenes) => {
+    const ids = [...new Set(scenes.flatMap((S) => stSceneCast(D, S)))];
+    const r = await api('api/prompts/outfits', { method: 'POST', body: { title: ST.drama.title,
+      scenes: scenes.map((S) => ({ key: S.id, title: S.title || '', loc: (S.subs || []).map((B) => stLocImg(B)?.m.name).find(Boolean) || '', who: stSceneCast(D, S).map((c) => D.cast.find((x) => x.id === c)?.name || c),
+        lines: (S.subs || []).flatMap((B) => (B.lines || []).filter((L) => String(L.text || '').trim()).map((L) => ({ who: who(L.c), text: L.text }))).slice(0, 14) })),
+      cast: ids.map((cid) => { const c = D.cast.find((x) => x.id === cid); const pf = dmProfile(dmCast(D, cid)) || {}; return { key: cid, name: c?.name || cid, detail: dmDetailOf(c || {}), base: pf.outfitEn || '', wardrobe: pf.wardrobe || [] }; }) } });
+    // คงชุดที่พี่แก้เอง · AI เติมเฉพาะตัวที่ยังไม่ตั้ง/ที่ AI เคยเลือก
+    const map = {}; for (const x of r.scenes) { const S = sceneById(x.key); if (!S) continue; map[x.key] = {};
+      for (const f of x.outfits) { if (S.outfits?.[f.cast]?.by === 'me') continue; map[x.key][f.cast] = { en: f.en, th: f.th, wid: f.wid, by: 'ai' }; } }
+    await saveWear(map); return r;
+  };
+  app.querySelectorAll('[data-wrpick]').forEach((b) => b.onclick = async () => { const [sid, cid, wid] = b.dataset.wrpick.split('|'); const pf = dmProfile(dmCast(D, cid)) || {};
+    const w = wid === '_base' ? { id: '', th: 'ชุดประจำตัว', en: pf.outfitEn } : (pf.wardrobe || []).find((x) => x.id === wid); if (!w?.en) return;
+    try { await saveWear({ [sid]: { [cid]: { en: w.en, th: w.th || '', wid: w.id || '', by: 'me' } } }); toast('เปลี่ยนชุดแล้ว · พรอมต์ภาพช็อตของฉากนี้อัปเดตตาม'); } catch (e) { toast(e.message); } redraw(); });
+  app.querySelectorAll('[data-wren]').forEach((t) => t.onchange = async () => { const [sid, cid] = t.dataset.wren.split('|'); const en = t.value.trim(); const S = sceneById(sid); const o = S?.outfits?.[cid];
+    if ((o?.en || '') === en) return;
+    try { await saveWear({ [sid]: { [cid]: en ? { en, th: o?.en === en ? o.th : '', wid: '', by: 'me' } : null } }); toast(en ? 'บันทึกชุดแล้ว (ส่งตรงตามที่พิมพ์)' : 'ล้างชุดแล้ว'); } catch (e) { toast(e.message); } redraw(); });
+  app.querySelectorAll('[data-wrclr]').forEach((b) => b.onclick = async () => { const [sid, cid] = b.dataset.wrclr.split('|');
+    try { await saveWear({ [sid]: { [cid]: null } }); } catch (e) { toast(e.message); } redraw(); });
+  app.querySelectorAll('[data-wrkeep]').forEach((b) => b.onclick = async () => { const [sid, cid] = b.dataset.wrkeep.split('|'); const o = sceneById(sid)?.outfits?.[cid]; const slug = dmCast(D, cid); if (!o?.en) return;
+    b.disabled = true; try { const r = await api(`api/drama/chars/${encodeURIComponent(slug)}/wardrobe`, { method: 'POST', body: { en: o.en, th: o.th || '' } }); DM.chars[slug] = r.char; toast('เก็บเข้าตู้เสื้อผ้าแล้ว · ใช้ซ้ำได้ทุกฉาก/ทุกเรื่อง'); } catch (e) { toast(e.message); } redraw(); });
+  const wa = $('#stwearai'); if (wa) wa.onclick = async () => {
+    const need = (E?.scenes || []).filter((S) => stWearMiss(D, S).length && !(S.subs || []).every((B) => B.pass)); if (!need.length) return toast('ทุกฉากตั้งชุดครบแล้ว · แก้ชุดได้ในแต่ละฉาก');
+    ST.planBusy = true; ST.auto = `AI เลือกชุด ${need.length} ฉาก…`; redraw();
+    try { const r = await wearAI(need); ST.auto = `เลือกชุดแล้ว ${r.scenes.length} ฉาก · ดู/แก้ได้ในกล่อง 👗 ของแต่ละฉาก · วันนี้เหลือ ${r.left} ครั้ง`; } catch (e) { ST.auto = e.message; }
+    ST.planBusy = false; if (onBoard()) boardDraw();
+  };
   // 🪄 ทำทั้ง EP แบบง่าย ① เตรียม (AI สรุปเหตุการณ์ + เขียนพรอมต์ช็อต อนุมัติให้เลย) แล้วส่งภาพช็อตทุกฉากย่อยที่พร้อมเข้าคิว
   const au = $('#stauto'); if (au) au.onclick = async () => {
     const k = `auto:${E.id}`; if (ST_ARM !== k) { ST_ARM = k; redraw(); setTimeout(() => { if (ST_ARM === k) { ST_ARM = ''; if (onBoard()) redraw(); } }, 6000); return; }
@@ -1414,6 +1493,9 @@ function stDramaBind(keep = () => {}) {
       const noPlan = live.filter((x) => !x.B.plan?.text);
       if (noPlan.length) { step(`AI สรุปเหตุการณ์ ${noPlan.length} ฉากย่อย…`); const r = await api('api/prompts/story-plan', { method: 'POST', body: planBody(noPlan) }); await save(Object.fromEntries(r.plans.map((p) => [p.key, { text: p.plan, ok: true }]))); }
       const pend = live.filter((x) => x.B.plan && !x.B.plan.ok); if (pend.length) await save(Object.fromEntries(pend.map((x) => [x.B.id, { text: x.B.plan.text, ok: true }])));
+      // 👗 ฉากที่ยังไม่ตั้งชุด → AI เลือกให้ก่อนเขียนพรอมต์ช็อต (พี่แก้ทีหลังได้ พรอมต์อัปเดตตาม)
+      const needW = (E?.scenes || []).filter((S) => stWearMiss(D, S).length && !(S.subs || []).every((B) => B.pass));
+      if (needW.length) { step(`AI เลือกชุด ${needW.length} ฉาก…`); try { await wearAI(needW); } catch (e) { errs.push(`ชุด: ${e.message}`); } }
       for (const x of live) {
         if (!x.B.plan?.ok || x.B.shots?.ok) continue;
         // พรอมต์ช็อตต้องรู้ตัวละคร/ฉาก/สินค้าก่อน · ขาดอย่างใดอย่างหนึ่ง ข้ามไว้ (แจ้งท้ายสุด)

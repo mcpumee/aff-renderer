@@ -95,8 +95,11 @@ export function registerPromptLib(app, { q, auth, wrap, onScript }) {
     if (data && cur.kind === 'script') {
       // เหมือนกันกับพรอมต์ช็อต (B.shots) · คลิปพูด (L.clip) ที่ระบบคิวบันทึกเอง: อันที่ใหม่กว่าชนะ
       const old = (await q('SELECT data FROM prompt_items WHERE id=$1', [cur.id])).rows[0]?.data || {}; const keep = new Map(); const clips = new Map();
-      const ambs = new Map(); const sfxs = new Map();
+      const ambs = new Map(); const sfxs = new Map(); const outs = new Map();
+      for (const E of old.eps || []) for (const S of E.scenes || []) if (S?.outfits) outs.set(S.id, S.outfits);
       for (const E of old.eps || []) for (const S of E.scenes || []) for (const B of S.subs || []) { keep.set(B.id, { plan: B.plan, shots: B.shots, bridge: B.bridge, pass: B.pass }); if (B.amb) ambs.set(B.id, B.amb); for (const L of B.lines || []) { if (L?.clip) clips.set(L.id, L.clip); if (L && Object.prototype.hasOwnProperty.call(L, 'sfx')) sfxs.set(L.id, L.sfx); } }
+      // 👗 ชุดต่อฉาก (S.outfits) แก้ที่บอร์ดผลิต: ใช้ของฐานข้อมูลเสมอ
+      for (const E of data.eps || []) for (const S of E?.scenes || []) if (S && typeof S === 'object') { if (outs.has(S.id)) S.outfits = outs.get(S.id); else delete S.outfits; }
       for (const E of data.eps || []) for (const S of E?.scenes || []) for (const B of S?.subs || []) {
         if (!B || typeof B !== 'object') continue; const k = keep.get(B.id) || {};
         for (const f of ['plan', 'shots', 'bridge', 'pass']) { if (k[f]) B[f] = k[f]; else delete B[f]; }
@@ -135,7 +138,20 @@ export function registerPromptLib(app, { q, auth, wrap, onScript }) {
     const resets = req.body?.reset && typeof req.body.reset === 'object' ? req.body.reset : {};
     // ✅ ฉากย่อยผ่านแล้ว (ล็อก): { subId: true|false } · ล็อกแล้วห้ามสร้างภาพ/คลิปทับ และใช้ใน "ต่อเฉพาะฉากที่ผ่าน"
     const passes = req.body?.pass && typeof req.body.pass === 'object' ? req.body.pass : {};
+    // 👗 ชุดต่อฉาก: { sceneId: { castId: { en, th, wid, by } | null } | null } · en ส่งตรงไปพรอมต์ ไม่กรองคำ (ตัดแค่ความยาว/อักขระควบคุม)
+    const outfits = req.body?.outfits && typeof req.body.outfits === 'object' ? req.body.outfits : {};
     const data = cur.data || {}; let n = 0;
+    const raw = (v, m) => String(v ?? '').replace(/[\u0000-\u001f]+/g, ' ').trim().slice(0, m);
+    for (const E of data.eps || []) for (const S of E.scenes || []) {
+      if (!Object.prototype.hasOwnProperty.call(outfits, S.id)) continue;
+      const x = outfits[S.id]; n++;
+      if (!x || typeof x !== 'object') { delete S.outfits; continue; }
+      const cur2 = S.outfits && typeof S.outfits === 'object' ? S.outfits : {};
+      for (const [cid, f] of Object.entries(x).slice(0, 12)) { const k = clean(cid, 40); if (!k) continue;
+        if (!f || typeof f !== 'object' || !raw(f.en, 400)) delete cur2[k];
+        else cur2[k] = { en: raw(f.en, 400), th: raw(f.th, 60), wid: raw(f.wid, 20), by: f.by === 'me' ? 'me' : 'ai', at: Date.now() }; }
+      if (Object.keys(cur2).length) S.outfits = cur2; else delete S.outfits;
+    }
     for (const E of data.eps || []) for (const S of E.scenes || []) for (const B of S.subs || []) if (resets[B.id] && B.pass && passes[B.id] !== false) return res.status(409).json({ error: 'ฉากย่อยนี้ผ่านแล้ว (ล็อกไว้) · ปลดล็อกก่อนล้าง' });
     for (const E of data.eps || []) for (const S of E.scenes || []) for (const B of S.subs || []) {
       if (Object.prototype.hasOwnProperty.call(ambs, B.id)) {

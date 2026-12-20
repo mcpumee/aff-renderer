@@ -823,3 +823,7 @@ textarea.bd-ta-s { min-height: 0; height: auto; font-size: 13px; resize: vertica
 .sc-th[aria-pressed="true"] { border-color: var(--brand, #16a34a); box-shadow: 0 0 0 2px var(--brand, #16a34a); }
 .sc-th:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .sc-wait { font-size: 12px; color: var(--muted, #666); align-self: center; }
+.wr-row { display: flex; flex-direction: column; gap: 6px; padding: 10px 0; border-top: 1px solid var(--line); }
+.wr-row:first-of-type { border-top: 0; }
+.wr-en { font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
+.wr-en.me { border-color: var(--warn); }

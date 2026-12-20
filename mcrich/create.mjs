@@ -1647,6 +1647,45 @@ ${draft ? `ร่างที่ผู้เขียนพิมพ์ไว้
   }));
 
   // ชุดประจำตัวละคร (ไทย) → วลีภาษาอังกฤษสั้นๆ สำหรับพรอมต์สร้างภาพ
+  // 👗 ชุดต่อฉาก: AI เลือกชุดของแต่ละตัวละครในแต่ละฉาก (เปลี่ยนเมื่อเข้าฉากใหม่ · ใช้ชุดในตู้ซ้ำได้) · ผลเป็นพรอมต์อังกฤษที่ผู้ใช้แก้ได้ ส่งตรงไป ComfyUI
+  app.post('/api/prompts/outfits', auth, wrap(async (req, res) => {
+    if (!KEY()) return res.status(503).json({ error: 'ระบบ AI กำลังตั้งค่า' });
+    const b = req.body || {};
+    const scenes = (Array.isArray(b.scenes) ? b.scenes : []).slice(0, 30).map((x) => ({ key: clean(x?.key, 40), title: clean(x?.title, 120), loc: clean(x?.loc, 80),
+      who: (Array.isArray(x?.who) ? x.who : []).slice(0, 8).map((v) => clean(v, 40)).filter(Boolean),
+      lines: (Array.isArray(x?.lines) ? x.lines : []).slice(0, 30).map((l) => `${clean(l?.who, 40) || 'บรรยาย'}: ${clean(l?.text, 200)}`) })).filter((x) => x.key && x.who.length);
+    if (!scenes.length) return res.status(400).json({ error: 'ไม่มีฉากที่มีตัวละคร' });
+    const cast = (Array.isArray(b.cast) ? b.cast : []).slice(0, 12).map((c) => ({ key: clean(c?.key, 40), name: clean(c?.name, 40), detail: clean(c?.detail, 200), base: clean(c?.base, 300),
+      wardrobe: (Array.isArray(c?.wardrobe) ? c.wardrobe : []).slice(0, 20).map((w) => ({ id: clean(w?.id, 20), en: clean(w?.en, 300) })).filter((w) => w.id && w.en) })).filter((c) => c.key);
+    const day = thaiToday(), u = STORY_USE.get(req.uid), used = u && u.day === day ? u.n : 0;
+    const LIM = Number(process.env.STORY_PER_DAY) || 30;
+    if (used >= LIM) return res.status(429).json({ error: `วันนี้ใช้ AI ครบ ${LIM} ครั้งแล้ว พรุ่งนี้ใช้ต่อได้` });
+    STORY_USE.set(req.uid, { day, n: used + 1 });
+    const prompt = `You are the costume designer of a Thai drama. For every scene, choose what each listed character wears.
+Story: ${clean(b.title, 120) || '-'}
+Characters (key, name, notes, usual outfit, wardrobe items already owned):
+${cast.map((c) => `- [${c.key}] ${c.name}${c.detail ? ` · ${c.detail}` : ''}${c.base ? ` · usual outfit: ${c.base}` : ''}${c.wardrobe.length ? `\n  wardrobe: ${c.wardrobe.map((w) => `{${w.id}} ${w.en}`).join(' | ')}` : ''}`).join('\n')}
+Rules:
+- A new scene means a new outfit for the character, fitting the place, time of day and situation of that scene (work, home, night, outing, event...). Within one scene the outfit stays the same.
+- Reuse a wardrobe item when it fits the scene: give its id in "wid" and copy its text as "en".
+- "en" = clothing only, one concise English phrase for an image prompt: garments, colors, materials, shoes or accessories. No face, hair, body, pose or background.
+- "th" = a short Thai name for the outfit (2-5 words).
+- Keep each character's personality and age; realistic everyday Thai clothing unless the story says otherwise.
+Scenes (in story order):
+${scenes.map((x) => `[${x.key}] ${x.title}${x.loc ? ` · place: ${x.loc}` : ''} · characters: ${x.who.join(', ')}\n${x.lines.join('\n')}`).join('\n\n')}
+Reply JSON only: {"scenes":[{"key":"","outfits":[{"cast":"<character key>","wid":"","th":"","en":""}]}]} covering every scene and every listed character.`;
+    let o;
+    try {
+      const j = await gpost(`${API()}/v1beta/models/${TEXT_MODEL}:generateContent`, { contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { responseMimeType: 'application/json', temperature: 0.6 } }, 120000);
+      o = JSON.parse(findText(j.candidates?.[0]?.content || j).replace(/^```(json)?|```$/g, '').trim());
+    } catch (e) { STORY_USE.set(req.uid, { day, n: used }); log('outfits fail', String(e.message).slice(0, 160)); return res.status(502).json({ error: 'AI เลือกชุดไม่สำเร็จ ลองใหม่อีกครั้ง' }); }
+    const keys = new Set(scenes.map((x) => x.key)); const ck = new Map(cast.map((c) => [c.key, c]));
+    const out = (Array.isArray(o?.scenes) ? o.scenes : []).filter((x) => keys.has(clean(x?.key, 40))).map((x) => ({ key: clean(x.key, 40),
+      outfits: (Array.isArray(x.outfits) ? x.outfits : []).map((f) => { const c = ck.get(clean(f?.cast, 40)); if (!c) return null; const w = c.wardrobe.find((v) => v.id === clean(f?.wid, 20));
+        const en = clean(w ? w.en : f?.en, 300); return en ? { cast: c.key, wid: w ? w.id : '', th: clean(f?.th, 60), en } : null; }).filter(Boolean) })).filter((x) => x.outfits.length);
+    if (!out.length) { STORY_USE.set(req.uid, { day, n: used }); return res.status(502).json({ error: 'AI ตอบไม่ครบ ลองใหม่อีกครั้ง' }); }
+    res.json({ scenes: out, left: LIM - used - 1 });
+  }));
   app.post('/api/prompts/outfit-en', auth, wrap(async (req, res) => {
     if (!KEY()) return res.status(503).json({ error: 'ระบบ AI กำลังตั้งค่า' });
     const t = clean(req.body?.text, 200); if (!t) return res.status(400).json({ error: 'พิมพ์ชุดของตัวละครก่อน' });

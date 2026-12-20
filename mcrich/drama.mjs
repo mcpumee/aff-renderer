@@ -89,7 +89,7 @@ export function registerDrama(app, { q, auth, wrap, log, DATA_DIR, drive }) {
   const saveMeta = (uid, m) => writeJ(path.join(cDir(uid, m.slug), 'meta.json'), m);
   // โปรไฟล์ตัวละคร (ใช้ร่วมทุกเรื่อง): ชุดประจำตัวแบบล็อก (ไทย + อังกฤษสำหรับพรอมต์) · ของติดตัว (slug ในคลังสินค้า) · นิสัย · วิธีพูด · เป้าหมาย
   const PF_TXT = { outfit: 200, outfitEn: 300, traits: 300, speech: 200, goal: 200 };
-  const profileOf = (m) => { const p = m.profile || {}; const o = {}; for (const k of Object.keys(PF_TXT)) o[k] = String(p[k] || ''); o.props = Array.isArray(p.props) ? p.props : []; o.voiceId = /^[\w-]{6,60}$/.test(p.voiceId || '') ? p.voiceId : ''; o.voiceName = String(p.voiceName || '').slice(0, 80); return o; };
+  const profileOf = (m) => { const p = m.profile || {}; const o = {}; for (const k of Object.keys(PF_TXT)) o[k] = String(p[k] || ''); o.props = Array.isArray(p.props) ? p.props : []; o.voiceId = /^[\w-]{6,60}$/.test(p.voiceId || '') ? p.voiceId : ''; o.voiceName = String(p.voiceName || '').slice(0, 80); o.wardrobe = (Array.isArray(p.wardrobe) ? p.wardrobe : []).filter((w) => w && w.id && w.en).slice(0, 40); return o; };
   const charList = (uid) => (fs.existsSync(uDir(uid)) ? fs.readdirSync(uDir(uid)) : []).filter((s) => toSlug(s) === s).map((s) => meta(uid, s)).filter((m) => m.poses.length || m.name || m.profile);
   const charView = (m) => { const names = poseNames(m.slug, m.poses); return { slug: m.slug, name: m.name || '', profile: profileOf(m), main: m.poses.some((p) => p.id === m.main) ? m.main : '', poses: m.poses.map((p) => ({ ...p, file: names[p.id], url: `api/drama/chars/${m.slug}/${p.id}?v=${p.at}` })) }; };
   const poseFile = (uid, slug, p) => path.join(cDir(uid, slug), `${p.id}${p.ext || '.png'}`);
@@ -181,6 +181,22 @@ export function registerDrama(app, { q, auth, wrap, log, DATA_DIR, drive }) {
     if (b.voiceId !== undefined) { p.voiceId = /^[\w-]{6,60}$/.test(String(b.voiceId || '')) ? String(b.voiceId) : ''; p.voiceName = p.voiceId ? String(b.voiceName || '').replace(/[\u0000-\u001f]+/g, ' ').trim().slice(0, 80) : ''; }
     if (b.name !== undefined && String(b.name).trim()) m.name = String(b.name).trim().slice(0, 40);
     m.profile = p; saveMeta(req.uid, m); touch(req.uid);
+    res.json({ char: charView(m) });
+  }));
+  // 👗 ตู้เสื้อผ้าของตัวละคร: ชุดที่ใช้ซ้ำได้ทุกฉาก/ทุกเรื่อง { id, en, th } · en ส่งตรงไปพรอมต์ (ไม่กรองคำ)
+  app.post('/api/drama/chars/:slug/wardrobe', auth, admin(async (req, res) => {
+    const slug = toSlug(req.params.slug); if (!slug) return res.status(400).json({ error: 'ชื่ออังกฤษของตัวละครไม่ถูกต้อง' });
+    const m = meta(req.uid, slug); const p = profileOf(m); const b = req.body || {};
+    const en = String(b.en ?? '').replace(/[\u0000-\u001f]+/g, ' ').trim().slice(0, 400); if (!en) return res.status(400).json({ error: 'ยังไม่มีพรอมต์ชุด' });
+    const th = String(b.th ?? '').replace(/[\u0000-\u001f]+/g, ' ').trim().slice(0, 60);
+    let w = p.wardrobe.find((x) => x.en.toLowerCase() === en.toLowerCase());
+    if (w) { if (th) w.th = th; } else { if (p.wardrobe.length >= 40) return res.status(400).json({ error: 'ตู้เสื้อผ้าเต็ม (40 ชุด) · ลบชุดที่ไม่ใช้ก่อน' }); w = { id: crypto.randomBytes(4).toString('hex'), en, th, at: Date.now() }; p.wardrobe.push(w); }
+    m.profile = p; saveMeta(req.uid, m); touch(req.uid);
+    res.json({ char: charView(m), item: w });
+  }));
+  app.delete('/api/drama/chars/:slug/wardrobe/:id', auth, admin(async (req, res) => {
+    const slug = toSlug(req.params.slug); const m = meta(req.uid, slug); const p = profileOf(m);
+    p.wardrobe = p.wardrobe.filter((x) => x.id !== req.params.id); m.profile = p; saveMeta(req.uid, m); touch(req.uid);
     res.json({ char: charView(m) });
   }));
   app.delete('/api/drama/chars/:slug/poses/:pose', auth, admin(async (req, res) => {

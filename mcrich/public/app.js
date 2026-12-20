@@ -3461,7 +3461,9 @@ async function locAngView() {
     for (const m of todo) { b.textContent = `กำลังสั่ง ${m.name || m.slug}…`; try { n += await locAngQueue(m); } catch (er) { errs.push(`${m.slug}: ${er.message}`); } }
     toast(`สั่งมุมฉากแล้ว ${n} ภาพ${errs.length ? ` · ไม่สำเร็จ ${errs.length}: ${errs[0]}` : ''} · เปิด pod แล้วงานจะรันเอง`); locAngView(); };
 }
-let CL_KIND = 'all';
+let CL_KIND = 'all', CL_SP = '';
+// โฟลเดอร์สัตว์ตามชนิด (profile.species): หมา / แมว / อื่นๆ ตามที่ตั้ง
+const clSpecies = (c) => String(c.profile?.species || '').trim() || 'อื่นๆ';
 async function charLibView(q) {
   app.innerHTML = `${topbar('Studio', 'home')}<main>${PS_TABS('char')}${LOAD()}</main>${nav('profile')}`;
   await dmLoad(true);
@@ -3469,10 +3471,13 @@ async function charLibView(q) {
   if (slug) return clProfile(slug);
   const ALL = Object.values(DM.chars || {}).sort((a, b) => (a.name || a.slug).localeCompare(b.name || b.slug, 'th'));
   const isA = (c) => c.profile?.kind === 'animal'; const nA = ALL.filter(isA).length;
-  const L = ALL.filter((c) => (CL_KIND === 'animal' ? isA(c) : CL_KIND === 'person' ? !isA(c) : true));
+  const SP = [...new Set(ALL.filter(isA).map(clSpecies))].sort((a, b) => ALL.filter((c) => isA(c) && clSpecies(c) === b).length - ALL.filter((c) => isA(c) && clSpecies(c) === a).length);
+  if (CL_KIND !== 'animal' || !SP.includes(CL_SP)) CL_SP = '';
+  const L = ALL.filter((c) => (CL_KIND === 'animal' ? isA(c) && (!CL_SP || clSpecies(c) === CL_SP) : CL_KIND === 'person' ? !isA(c) : true));
   $('main').innerHTML = `${PS_TABS('char')}
     <div class="cl-head"><div><h2>คลังตัวละคร</h2><span class="muted">${ALL.length} ตัว · คน ${ALL.length - nA} · 🐾 สัตว์ ${nA} · ใช้ร่วมทุกเรื่อง</span></div><a class="btn ghost sm" href="#avatars?from=prompts" id="clai">สร้างภาพด้วย AI</a></div>
     <div class="chips" role="group" aria-label="ประเภท">${[['all', 'ทั้งหมด'], ['person', '🧑 คน'], ['animal', '🐾 สัตว์']].map(([k, t]) => `<button type="button" class="chip" data-clk="${k}" aria-pressed="${CL_KIND === k}">${t}</button>`).join('')}</div>
+    ${CL_KIND === 'animal' && SP.length > 1 ? `<div class="chips" role="group" aria-label="ชนิดสัตว์">${[['', `ทุกชนิด (${nA})`], ...SP.map((x) => [x, `📁 ${x} (${ALL.filter((c) => isA(c) && clSpecies(c) === x).length})`])].map(([k, t]) => `<button type="button" class="chip" data-clsp="${esc(k)}" aria-pressed="${CL_SP === k}">${esc(t)}</button>`).join('')}</div>` : ''}
     ${L.length ? `<div class="cl-grid">${L.map((c) => { const m = clMain(c), f = clFilled(c.profile);
       return `<a class="cl-card" href="#prompts?tab=char&c=${encodeURIComponent(c.slug)}">${m ? `<img src="${m.url}" alt="" loading="lazy">` : '<span class="cl-noimg" aria-hidden="true">?</span>'}
         <span class="cl-meta"><b>${isA(c) ? '🐾 ' : ''}${esc(c.name || c.slug)}</b><span class="muted">${esc(c.slug)} · ${c.poses.length} ภาพ</span>
@@ -3483,6 +3488,7 @@ async function charLibView(q) {
       <label class="f">ชื่ออังกฤษ (ชื่อไฟล์)<input id="clsl" type="text" maxlength="20" placeholder="เช่น kamron" autocapitalize="off" autocomplete="off" spellcheck="false"></label></div>
       <button type="button" class="btn" id="cladd">เพิ่มตัวละคร</button></details>`;
   app.querySelectorAll('[data-clk]').forEach((b) => b.onclick = () => { CL_KIND = b.dataset.clk; charLibView(q); });
+  app.querySelectorAll('[data-clsp]').forEach((b) => b.onclick = () => { CL_SP = b.dataset.clsp; charLibView(q); });
   $('#cladd').onclick = async () => { const sl = dmSlug($('#clsl').value), nm = $('#clnm').value.trim(); if (!sl) return toast('ใส่ชื่ออังกฤษ (a-z, 0-9) ก่อน'); if (DM.chars?.[sl]) return go(`prompts?tab=char&c=${sl}`);
     try { const r = await api(`api/drama/chars/${sl}/profile`, { method: 'PUT', body: { name: nm || sl } }); DM.chars[sl] = r.char; go(`prompts?tab=char&c=${sl}`); } catch (e) { toast(e.message); } };
 }

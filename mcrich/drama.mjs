@@ -55,7 +55,8 @@ export function poseNames(slug, poses) {
   return out;
 }
 // คลังฉาก: loc/<slug>/<slug>_<nn>.png เรียงตามลำดับที่เพิ่ม
-export const locNames = (slug, imgs) => Object.fromEntries((imgs || []).map((im, i) => [im.id, `${slug}_${p2(i + 1)}${im.ext || '.png'}`]));
+// ภาพมุมฉาก: ใส่ชื่อมุมในชื่อไฟล์ (pop-bar_wide_03.png) ให้หาเจอใน Drive/pod · ภาพไม่มีมุม = ชื่อเดิม
+export const locNames = (slug, imgs) => Object.fromEntries((imgs || []).map((im, i) => [im.id, `${slug}_${/^[a-z]{2,12}$/.test(im.angle || '') ? `${im.angle}_` : ''}${p2(i + 1)}${im.ext || '.png'}`]));
 // ท่าที่ใช้ทำคลิปพูด: ท่าที่เลือกในบรรทัด > หน้าตรง > ท่าแรก
 export const pickPose = (poses, id) => (poses || []).find((p) => p.id === id) || (poses || []).find((p) => p.view === 'front') || (poses || [])[0] || null;
 // ภาพที่ใช้ขยับเป็นคลิปตรงๆ (พูด/เต้น/แทนคน/ภาพนิ่งใน EP) ห้ามเป็นแผ่นอ้างอิง — ไม่งั้นทั้งแผ่นจะขยับตามเสียง

@@ -3421,17 +3421,18 @@ const clMain = (c) => c?.poses?.find((p) => p.id === c.main) || c?.poses?.find((
 // Qwen Image Edit: image1 = ภาพหลักของฉาก + พรอมต์มุมกล้อง → เก็บเข้าคลังฉากอัตโนมัติพร้อมชื่อมุม (pod ปิด = รอคิว)
 const LOC_ANG = [
   ['wide', 'มุมกว้าง', 'wide establishing view of the whole space taken from the entrance, showing the full layout, floor and ceiling'],
-  ['reverse', 'ย้อนมุม', 'reverse angle taken from the opposite side of the space, looking back toward the entrance'],
+  ['reverse', 'ย้อนมุม', 'the camera stands right in front of the back wall seen in image1, with its back to that wall, looking toward the opposite side of the room. In the near foreground only the edge of the counter or furniture of image1 seen from behind. The background shows the side of the room that image1 never shows: the front entrance door, windows to the outside and the rest of the seating, all in the same design. The back wall, shelves and decor visible in image1 are behind the camera and must not appear in the picture'],
   ['mid', 'ระดับโต๊ะ', 'medium view at seated eye level beside a table or counter, foreground furniture slightly out of focus, background in depth'],
   ['high', 'มุมสูง', 'high angle view from an upper corner looking down across the whole space'],
 ];
-const locAngPrompt = (en) => `The exact same location as image1: same architecture, decor, furniture, materials, colors and lighting. New camera position: ${en}. A real three-dimensional space with natural depth and perspective, photographed with a real 24mm lens, photorealistic, cinematic light. Empty location plate, absolutely no people anywhere, no text, no logos. Vertical 9:16.`;
+// ย้อนมุม: ใช้ "สไตล์เดียวกัน" แทน "ตรงเป๊ะ" ไม่งั้น AI กลับซ้ายขวาภาพเดิมแทนการหันกล้อง (ทดสอบ 20 ธ.ค.: v3 เห็นประตู/หน้าต่างฝั่งตรงข้ามจริง)
+const locAngPrompt = (en, k) => `${k === 'reverse' ? 'Same location as image1: same architecture style, furniture style, materials, colors and lighting.' : 'The exact same location as image1: same architecture, decor, furniture, materials, colors and lighting.'} New camera position: ${en}. A real three-dimensional space with natural depth and perspective, photographed with a real 24mm lens, photorealistic, cinematic light. Empty location plate, absolutely no people anywhere, no text, no logos. Vertical 9:16.`;
 async function locAngQueue(m) {
   const main = m.imgs.find((x) => x.id === m.main) || m.imgs.find((x) => !x.angle) || m.imgs[0]; if (!main) return 0;
   const need = LOC_ANG.filter(([k]) => !m.imgs.some((x) => x.angle === k)); if (!need.length) return 0;
   let n = 0;
   for (const [k, th, en] of need) { // ทีละมุม: keep ระบุชื่อมุมของภาพที่ได้
-    const fd = new FormData(); fd.append('data', JSON.stringify({ prompts: [{ text: locAngPrompt(en), label: `${m.name || m.slug} · ${th}`.slice(0, 80), hint: 'locang' }], ratio: '9:16', count: 1, refs: [{ t: 'loc', slug: m.slug, id: main.id }], keep: { t: 'loc', slug: m.slug, name: m.name || '', angle: k } }));
+    const fd = new FormData(); fd.append('data', JSON.stringify({ prompts: [{ text: locAngPrompt(en, k), label: `${m.name || m.slug} · ${th}`.slice(0, 80), hint: 'locang' }], ratio: '9:16', count: 1, refs: [{ t: 'loc', slug: m.slug, id: main.id }], keep: { t: 'loc', slug: m.slug, name: m.name || '', angle: k } }));
     await api('api/comfy/imagine', { method: 'POST', body: fd }); n++;
   }
   return n;

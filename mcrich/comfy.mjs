@@ -266,7 +266,10 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
     const j = await r.json().catch(() => ({}));
     if (!r.ok || !j.prompt_id) {
       const ne = Object.values(j.node_errors || {}).flatMap((e) => (e.errors || []).map((x) => `${e.class_type}: ${x.message}${x.details ? ` (${x.details})` : ''}`));
-      throw new Error(`ComfyUI ไม่รับงาน: ${clean(ne.join(' · ') || j.error?.message || r.status, 300)}`);
+      const err = new Error(`ComfyUI ไม่รับงาน: ${clean(ne.join(' · ') || j.error?.message || r.status, 300)}`);
+      // รายชื่อโมเดลว่าง ("not in []") = pod เพิ่งเปิด ComfyUI ยังโหลดโมเดลไม่เสร็จ → ถือว่ายังไม่พร้อม รอคิวแล้วส่งใหม่เอง (ไม่ขึ้นพัง)
+      if (ne.length && ne.every((m) => /not in \[\]/.test(m))) { err.offline = true; err.message = 'ComfyUI ยังโหลดโมเดลไม่เสร็จ · รอส่งใหม่อัตโนมัติ'; }
+      throw err;
     }
     const id = jobId || crypto.randomBytes(6).toString('hex');
     const old = jobId ? jobGet(jobId) : null;

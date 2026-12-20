@@ -374,7 +374,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
     return t + (lines.length > 1 ? 0.25 : 0) + (cfg().tail === undefined ? TAIL_DEF : tailSec(cfg().tail));
   }
   function stPair(B, L) {
-    if (!L?.two || !L.c || L.c === '_nar') return null; const ls = B.lines || []; const N = ls[ls.indexOf(L) + 1];
+    if (B.phone?.on || !L?.two || !L.c || L.c === '_nar') return null; const ls = B.lines || []; const N = ls[ls.indexOf(L) + 1]; // 📞 โทรคุย = อยู่คนละที่ ไม่รวมเฟรม
     return N && N.c && N.c !== '_nar' && N.c !== L.c && String(N.text || '').trim() ? N : null;
   }
   // ท่าทางคลิปพูด: ตัวละครคุยกับคู่สนทนาจริง ขยับไหล่/แขน/มือตามจังหวะคำพูด สายตาระดับเดียวกับคู่สนทนา · ดึงท่าทาง/อารมณ์จากพรอมต์ช็อตของบรรทัด
@@ -462,6 +462,8 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
     const talkOrder = [...new Set((B.lines || []).filter((L) => L.c && L.c !== '_nar' && String(L.text || '').trim()).map((L) => L.c))];
     const fam = (sl) => String(sl).replace(/-[a-z0-9]+$/, '');
     const locAlt = (L) => {
+      // 📞 โทรคุย: ตัวละครที่ตั้งฉากของตัวเองไว้ ใช้ฉากนั้น (อยู่คนละที่) · ต้องตรงกับแอป (stLocAlt)
+      const pl = B.phone?.on && B.phone.locs?.[L.c]; if (pl?.slug) { const r = drama?.locFor?.(req.uid, String(pl.slug), String(pl.id || '')); if (r) return { ...r, label: String(pl.slug) }; }
       if (!loc) return null; const k = talkOrder.indexOf(L.c); if (k < 1) return { ...loc, label: B.loc.slug };
       const all = drama?.locList?.(req.uid) || []; const bm = all.find((m) => m.slug === B.loc.slug);
       const AO = ['reverse', 'mid', 'wide', 'high']; const angSort = (imgs) => imgs.map((im, i) => [im, AO.includes(im.angle) ? AO.indexOf(im.angle) : 9, i]).sort((a, b) => a[1] - b[1] || a[2] - b[2]).map((x) => x[0]);

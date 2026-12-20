@@ -833,7 +833,10 @@ const stVis = (D, B) => (D?.mode === 'narrate' ? (B.lines || []).filter((L) => S
 // ภาพฉากมุมอื่นของคนพูดคนที่ 2+ (ฉากเดียวกัน): ภาพอื่นใน slug เดิมก่อน แล้วค่อยสถานที่ตระกูลเดียวกัน (เช่น uncle-pub-wide / -corner / -bar) · ต้องตรงกับเซิร์ฟเวอร์ (run-sub locAlt)
 const ANG_ORDER = ['reverse', 'mid', 'wide', 'high'];
 const stAngSort = (imgs) => imgs.map((im, i) => [im, ANG_ORDER.includes(im.angle) ? ANG_ORDER.indexOf(im.angle) : 9, i]).sort((a, b) => a[1] - b[1] || a[2] - b[2]).map((x) => x[0]);
+// 📞 โทรคุย: ฉากของตัวละครคนนั้น (ตั้งใน 🎨 สไตล์ฉาก) · ต้องตรงกับเซิร์ฟเวอร์ (run-sub locAlt)
+const stPhoneLoc = (B, cid) => { const pl = B.phone?.on && B.phone.locs?.[cid]; const m = pl && (DM.locs || []).find((x) => x.slug === pl.slug); const im = m?.imgs.find((x) => x.id === pl.id); return im ? { m, im, alt: true } : null; };
 function stLocAlt(B, L) {
+  const ph = !stIsNar(L) && stPhoneLoc(B, L?.c); if (ph) return ph;
   const base = stLocImg(B); if (!base || stIsNar(L)) return base;
   const order = [...new Set(stTalk(B).map((x) => x.c))]; const k = order.indexOf(L.c); if (k < 1) return base;
   const fam = (sl) => sl.replace(/-[a-z0-9]+$/, '');
@@ -855,11 +858,11 @@ const stPose = (D, cid) => { const slug = dmCast(D, cid); const ch = DM.chars?.[
 // ลำดับภาพอ้างอิงต้องตรงกับเซิร์ฟเวอร์: image1 ท่า · image2 ฉาก (ถ้ามี) · สินค้าที่ตัวละครใช้ · สินค้าในฉาก
 // 🎭 เข้าเฟรมรวม: บรรทัดที่ติ๊ก + บรรทัดพูดถัดไปของอีกคน = ภาพ 2 คน 1 ภาพ → คลิปพูด 2 คน · ต้องตรงกับเซิร์ฟเวอร์ (stPair ใน comfy.mjs)
 function stPair(B, L) {
-  if (!L?.two || stIsNar(L)) return null; const ls = B.lines || []; const N = ls[ls.indexOf(L) + 1];
+  if (B.phone?.on || !L?.two || stIsNar(L)) return null; const ls = B.lines || []; const N = ls[ls.indexOf(L) + 1];
   return N && !stIsNar(N) && N.c !== L.c && String(N.text || '').trim() ? N : null;
 }
 // บรรทัดนี้รวมเฟรมกับบรรทัดถัดไปได้ไหม (คนละคน ติดกัน)
-function stCanPair(B, L) { const ls = B.lines || []; const N = ls[ls.indexOf(L) + 1]; return !stIsNar(L) && N && !stIsNar(N) && N.c && L.c && N.c !== L.c && String(N.text || '').trim() && String(L.text || '').trim(); }
+function stCanPair(B, L) { if (B.phone?.on) return false; const ls = B.lines || []; const N = ls[ls.indexOf(L) + 1]; return !stIsNar(L) && N && !stIsNar(N) && N.c && L.c && N.c !== L.c && String(N.text || '').trim() && String(L.text || '').trim(); }
 // บรรทัดที่สองของคู่ (อยู่ในภาพของบรรทัดก่อนหน้า)
 function stPairedBy(B, L) { const ls = B.lines || []; const P = ls[ls.indexOf(L) - 1]; return P && stPair(B, P) === L ? P : null; }
 // พรอมต์ภาพ 2 คน (ไม่ใช้ AI): ท่าทางของแต่ละคนจากพรอมต์เดิม · คนพูดก่อน = ซ้าย · ภาพฉากหลัก = image3
@@ -965,7 +968,7 @@ function stShotPrompt(D, B, L, action) {
   }
   const base = hasLoc ? 'The person from image1, keeping the exact face, hair and outfit from image1, inside the location from image2. Keep the room, furniture and lighting exactly as in image2.' : 'The person from image1, keeping the exact face, hair and outfit from image1.';
   const extra = refs.map((r, i) => (r.t !== 'prop' ? '' : r.hand ? `image${i + 1} shows the true size of the ${r.title} in a person's hand; keep exactly that scale.` : `${r.use === 'place' ? `The ${r.title} from image${i + 1} is ${prUseText('place', i + 1).replace(/^with the product from image\d+ /, '')}.` : `The person is ${/^with /.test(prUseText(r.use, i + 1)) ? "shown " : ""}${prUseText(r.use, i + 1)}.`}${r.sz ? ` ${r.sz}` : ''}`)).filter(Boolean);
-  return stDress(D, B, L, stApplyAngle(B, L, [base, (action || 'Medium shot from the waist up, talking naturally to someone off-camera.').trim(), 'Only one person in the frame. Photorealistic, vertical 9:16.', ...extra, (B.style || '').trim()].filter(Boolean).join('\n')));
+  return stDress(D, B, L, stApplyAngle(B, L, [base, (action || 'Medium shot from the waist up, talking naturally to someone off-camera.').trim(), B.phone?.on ? 'The person is talking on a mobile phone, holding a smartphone to the ear, alone in this place.' : '', 'Only one person in the frame. Photorealistic, vertical 9:16.', ...extra, (B.style || '').trim()].filter(Boolean).join('\n')));
 }
 function stCheck(D, B) {
   const lines = (B.lines || []).filter((L) => String(L.text || '').trim()); const talk = stVis(D, B); const spk = stTalk(B); const tell = D?.mode === 'narrate'; const miss = [];
@@ -1289,7 +1292,7 @@ function stDramaBind(keep = () => {}) {
   // เขียนพรอมต์ช็อตของฉากย่อย (ใช้ทั้งปุ่มทีละฉาก และ 🪄 ทำทั้ง EP)
   const wrShots = async (x, ok = false) => {
     const { B } = x; const talk = stVis(D, B);
-    const r = await api('api/prompts/sub-shots', { method: 'POST', body: { plan: B.plan?.text || '', loc: stLocImg(B)?.m.name || '', style: B.style || '',
+    const r = await api('api/prompts/sub-shots', { method: 'POST', body: { plan: B.plan?.text || '', loc: stLocImg(B)?.m.name || '', style: [B.style || '', B.phone?.on ? 'PHONE CALL: the characters are in different places talking on mobile phones; every shot shows only one person holding a smartphone to the ear.' : ''].filter(Boolean).join(' '),
         lines: talk.map((L) => ({ key: L.id, who: who(L.c), text: L.text, tone: L.tone || '', prop: L.prop?.slug ? `${prUseLabel(L.prop.use)} ${stPropName(L.prop.slug)}` : '', nar: stIsNar(L), see: (L.see || []).map(who) })) } });
       const act = Object.fromEntries(r.shots.map((s) => [s.key, s.action]));
       const lines = Object.fromEntries(talk.map((L) => [L.id, stShotPrompt(D, B, L, act[L.id])]));
@@ -2752,14 +2755,25 @@ function scStyleHtml(S, B) {
   const locs = DM.locs || []; const cur = B.loc ? `${B.loc.slug}|${B.loc.id}` : '';
   const opts = [...locs].sort((a, b) => (b.slug === B.locWant) - (a.slug === B.locWant)).flatMap((m) => m.imgs.map((im, i) => [`${m.slug}|${im.id}`, `${m.name || m.slug} · ${(LOC_ANG.find((x) => x[0] === im.angle) || [])[1] || i + 1}${m.slug === B.locWant ? ' · แนะนำจากบท' : ''}`, im.url]));
   const sel = opts.find((o) => o[0] === cur);
-  return `<details class="sc-style"${B.style || B.loc || B.prop ? ' open' : ''}><summary><b>🎨 สไตล์ฉาก</b> <span class="muted">ภาพฉาก + แสง/สี ใช้กับปุ่ม 🎨 ภาพช็อต ทุกบรรทัดในฉากย่อยนี้</span></summary>
+  return `<details class="sc-style"${B.style || B.loc || B.prop || B.phone?.on ? ' open' : ''}><summary><b>🎨 สไตล์ฉาก</b> <span class="muted">ภาพฉาก + แสง/สี ใช้กับปุ่ม 🎨 ภาพช็อต ทุกบรรทัดในฉากย่อยนี้</span></summary>
     <div class="sc-st-row">${sel ? `<img src="${sel[2]}" alt="" class="sc-st-img">` : '<div class="sc-st-img empty">ไม่มีภาพฉาก</div>'}<label class="f" for="bloc" style="flex:1;min-width:0">ภาพฉาก (เป็น image2)<select id="bloc"><option value="">— ไม่ใช้ภาพฉาก —</option>${opts.map((o) => `<option value="${esc(o[0])}"${o[0] === cur ? ' selected' : ''}>${esc(o[1])}</option>`).join('')}</select></label></div>
     ${locs.length ? '' : '<span class="muted">คลังฉากยังว่าง · สร้างภาพฉากในแท็บ 🎨 สร้างภาพ แล้วกด ⭐ เก็บเข้าคลังฉาก</span>'}
     <label class="f" for="bsty">แสง / สี / เลนส์ (ต่อท้ายทุกพรอมต์ภาพช็อตของฉากย่อยนี้)<textarea id="bsty" class="ig-ta" rows="3" maxlength="600" placeholder="เช่น Warm late-afternoon light from the window on the left, soft shadows, slightly warm color grade, 35mm lens, shallow depth of field, same lighting as image2.">${esc(B.style || '')}</textarea></label>
     ${(DM.props || []).filter((p) => p.imgs.length).length ? `<label class="f" for="bprop">📦 ของในฉาก (วางในฉากทุกช็อตของฉากย่อยนี้)<select id="bprop"><option value="">— ไม่มี —</option>${(DM.props || []).filter((p) => p.imgs.length).map((p) => `<option value="${esc(p.slug)}"${B.prop === p.slug ? ' selected' : ''}>${esc(p.title)}</option>`).join('')}</select></label>` : ''}
+    ${scPhoneHtml(S, B)}
     <button type="button" class="btn ghost sm" id="bstyall">ใช้สไตล์นี้กับทุกฉากย่อยในฉากนี้ (${S.subs.length})</button></details>`;
 }
+// 📞 โทรคุย: แต่ละคนอยู่คนละที่ · เลือกฉากของแต่ละคน (ไม่เลือก = ใช้ภาพฉากด้านบน) · ไม่รวมเฟรม 2 คน
+function scPhoneHtml(S, B) {
+  const D = SC?.data || ST.drama?.data; const ids = D ? [...new Set((B.lines || []).filter((L) => L.c && !stIsNar(L)).map((L) => L.c))] : []; const on = !!B.phone?.on;
+  const opts = (DM.locs || []).flatMap((m) => m.imgs.map((im, i) => [`${m.slug}|${im.id}`, `${m.name || m.slug} · ${(LOC_ANG.find((x) => x[0] === im.angle) || [])[1] || i + 1}`]));
+  return `<div class="sc-phone"><label class="row" style="gap:8px;align-items:center"><input type="checkbox" id="bphone" ${on ? 'checked' : ''}> <b>📞 คุยโทรศัพท์ (อยู่คนละที่)</b></label>
+    ${on ? `<span class="bd-hint">ทุกช็อตเป็นคนเดียวถือโทรศัพท์ · ไม่รวมเฟรม 2 คน · เลือกฉากของแต่ละคน</span>${ids.map((cid) => { const c = D.cast.find((x) => x.id === cid); const cur = B.phone.locs?.[cid] ? `${B.phone.locs[cid].slug}|${B.phone.locs[cid].id}` : '';
+      return `<label class="f" style="font-size:13px">${esc(c?.name || cid)} อยู่ที่<select data-bpl="${esc(cid)}"><option value="">— ใช้ภาพฉากด้านบน —</option>${opts.map(([v, t]) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`; }).join('')}` : ''}</div>`;
+}
 function scStyleBind(S, B, ch) {
+  const pb = $('#bphone'); if (pb) pb.onchange = () => { if (pb.checked) { B.phone = { on: true, locs: B.phone?.locs || {} }; for (const L of B.lines || []) delete L.two; } else if (B.phone) B.phone.on = false; ch(); const det = pb.closest('details'); const box = det?.querySelector('.sc-phone'); if (box) { box.outerHTML = scPhoneHtml(S, B); scStyleBind(S, B, ch); } };
+  app.querySelectorAll('[data-bpl]').forEach((sel) => sel.onchange = () => { const [slug, id] = sel.value.split('|'); B.phone ||= { on: true, locs: {} }; B.phone.locs ||= {}; if (slug) B.phone.locs[sel.dataset.bpl] = { slug, id }; else delete B.phone.locs[sel.dataset.bpl]; ch(); toast('ตั้งฉากแล้ว · กด 🎨 ภาพช็อตใหม่เพื่อใช้ฉากนี้'); });
   const l = $('#bloc'); if (!l) return;
   l.onchange = () => {
     const [slug, id] = l.value.split('|'); if (slug) B.loc = { slug, id }; else delete B.loc; ch();

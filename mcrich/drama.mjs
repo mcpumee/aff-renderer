@@ -106,6 +106,8 @@ export function registerDrama(app, { q, auth, wrap, log, DATA_DIR, drive }) {
     slug = toSlug(slug); if (!slug || !buf?.length) return 'bad';
     const m = meta(uid, slug);
     if (src && m.poses.some((x) => x.src === src)) return 'dup';
+    // ภาพเดียวกันเป๊ะ (ขนาด+เนื้อไฟล์ตรง) มีในคลังแล้ว → ข้าม · กันนำเข้าซ้ำจากไฟล์ที่ Mc Rich ซิงก์ไป pod เอง (ชื่อไฟล์ต่างกัน)
+    if (m.poses.some((x) => { const f = poseFile(uid, slug, x); try { return fs.statSync(f).size === buf.length && fs.readFileSync(f).equals(buf); } catch { return false; } })) return 'dup';
     if (m.poses.length >= 60) return 'full';
     if (name && !m.name) m.name = String(name).slice(0, 40);
     if (!MIME[ext] || !/^image\//.test(MIME[ext])) ext = '.png';

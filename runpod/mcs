@@ -2,6 +2,7 @@
 # mcs — ผู้ช่วยจัดไฟล์ ComfyUI บน Runpod (ใช้ชื่อไฟล์ชุดเดียวกับ Mc Rich / Google Drive)
 #   ดึงงานจาก Drive ลง input · เช็กความครบของ EP · ส่งผลลัพธ์กลับ Drive
 #   ไม่ลบ ไม่ย้ายไฟล์ใน output ของพี่ (คัดลอกอย่างเดียว)
+#   ยกเว้น mcs archive-del: ลบเฉพาะไฟล์ที่ mcs archive ส่งขึ้น Drive และตรวจขนาดตรงแล้ว (พี่สั่งเอง)
 set -euo pipefail
 VOL=${VOL:-/workspace-global}
 COMFY=${COMFY:-$VOL/comfy}
@@ -39,6 +40,8 @@ mcs — จัดไฟล์ ComfyUI ↔ Google Drive (McRich-Studio)
   mcs new                   ไฟล์ใหม่ใน output ที่ยังไม่ได้จัด (นอก series/)
   mcs mark                  จำว่าจัดไฟล์ใหม่ถึงตรงนี้แล้ว
   mcs index                 ทำรายการท่าใน input/char ให้ Mc Rich กด "📥 ดึงท่าจาก pod"
+  mcs archive [วัน=7]       ก๊อป output ที่เก่ากว่า N วัน ขึ้น Drive (archive/output) แล้วตรวจขนาด · ยังไม่ลบ
+  mcs archive-del <รายการ>  ลบออกจาก volume เฉพาะไฟล์ในรายการที่ตรวจผ่าน (ตรวจซ้ำกับ Drive ก่อนลบ)
   jad                       เปิดผู้ช่วย AI (Claude) ช่วยดูภาพแล้วตั้งชื่อ/จัดหมวด
 EOF
 }
@@ -155,11 +158,71 @@ print(f'✅ index.json: {len(files)} ท่า · ' + ', '.join(sorted({x.split(
 for b in bad: print(f'⚠️ ชื่อไม่ตรงแบบ (ข้าม): {b}')
 PY
 }
+ARCH=${MCS_ARCHIVE:-gdrive:McRich-Studio/archive/output}
+human() { numfmt --to=iec --suffix=B "$1" 2>/dev/null || echo "$1 bytes"; }
+cmd_archive() { # ก๊อปอย่างเดียว · งานล่าสุด (ใหม่กว่า N วัน) ไม่แตะ
+  need_login; local days=${1:-7}; [[ "$days" =~ ^[0-9]+$ ]] && [ "$days" -ge 1 ] || die 'จำนวนวันต้องเป็นตัวเลข ≥ 1'
+  local stamp; stamp=$(date +%Y%m%d-%H%M%S); local L="$TOOLS/archive-$stamp.txt" ALL=/tmp/mcs-arch-$stamp.txt
+  ( cd "$OUT" && find . -type f -mtime +"$((days - 1))" -not -name '.*' -printf '%P\t%s\n' | sort ) > "$ALL"
+  local n bytes; n=$(wc -l < "$ALL"); bytes=$(awk -F'\t' '{s+=$2} END {print s+0}' "$ALL")
+  [ "$n" -gt 0 ] || { say "ไม่มีไฟล์ใน output ที่เก่ากว่า $days วัน"; return 0; }
+  say "📦 output เก่ากว่า $days วัน: $n ไฟล์ · $(human "$bytes")"
+  local free; free=$($RC about gdrive: --json 2>/dev/null | python3 -c 'import json,sys; j=json.load(sys.stdin); print(j.get("free", (j.get("total",0)-j.get("used",0))) or 0)' 2>/dev/null || echo 0)
+  [ "$free" -gt 0 ] && say "☁️  Drive ว่าง $(human "$free")"
+  [ "$free" -gt 0 ] && [ "$free" -lt $((bytes + bytes / 10)) ] && die "พื้นที่ Drive ไม่พอ (ต้องการ ~$(human "$bytes")) · ลองลดช่วง เช่น mcs archive 30"
+  cut -f1 "$ALL" > "$ALL.names"
+  say "⬆️  ก๊อปขึ้น ${ARCH#gdrive:} (ไฟล์ใน volume ยังอยู่ครบ)"
+  $RC copy "$OUT" "$ARCH" --files-from-raw "$ALL.names" "${FLAGS[@]}" || say '⚠️ บางไฟล์ส่งไม่สำเร็จ · ไฟล์นั้นจะไม่อยู่ในรายการลบ'
+  say '🔎 ตรวจขนาดไฟล์บน Drive เทียบต้นฉบับ…'
+  $RC lsf "$ARCH" -R --files-only --format sp --separator $'\t' > "$ALL.drive" 2>/dev/null || true
+  python3 - "$ALL" "$ALL.drive" "$L" <<'PY'
+import sys
+src = [l.rstrip('\n').split('\t') for l in open(sys.argv[1], encoding='utf-8') if l.strip()]
+drv = {}
+for l in open(sys.argv[2], encoding='utf-8'):
+    p = l.rstrip('\n').split('\t')
+    if len(p) == 2: drv[p[1]] = p[0]
+ok = [(f, s) for f, s in src if drv.get(f) == s]
+with open(sys.argv[3], 'w', encoding='utf-8') as o:
+    for f, s in ok: o.write(f'{f}\t{s}\n')
+tot = sum(int(s) for _, s in ok)
+print(f'✅ ตรวจผ่าน {len(ok)}/{len(src)} ไฟล์ · คืนพื้นที่ได้ {tot/1e9:.1f} GB')
+if len(ok) < len(src): print(f'⚠️ ไม่ผ่าน {len(src)-len(ok)} ไฟล์ → ไม่ลบ (รัน mcs archive ซ้ำได้)')
+PY
+  rm -f "$ALL" "$ALL.names" "$ALL.drive"
+  say "รายการที่ลบได้: $L"
+  say "ดูแล้วโอเค ค่อยรัน: mcs archive-del $L"
+}
+cmd_archive_del() { # ลบเฉพาะไฟล์ในรายการ · ตรวจซ้ำกับ Drive + ขนาดในเครื่องต้องเท่าเดิม
+  need_login; local L=${1:-}; [ -f "$L" ] || die 'ใส่ไฟล์รายการจาก mcs archive เช่น mcs archive-del /workspace-global/tools/archive-....txt'
+  local D=/tmp/mcs-del-drive.txt
+  $RC lsf "$ARCH" -R --files-only --format sp --separator $'\t' > "$D" || die 'อ่าน Drive ไม่ได้ · ยังไม่ลบอะไร'
+  python3 - "$L" "$D" "$OUT" <<'PY'
+import os, sys
+L, D, OUT = sys.argv[1:4]
+drv = {}
+for l in open(D, encoding='utf-8'):
+    p = l.rstrip('\n').split('\t')
+    if len(p) == 2: drv[p[1]] = p[0]
+n = skip = 0; freed = 0
+for l in open(L, encoding='utf-8'):
+    p = l.rstrip('\n').split('\t')
+    if len(p) != 2: continue
+    f, s = p; fp = os.path.join(OUT, f)
+    if '..' in f.split('/') or not os.path.isfile(fp) or str(os.path.getsize(fp)) != s or drv.get(f) != s: skip += 1; continue
+    os.remove(fp); n += 1; freed += int(s)
+for root, dirs, files in os.walk(OUT, topdown=False):
+    if root != OUT and not os.listdir(root): os.rmdir(root)
+print(f'🗑️  ลบแล้ว {n} ไฟล์ · คืนพื้นที่ {freed/1e9:.1f} GB · ข้าม {skip} ไฟล์ (เปลี่ยน/ไม่มีบน Drive)')
+PY
+  rm -f "$D"
+}
 cmd_mark() { mkdir -p "$TOOLS"; touch "$MARK"; say "✅ จำไว้แล้ว: $(date '+%Y-%m-%d %H:%M')"; }
 
 c=${1:-help}; shift || true
 case "$c" in
-  login|ls|pull|check|push|new|mark|index|help) "cmd_$c" "$@";;
+  login|ls|pull|check|push|new|mark|index|help|archive) "cmd_$c" "$@";;
+  archive-del) cmd_archive_del "$@";;
   -h|--help) cmd_help;;
   *) say "ไม่รู้จักคำสั่ง: $c"; cmd_help; exit 1;;
 esac

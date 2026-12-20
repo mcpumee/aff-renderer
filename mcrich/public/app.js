@@ -831,11 +831,14 @@ const stTalk = (B) => (B.lines || []).filter((L) => L.c && L.c !== '_nar' && Str
 const stIsNar = (L) => !L.c || L.c === '_nar';
 const stVis = (D, B) => (D?.mode === 'narrate' ? (B.lines || []).filter((L) => String(L.text || '').trim()) : stTalk(B));
 // ภาพฉากมุมอื่นของคนพูดคนที่ 2+ (ฉากเดียวกัน): ภาพอื่นใน slug เดิมก่อน แล้วค่อยสถานที่ตระกูลเดียวกัน (เช่น uncle-pub-wide / -corner / -bar) · ต้องตรงกับเซิร์ฟเวอร์ (run-sub locAlt)
+const ANG_ORDER = ['reverse', 'mid', 'wide', 'high'];
+const stAngSort = (imgs) => imgs.map((im, i) => [im, ANG_ORDER.includes(im.angle) ? ANG_ORDER.indexOf(im.angle) : 9, i]).sort((a, b) => a[1] - b[1] || a[2] - b[2]).map((x) => x[0]);
 function stLocAlt(B, L) {
   const base = stLocImg(B); if (!base || stIsNar(L)) return base;
   const order = [...new Set(stTalk(B).map((x) => x.c))]; const k = order.indexOf(L.c); if (k < 1) return base;
   const fam = (sl) => sl.replace(/-[a-z0-9]+$/, '');
-  const cand = [...base.m.imgs.filter((x) => x.id !== base.im.id).map((im) => ({ m: base.m, im })),
+  // 📐 มุมฉาก: คนพูดคนที่ 2 ได้ "ย้อนมุม" ก่อน แล้ว ระดับโต๊ะ/กว้าง/สูง · ต้องตรงกับเซิร์ฟเวอร์ (run-sub locAlt)
+  const cand = [...stAngSort(base.m.imgs.filter((x) => x.id !== base.im.id)).map((im) => ({ m: base.m, im })),
     ...(DM.locs || []).filter((m) => m.slug !== base.m.slug && fam(m.slug) === fam(base.m.slug) && fam(m.slug) !== m.slug && fam(m.slug).includes('-')).sort((a, b) => (a.slug < b.slug ? -1 : 1)).map((m) => ({ m, im: m.imgs.find((x) => x.id === m.main) || m.imgs[0] })).filter((x) => x.im)];
   return cand.length ? { ...cand[(k - 1) % cand.length], alt: true } : base;
 }

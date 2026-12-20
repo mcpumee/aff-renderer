@@ -883,6 +883,7 @@ function stWearHtml(D, S) {
   if (!SCV?.admin) return ''; const ids = stSceneCast(D, S); if (!ids.length) return '';
   const O = S.outfits || {}; const nSet = ids.filter((c) => O[c]?.en).length; const open = ST.sec?.[`wear|${S.id}`] ?? nSet < ids.length;
   return `<details class="st-shots bd-sec st-wear" data-stsec="wear|${S.id}"${open ? ' open' : ''}><summary class="bd-row"><b>👗 ชุดในฉากนี้</b><span class="bd-tag${nSet === ids.length ? ' ok' : ''}">${nSet}/${ids.length} ตัวละคร</span></summary>
+    <div class="bd-acts"><button type="button" class="btn sm" data-wrai="${S.id}" ${ST.planBusy ? 'disabled' : ''}>🪄 ${nSet < ids.length ? `AI ตั้งชุดเริ่มต้นตามฉาก (${ids.length - nSet} ตัว)` : 'AI เลือกชุดใหม่ (ไม่ทับที่พี่แก้)'}</button></div>
     <span class="bd-hint">เปลี่ยนชุดเมื่อเข้าฉากใหม่ · แตะชุดในตู้ หรือพิมพ์พรอมต์อังกฤษเอง ระบบส่งตรงไป ComfyUI ไม่แก้คำ · ไม่ตั้ง = ใช้ชุดในภาพตัวละคร</span>
     ${ids.map((cid) => { const c = D.cast.find((x) => x.id === cid); const slug = dmCast(D, cid); const pf = dmProfile(slug) || {}; const o = O[cid]; const wr = pf.wardrobe || [];
       const chips = [...(pf.outfitEn ? [{ id: '_base', th: 'ชุดประจำตัว', en: pf.outfitEn }] : []), ...wr];
@@ -1480,6 +1481,14 @@ function stDramaBind(keep = () => {}) {
     try { await saveWear({ [sid]: { [cid]: null } }); } catch (e) { toast(e.message); } redraw(); });
   app.querySelectorAll('[data-wrkeep]').forEach((b) => b.onclick = async () => { const [sid, cid] = b.dataset.wrkeep.split('|'); const o = sceneById(sid)?.outfits?.[cid]; const slug = dmCast(D, cid); if (!o?.en) return;
     b.disabled = true; try { const r = await api(`api/drama/chars/${encodeURIComponent(slug)}/wardrobe`, { method: 'POST', body: { en: o.en, th: o.th || '' } }); DM.chars[slug] = r.char; toast('เก็บเข้าตู้เสื้อผ้าแล้ว · ใช้ซ้ำได้ทุกฉาก/ทุกเรื่อง'); } catch (e) { toast(e.message); } redraw(); });
+  // 👗 ต่อฉาก: AI ตั้งชุดเริ่มต้นตามฉาก (สถานที่+บทพูด+ตู้เสื้อผ้า) · ไม่ทับชุดที่พี่แก้เอง
+  const wearOne = async (S, auto) => { if (!S || ST.planBusy) return; ST.planBusy = true; ST.auto = `AI เลือกชุดฉาก ${S.title || ''}…`; redraw();
+    try { const r = await wearAI([S]); ST.auto = ''; toast(`${auto ? 'ตั้งชุดเริ่มต้นให้แล้ว' : 'เลือกชุดแล้ว'} · แก้/พิมพ์เองได้ · วันนี้เหลือ ${r.left} ครั้ง`); } catch (e) { ST.auto = ''; toast(e.message); }
+    ST.planBusy = false; redraw(); };
+  app.querySelectorAll('[data-wrai]').forEach((b) => b.onclick = () => wearOne(sceneById(b.dataset.wrai), false));
+  // เปิดฉากที่ยังไม่มีชุด → ตั้งชุดเริ่มต้นอัตโนมัติครั้งเดียวต่อฉาก (ต่อการเปิดหน้า)
+  { ST.wearTried ||= {}; const S0 = [...app.querySelectorAll('[data-wrai]')].map((b) => sceneById(b.dataset.wrai)).find((S) => S && !ST.wearTried[S.id] && stWearMiss(D, S).length && !(S.subs || []).every((B) => B.pass));
+    if (S0 && !ST.planBusy) { ST.wearTried[S0.id] = 1; setTimeout(() => wearOne(S0, true), 300); } }
   const wa = $('#stwearai'); if (wa) wa.onclick = async () => {
     const need = (E?.scenes || []).filter((S) => stWearMiss(D, S).length && !(S.subs || []).every((B) => B.pass)); if (!need.length) return toast('ทุกฉากตั้งชุดครบแล้ว · แก้ชุดได้ในแต่ละฉาก');
     ST.planBusy = true; ST.auto = `AI เลือกชุด ${need.length} ฉาก…`; redraw();

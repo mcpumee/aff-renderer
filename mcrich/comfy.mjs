@@ -704,7 +704,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
       // keep.t 'loc' = ภาพฉาก (angle = ชื่อมุม) · 'char' = ท่าในคลังตัวละคร (view/frame/act/mood)
       const okSlug = /^[a-z0-9][a-z0-9-]{0,39}$/.test(String(b.keep?.slug || ''));
       const keep = !b.keep || typeof b.keep !== 'object' || !okSlug ? null
-        : b.keep.t === 'loc' ? { t: 'loc', slug: String(b.keep.slug), name: clean(b.keep.name, 40), group: clean(b.keep.group, 30), angle: clean(b.keep.angle, 30) }
+        : b.keep.t === 'loc' ? { t: 'loc', slug: String(b.keep.slug), name: clean(b.keep.name, 40), group: clean(b.keep.group, 30), ...(clean(b.keep.angle, 30) ? { angle: clean(b.keep.angle, 30) } : {}) }
         : b.keep.t === 'char' ? { t: 'char', slug: String(b.keep.slug), name: clean(b.keep.name, 40), view: clean(b.keep.view, 10), frame: clean(b.keep.frame, 10), act: clean(b.keep.act, 20), mood: clean(b.keep.mood, 20) } : null;
       if (b.keep && !keep) return res.status(400).json({ error: 'ชื่ออังกฤษใช้ได้แค่ a-z 0-9 และ - เช่น boy-room' });
       const lock = b.seed !== undefined && b.seed !== null && b.seed !== '' && Number.isFinite(Number(b.seed)) ? Math.max(0, Math.min(2 ** 48, Math.floor(Number(b.seed)))) : null;

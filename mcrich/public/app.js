@@ -1591,7 +1591,7 @@ const dmLinked = (c) => !!(c?.slug && DM.chars?.[dmSlug(c.slug)]);
 const scCastVoice = (c) => { const pf = dmLinked(c) ? dmProfile(c.slug) : null; return pf?.voiceId ? { voiceId: pf.voiceId, voice: pf.voiceName || c.voice || '', lib: true } : { voiceId: c?.voiceId || '', voice: c?.voice || '', lib: false }; };
 // รายละเอียดตัวละครที่ส่งให้ AI เขียนเรื่อง/บท = คำบรรยายในบท + โปรไฟล์จากคลัง
 function dmDetailOf(c) {
-  const pf = dmProfile(c?.slug); const base = String(c?.detail || '').trim();
+  const role = String(c?.role || '').trim(); const pf = dmProfile(c?.slug); const base = [role && `รับบทเป็น: ${role}`, String(c?.detail || '').trim()].filter(Boolean).join(' · ');
   if (!pf) return base;
   const props = (pf.props || []).map((x) => (DM.props || []).find((p) => p.slug === x)?.title || x);
   return [base, pf.traits && `นิสัย: ${pf.traits}`, pf.speech && `วิธีพูด: ${pf.speech}`, pf.goal && `เป้าหมาย: ${pf.goal}`, pf.outfit && `ชุดประจำตัว: ${pf.outfit}`, props.length && `ของติดตัว: ${props.join(', ')}`].filter(Boolean).join(' · ').slice(0, 700);
@@ -2021,15 +2021,17 @@ function drawScriptHome() {
       ${SCV?.admin && gate.bad.length ? `<span style="font-size:13px;color:var(--warn)">ยังไม่ได้ผูกกับตัวละครในคลัง (หรือยังไม่มีภาพ): ${gate.bad.map((c) => esc(c.name || 'ไม่มีชื่อ')).join(', ')} · เปิดการ์ดแล้วใส่ชื่ออังกฤษให้ตรงคลัง หรือลบแล้วเลือกจากคลัง</span>` : ''}
       ${D.cast.length ? '' : '<span class="muted" style="font-size:13px">เพิ่มตัวละครก่อน แล้วใส่ชื่อเสียง ElevenLabs กับนิสัย (AI ใช้นิสัยนี้ช่วยเขียนบท)</span>'}
       ${D.cast.map((c, i) => `<details class="card" data-cco="${c.id}" ${SC.open[c.id] ? 'open' : ''} style="padding:10px;gap:6px;background:var(--s2)">
-        <summary style="cursor:pointer;display:flex;justify-content:space-between;gap:6px"><span><b data-ccn="${i}">${esc(c.name || 'ตัวละครใหม่')}</b> <span class="muted" style="font-size:12px" data-ccv="${i}">🎙️ ${esc(scCastVoice(c).voice || 'ยังไม่ใส่เสียง')}${scCastVoice(c).lib ? ' · คลัง' : ''}</span></span><span aria-hidden="true">▾</span></summary>
-        <input type="text" maxlength="40" data-cc="${i}" data-k="name" value="${esc(c.name)}" placeholder="ชื่อตัวละคร เช่น Ann">
+        <summary style="cursor:pointer;display:flex;justify-content:space-between;gap:6px"><span><b data-ccn="${i}">${esc(c.name || 'ตัวละครใหม่')}</b>${c.role ? ` <span class="muted" style="font-size:12px" data-ccr="${i}">· ${esc(c.role)}</span>` : `<span data-ccr="${i}"></span>`} <span class="muted" style="font-size:12px" data-ccv="${i}">🎙️ ${esc(scCastVoice(c).voice || 'ยังไม่ใส่เสียง')}${scCastVoice(c).lib ? ' · คลัง' : ''}</span></span><span aria-hidden="true">▾</span></summary>
+        ${dmLinked(c) ? `<span class="muted" style="font-size:12px">👤 ตัวละครในคลัง: ${esc(DM.chars[dmSlug(c.slug)].name || c.slug)} (${esc(dmSlug(c.slug))}) · ชื่อและบทบาทด้านล่างใช้เฉพาะเรื่องนี้</span>` : ''}
+        <label class="f" style="font-size:13px">ชื่อในเรื่องนี้<input type="text" maxlength="40" data-cc="${i}" data-k="name" value="${esc(c.name)}" placeholder="ชื่อที่ใช้ในบท เช่น ต้น"></label>
+        <label class="f" style="font-size:13px">รับบทเป็น<input type="text" maxlength="60" data-cc="${i}" data-k="role" value="${esc(c.role || '')}" placeholder="เช่น แฟนของริน, พระเอก, ลูกน้องจ่าพาก"></label>
         ${SCV?.enabled && SCV.voices?.length ? `<div style="display:flex;gap:6px"><select data-ccvs="${i}" style="flex:1;min-width:0"><option value="">— เลือกเสียง —</option>${scVoiceList(scCastVoice(c).voiceId).map((v) => `<option value="${v.id}"${scCastVoice(c).voiceId === v.id ? ' selected' : ''}>${esc(scVName(v))}</option>`).join('')}</select></div>
         <span class="muted" style="font-size:12px">${dmLinked(c) ? `🔗 เสียงประจำตัวละคร "${esc(DM.chars[dmSlug(c.slug)].name || c.slug)}" ในคลัง · เปลี่ยนที่นี่ = เปลี่ยนทุกบท ทุกเรื่อง` : 'ตัวละครนี้ยังไม่ผูกคลังตัวละคร · เสียงใช้เฉพาะบทนี้'}</span>
         ${scCastVoice(c).voiceId ? `<button type="button" class="btn ghost sm" data-vrc="${i}">🔁 ทำเสียง ${esc(c.name || 'ตัวละครนี้')} ใหม่ทุกบรรทัดในเรื่องนี้</button>` : ''}
         <div class="grid2"><button type="button" class="btn ghost sm" data-vpre="${i}">▶ ฟังตัวอย่าง</button><button type="button" class="btn ghost sm" data-vth="${i}">▶ ลองเสียงไทย</button></div>` : `<input type="text" maxlength="80" data-cc="${i}" data-k="voice" value="${esc(c.voice || '')}" placeholder="ชื่อเสียงใน ElevenLabs">`}
         ${SCV?.admin ? dmPoses(c, i) : ''}
         ${SCV?.enabled ? `<label class="f" style="font-size:13px">⏩ ความเร็วเสียง${spSel(`data-ccsp="${i}"`, c.speed, 'ตามทั้งเรื่อง')}</label>` : ''}
-        <textarea rows="2" maxlength="300" data-cc="${i}" data-k="detail" placeholder="บทบาท/นิสัย เช่น นางเอก อายุ 25 ใจดีแต่ปากแข็ง พูดสุภาพ">${esc(c.detail || '')}</textarea>
+        <textarea rows="2" maxlength="300" data-cc="${i}" data-k="detail" placeholder="นิสัย/รายละเอียดในเรื่องนี้ เช่น อายุ 25 ใจดีแต่ปากแข็ง พูดสุภาพ">${esc(c.detail || '')}</textarea>
         <div class="grid2"><button type="button" class="btn ghost sm" data-ccup="${i}" ${i ? '' : 'disabled'}>⬆ เลื่อนขึ้น</button><button type="button" class="btn ghost sm" data-ccdel="${i}">ลบตัวละคร</button></div></details>`).join('')}
     </section>
     ${SCV?.admin ? lpHtml(D) : ''}
@@ -2096,6 +2098,7 @@ function drawScriptHome() {
   app.querySelectorAll('[data-cco]').forEach((d) => d.ontoggle = () => { SC.open[d.dataset.cco] = d.open; });
   app.querySelectorAll('[data-cc]').forEach((e) => e.oninput = () => { const i = e.dataset.cc; D.cast[Number(i)][e.dataset.k] = e.value; ch();
     if (e.dataset.k === 'name') { const t = app.querySelector(`[data-ccn="${i}"]`); if (t) t.textContent = e.value || 'ตัวละครใหม่'; }
+    if (e.dataset.k === 'role') { const t = app.querySelector(`[data-ccr="${i}"]`); if (t) { t.className = 'muted'; t.style.fontSize = '12px'; t.textContent = e.value ? ` · ${e.value}` : ''; } }
     if (e.dataset.k === 'voice') { const t = app.querySelector(`[data-ccv="${i}"]`); if (t) t.textContent = `🎙️ ${e.value || 'ยังไม่ใส่เสียง'}`; } });
   if (SCV?.admin) {
     $('#ccadd').onclick = () => { SC.pick = !SC.pick; redraw(); };

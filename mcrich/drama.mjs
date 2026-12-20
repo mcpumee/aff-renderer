@@ -512,7 +512,7 @@ export function registerDrama(app, { q, auth, wrap, log, DATA_DIR, drive }) {
       if (taken.has(k)) { warn.push(`บท "${it.title}" ใช้รหัส ${code} Season ${seasonNo(D)} ซ้ำกับ "${taken.get(k)}" · ข้ามไป`); continue; }
       taken.set(k, it.title);
       const cmap = new Map(chars.map((m) => [m.slug, m]));
-      const castInfo = (D.cast || []).map((c) => { const slug = castSlug(D, c.id); const m = cmap.get(slug); return { slug, name: c.name || '', voice: c.voice || '', detail: c.detail || '', poses: m ? Object.values(poseNames(slug, m.poses)).map((n) => `char/${slug}/${n}`) : [] }; });
+      const castInfo = (D.cast || []).map((c) => { const slug = castSlug(D, c.id); const m = cmap.get(slug); return { slug, name: c.name || '', role: c.role || '', voice: c.voice || '', detail: c.detail || '', poses: m ? Object.values(poseNames(slug, m.poses)).map((n) => `char/${slug}/${n}`) : [] }; });
       for (const [ei, E] of (D.eps || []).entries()) {
         const ep = { code, season: seasonNo(D), story: it.title, ep: ei + 1, title: E.title || '', dir: epDir(D, ei), cast: castInfo, scenes: [] };
         const txt = [`${it.title} · ${code} Season ${seasonNo(D)} · ${E.title || `EP ${ei + 1}`}`, ''];

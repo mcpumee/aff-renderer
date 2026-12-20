@@ -827,3 +827,7 @@ textarea.bd-ta-s { min-height: 0; height: auto; font-size: 13px; resize: vertica
 .wr-row:first-of-type { border-top: 0; }
 .wr-en { font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
 .wr-en.me { border-color: var(--warn); }
+.la-list { display: flex; flex-direction: column; gap: 10px; }
+.la-row { flex-direction: row; align-items: flex-start; gap: 12px; }
+.la-row > img { width: 72px; height: 128px; object-fit: cover; border-radius: 10px; flex: none; }
+.la-meta { display: flex; flex-direction: column; gap: 6px; min-width: 0; }

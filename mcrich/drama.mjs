@@ -88,8 +88,8 @@ export function registerDrama(app, { q, auth, wrap, log, DATA_DIR, drive }) {
   const meta = (uid, slug) => readJ(path.join(cDir(uid, slug), 'meta.json'), null) || { slug, name: '', poses: [] };
   const saveMeta = (uid, m) => writeJ(path.join(cDir(uid, m.slug), 'meta.json'), m);
   // โปรไฟล์ตัวละคร (ใช้ร่วมทุกเรื่อง): ชุดประจำตัวแบบล็อก (ไทย + อังกฤษสำหรับพรอมต์) · ของติดตัว (slug ในคลังสินค้า) · นิสัย · วิธีพูด · เป้าหมาย
-  const PF_TXT = { outfit: 200, outfitEn: 300, traits: 300, speech: 200, goal: 200 };
-  const profileOf = (m) => { const p = m.profile || {}; const o = {}; for (const k of Object.keys(PF_TXT)) o[k] = String(p[k] || ''); o.props = Array.isArray(p.props) ? p.props : []; o.voiceId = /^[\w-]{6,60}$/.test(p.voiceId || '') ? p.voiceId : ''; o.voiceName = String(p.voiceName || '').slice(0, 80); o.wardrobe = (Array.isArray(p.wardrobe) ? p.wardrobe : []).filter((w) => w && w.id && w.en).slice(0, 40); return o; };
+  const PF_TXT = { outfit: 200, outfitEn: 300, traits: 300, speech: 200, goal: 200, species: 60, breed: 60, age: 30 };
+  const profileOf = (m) => { const p = m.profile || {}; const o = {}; for (const k of Object.keys(PF_TXT)) o[k] = String(p[k] || ''); o.props = Array.isArray(p.props) ? p.props : []; o.voiceId = /^[\w-]{6,60}$/.test(p.voiceId || '') ? p.voiceId : ''; o.voiceName = String(p.voiceName || '').slice(0, 80); o.wardrobe = (Array.isArray(p.wardrobe) ? p.wardrobe : []).filter((w) => w && w.id && w.en).slice(0, 40); o.kind = p.kind === 'animal' ? 'animal' : 'person'; return o; };
   const charList = (uid) => (fs.existsSync(uDir(uid)) ? fs.readdirSync(uDir(uid)) : []).filter((s) => toSlug(s) === s).map((s) => meta(uid, s)).filter((m) => m.poses.length || m.name || m.profile);
   const charView = (m) => { const names = poseNames(m.slug, m.poses); return { slug: m.slug, name: m.name || '', profile: profileOf(m), main: m.poses.some((p) => p.id === m.main) ? m.main : '', poses: m.poses.map((p) => ({ ...p, file: names[p.id], url: `api/drama/chars/${m.slug}/${p.id}?v=${p.at}` })) }; };
   const poseFile = (uid, slug, p) => path.join(cDir(uid, slug), `${p.id}${p.ext || '.png'}`);
@@ -179,6 +179,7 @@ export function registerDrama(app, { q, auth, wrap, log, DATA_DIR, drive }) {
     if (Array.isArray(b.props)) p.props = [...new Set(b.props.map((x) => toSlug(x, 40)).filter(Boolean))].slice(0, 6);
     // เสียงประจำตัวละคร (ElevenLabs) · ใช้กับทุกบท/ทุกเรื่องที่ผูกตัวละครนี้
     if (b.voiceId !== undefined) { p.voiceId = /^[\w-]{6,60}$/.test(String(b.voiceId || '')) ? String(b.voiceId) : ''; p.voiceName = p.voiceId ? String(b.voiceName || '').replace(/[\u0000-\u001f]+/g, ' ').trim().slice(0, 80) : ''; }
+    if (b.kind !== undefined) p.kind = b.kind === 'animal' ? 'animal' : 'person'; // 🐾 สัตว์: ไม่พูด ไม่มีเสียง ใช้ภาพอ้างอิงวาดภาพช็อต
     if (b.name !== undefined && String(b.name).trim()) m.name = String(b.name).trim().slice(0, 40);
     m.profile = p; saveMeta(req.uid, m); touch(req.uid);
     res.json({ char: charView(m) });
@@ -282,14 +283,14 @@ export function registerDrama(app, { q, auth, wrap, log, DATA_DIR, drive }) {
       for (const x of (await extra?.(uid)) || []) { const buf = Buffer.from(x.text, 'utf8'); w.set(`${drive}:${x.slug}:${x.name}`, { dir: `${drive}/${x.slug}`, name: x.name, ver: crypto.createHash('md5').update(buf).digest('hex').slice(0, 12), load: () => buf }); }
     };
     // เก็บภาพจากผลงาน ComfyUI เข้าคลังเอง (งานที่ส่งพร้อม "เก็บเข้าคลังฉาก") · กันซ้ำตาม job+f
-    function keepJob(uid, slug, j, f, name = '', group = '') {
+    function keepJob(uid, slug, j, f, name = '', group = '', angle = '') {
       slug = toSlug(slug); if (!slug) return null;
       const o = (j.outputs || []).find((x) => x.f === f && x.kind === 'image'); const src = o && path.join(DATA_DIR, 'comfy', 'out', j.id, o.f);
       if (!src || !fs.existsSync(src)) return null;
       const m = meta(uid, slug); if (name && !m.name) m.name = clean(name, 40); if (group && !m.group) m.group = clean(group, 30);
       if (m.imgs.some((x) => x.src === `${j.id}/${f}`)) return null; if (m.imgs.length >= max) return null;
       const ext = MIME[(path.extname(src) || '.png').toLowerCase()] ? (path.extname(src) || '.png').toLowerCase() : '.png';
-      const im = { id: crypto.randomBytes(4).toString('hex'), ext, at: Date.now(), src: `${j.id}/${f}` };
+      const im = { id: crypto.randomBytes(4).toString('hex'), ext, at: Date.now(), src: `${j.id}/${f}`, ...(angle ? { angle: clean(angle, 30) } : {}) };
       fs.mkdirSync(sDir(uid, slug), { recursive: true }); fs.copyFileSync(src, file(uid, slug, im));
       m.imgs.push(im); save(uid, m); return im.id;
     }
@@ -344,7 +345,13 @@ export function registerDrama(app, { q, auth, wrap, log, DATA_DIR, drive }) {
   const LOC = imgLib({ dir: 'locs', route: 'locs', drive: 'loc', what: 'ฉาก' });
   const PROP = imgLib({ dir: 'props', route: 'props', drive: 'prop', what: 'สินค้า' });
   const locFor = LOC.forRef; const locList = LOC.list; const propFor = PROP.forRef; const propRole = PROP.forRole; const propAsset = PROP.assetOf;
-  const locKeep = (uid, slug, j, f, name, group = '') => { const id = LOC.keepJob(uid, slug, j, f, name, group); if (id) touch(uid); return id; };
+  const locKeep = (uid, slug, j, f, name, group = '', angle = '') => { const id = LOC.keepJob(uid, slug, j, f, name, group, angle); if (id) touch(uid); return id; };
+  // ผลงาน ComfyUI → ท่าในคลังตัวละครอัตโนมัติ (สร้างตัวละคร/สัตว์ทีละชุดแล้วรอคิว pod)
+  const charKeep = (uid, slug, j, f, lb = {}) => {
+    const o = (j.outputs || []).find((x) => x.f === f && x.kind === 'image'); const src = o && path.join(DATA_DIR, 'comfy', 'out', j.id, o.f);
+    if (!src || !fs.existsSync(src)) return false;
+    return importPose(uid, slug, { buf: fs.readFileSync(src), ext: (path.extname(src) || '.png').toLowerCase(), src: `${j.id}/${f}`, ...lb }) === 'ok';
+  };
   // ข้อมูลสินค้า (ชื่อ ลิงก์ จุดขาย วิธีใช้ โฟลเดอร์) อยู่ในคลังพรอมต์หมวด prop · ภาพอยู่ในคลังภาพ prop/<slug>
   const LINKS = ['shopee', 'tiktok', 'lazada', 'facebook', 'google'];
   async function propItems(uid) {
@@ -616,5 +623,5 @@ export function registerDrama(app, { q, auth, wrap, log, DATA_DIR, drive }) {
 
   // มีท่าแต่เป็นแผ่นอ้างอิงทั้งหมด → ต้องทำภาพช็อตก่อนจึงทำคลิปได้
   const sheetOnly = (uid, slug) => { if (!slug || toSlug(slug) !== slug) return false; const P = meta(uid, slug).poses || []; return P.length > 0 && P.every(isSheet); };
-  return { touch, sheetOnly, poseFor, poseExact, locFor, propFor, charList, locList, importPose, locKeep, propRole, propAsset, setAssemble: (m) => { ASM.m = m; }, addSource: (fn) => EXTRA.push(fn) };
+  return { touch, sheetOnly, poseFor, poseExact, locFor, propFor, charList, locList, importPose, locKeep, charKeep, propRole, propAsset, setAssemble: (m) => { ASM.m = m; }, addSource: (fn) => EXTRA.push(fn) };
 }

@@ -451,7 +451,7 @@ const PS_LAST = {};
 const PS_GROUPS = () => { const A = !!SCV?.admin; return [
   ['make', 'ผลิต', [A && ['board', 'บอร์ดผลิต'], A && ['comfy', 'ComfyUI']]],
   ['write', 'เขียน', [['story', 'เขียนเรื่อง'], ['script', 'บทละคร']]],
-  ['lib', 'คลัง', [['char', 'ตัวละคร'], ['scene', 'ฉาก'], A && ['prop', 'สินค้า'], ['lib', 'โฟลเดอร์']]],
+  ['lib', 'คลัง', [['char', 'ตัวละคร'], ['scene', 'ฉาก'], A && ['locang', 'มุมฉาก'], A && ['prop', 'สินค้า'], ['lib', 'โฟลเดอร์']]],
   ['gen', 'สร้าง', [A && ['img', 'สร้างภาพ'], A && ['video', 'สร้างวิดีโอ'], A && ['promo', 'ตัวละครขายของ'], A && ['trend', 'คลิปเทรนด์'], A && ['avatar', 'รีวิวอวตาร']]],
 ].map(([k, l, it]) => [k, l, it.filter(Boolean)]).filter((g) => g[2].length); };
 const PS_TABS = (cur) => {
@@ -2735,7 +2735,7 @@ function igFromProp(p) {
 // ---------- 🎨 สไตล์ฉาก (ต่อฉากย่อย) + ปุ่มภาพช็อตรายบรรทัด: ทุกช็อตในฉากย่อยใช้ภาพฉากเดียวกัน (image2) + บรรทัดแสง/สีเดียวกัน ----------
 function scStyleHtml(S, B) {
   const locs = DM.locs || []; const cur = B.loc ? `${B.loc.slug}|${B.loc.id}` : '';
-  const opts = [...locs].sort((a, b) => (b.slug === B.locWant) - (a.slug === B.locWant)).flatMap((m) => m.imgs.map((im, i) => [`${m.slug}|${im.id}`, `${m.name || m.slug} · ${i + 1}${m.slug === B.locWant ? ' · แนะนำจากบท' : ''}`, im.url]));
+  const opts = [...locs].sort((a, b) => (b.slug === B.locWant) - (a.slug === B.locWant)).flatMap((m) => m.imgs.map((im, i) => [`${m.slug}|${im.id}`, `${m.name || m.slug} · ${(LOC_ANG.find((x) => x[0] === im.angle) || [])[1] || i + 1}${m.slug === B.locWant ? ' · แนะนำจากบท' : ''}`, im.url]));
   const sel = opts.find((o) => o[0] === cur);
   return `<details class="sc-style"${B.style || B.loc || B.prop ? ' open' : ''}><summary><b>🎨 สไตล์ฉาก</b> <span class="muted">ภาพฉาก + แสง/สี ใช้กับปุ่ม 🎨 ภาพช็อต ทุกบรรทัดในฉากย่อยนี้</span></summary>
     <div class="sc-st-row">${sel ? `<img src="${sel[2]}" alt="" class="sc-st-img">` : '<div class="sc-st-img empty">ไม่มีภาพฉาก</div>'}<label class="f" for="bloc" style="flex:1;min-width:0">ภาพฉาก (เป็น image2)<select id="bloc"><option value="">— ไม่ใช้ภาพฉาก —</option>${opts.map((o) => `<option value="${esc(o[0])}"${o[0] === cur ? ' selected' : ''}>${esc(o[1])}</option>`).join('')}</select></label></div>
@@ -3414,23 +3414,68 @@ function clProfileLink(slug) {
   return `<a class="cl-link" href="#prompts?tab=char&c=${encodeURIComponent(slug)}"><span><b>โปรไฟล์ตัวละคร</b><br><span class="muted">${n === 3 ? 'ครบแล้ว: ชุด · ของติดตัว · นิสัย' : `กรอกแล้ว ${n}/3 · ชุดประจำตัวจะถูกแนบในพรอมต์ภาพช็อตอัตโนมัติ`}</span></span>${ICON.chev}</a>`;
 }
 const clMain = (c) => c?.poses?.find((p) => p.id === c.main) || c?.poses?.find((p) => p.view === 'front') || c?.poses?.[0];
+// 📐 มุมฉาก: แตกภาพฉากในคลังเป็นหลายมุม (สถานที่เดิม ของตกแต่งเดิม) ให้ภาพช็อตดูเป็นพื้นที่ 3 มิติ ไม่ใช่ฉากเดียวมุมเดียว
+// Qwen Image Edit: image1 = ภาพหลักของฉาก + พรอมต์มุมกล้อง → เก็บเข้าคลังฉากอัตโนมัติพร้อมชื่อมุม (pod ปิด = รอคิว)
+const LOC_ANG = [
+  ['wide', 'มุมกว้าง', 'wide establishing view of the whole space taken from the entrance, showing the full layout, floor and ceiling'],
+  ['reverse', 'ย้อนมุม', 'reverse angle taken from the opposite side of the space, looking back toward the entrance'],
+  ['mid', 'ระดับโต๊ะ', 'medium view at seated eye level beside a table or counter, foreground furniture slightly out of focus, background in depth'],
+  ['high', 'มุมสูง', 'high angle view from an upper corner looking down across the whole space'],
+];
+const locAngPrompt = (en) => `The exact same location as image1: same architecture, decor, furniture, materials, colors and lighting. New camera position: ${en}. A real three-dimensional space with natural depth and perspective, photographed with a real 24mm lens, photorealistic, cinematic light. Empty location plate, absolutely no people anywhere, no text, no logos. Vertical 9:16.`;
+async function locAngQueue(m) {
+  const main = m.imgs.find((x) => x.id === m.main) || m.imgs.find((x) => !x.angle) || m.imgs[0]; if (!main) return 0;
+  const need = LOC_ANG.filter(([k]) => !m.imgs.some((x) => x.angle === k)); if (!need.length) return 0;
+  let n = 0;
+  for (const [k, th, en] of need) { // ทีละมุม: keep ระบุชื่อมุมของภาพที่ได้
+    const fd = new FormData(); fd.append('data', JSON.stringify({ prompts: [{ text: locAngPrompt(en), label: `${m.name || m.slug} · ${th}`.slice(0, 80), hint: 'locang' }], ratio: '9:16', count: 1, refs: [{ t: 'loc', slug: m.slug, id: main.id }], keep: { t: 'loc', slug: m.slug, name: m.name || '', angle: k } }));
+    await api('api/comfy/imagine', { method: 'POST', body: fd }); n++;
+  }
+  return n;
+}
+async function locAngView() {
+  app.innerHTML = `${topbar('Studio', 'home')}<main>${PS_TABS('locang')}${LOAD()}</main>${nav('profile')}`;
+  await dmLoad(true); const L = DM.locs || [];
+  const done = (m) => LOC_ANG.filter(([k]) => m.imgs.some((x) => x.angle === k)).length;
+  const todo = L.filter((m) => m.imgs.length && done(m) < LOC_ANG.length);
+  $('main').innerHTML = `${PS_TABS('locang')}
+    <div class="cl-head"><div><h2>📐 มุมฉาก</h2><span class="muted">${L.length} สถานที่ · ครบ ${L.length - todo.length} · ขาด ${todo.length}</span></div></div>
+    <p class="muted" style="margin:0">แต่ละสถานที่ได้ ${LOC_ANG.length} มุม (${LOC_ANG.map((a) => a[1]).join(' / ')}) จากภาพหลักเดิม ห้องเหมือนเดิมทุกมุม · เลือกมุมได้ตอนตั้งฉากของฉากย่อย · pod ปิดอยู่ก็สั่งได้ งานรอคิว</p>
+    <button type="button" class="btn" id="laall" ${todo.length ? '' : 'disabled'}>${ST_ARM === 'laall' ? `กดอีกครั้ง: สั่ง ${todo.reduce((a, m) => a + LOC_ANG.length - done(m), 0)} ภาพ` : `📐 สร้างมุมให้ทุกสถานที่ที่ยังไม่ครบ (${todo.length})`}</button>
+    <div class="la-list">${L.map((m) => { const main = m.imgs.find((x) => x.id === m.main) || m.imgs[0];
+      return `<article class="card la-row">${main ? `<img src="${main.url}" alt="" loading="lazy">` : '<span class="cl-noimg">?</span>'}
+        <div class="la-meta"><b>${esc(m.name || m.slug)}</b><span class="muted">${esc(m.slug)} · ${m.imgs.length} ภาพ</span>
+          <div class="chips">${LOC_ANG.map(([k, th]) => { const im = m.imgs.find((x) => x.angle === k); return `<span class="bd-tag${im ? ' ok' : ''}">${im ? '✓' : '·'} ${th}</span>`; }).join('')}</div>
+          ${done(m) < LOC_ANG.length && main ? `<button type="button" class="btn ghost sm" data-la="${esc(m.slug)}">สร้างมุมที่ขาด (${LOC_ANG.length - done(m)})</button>` : ''}</div></article>`; }).join('')}</div>`;
+  app.querySelectorAll('[data-la]').forEach((b) => b.onclick = async () => { const m = L.find((x) => x.slug === b.dataset.la); b.disabled = true;
+    try { const n = await locAngQueue(m); toast(`สั่ง ${n} มุมแล้ว · ได้ภาพแล้วเก็บเข้าคลังเอง`); } catch (e) { toast(e.message); b.disabled = false; } });
+  $('#laall').onclick = async (e) => { if (ST_ARM !== 'laall') { ST_ARM = 'laall'; locAngView(); setTimeout(() => { if (ST_ARM === 'laall') ST_ARM = ''; }, 6000); return; }
+    ST_ARM = ''; const b = e.currentTarget; b.disabled = true; let n = 0; const errs = [];
+    for (const m of todo) { b.textContent = `กำลังสั่ง ${m.name || m.slug}…`; try { n += await locAngQueue(m); } catch (er) { errs.push(`${m.slug}: ${er.message}`); } }
+    toast(`สั่งมุมฉากแล้ว ${n} ภาพ${errs.length ? ` · ไม่สำเร็จ ${errs.length}: ${errs[0]}` : ''} · เปิด pod แล้วงานจะรันเอง`); locAngView(); };
+}
+let CL_KIND = 'all';
 async function charLibView(q) {
   app.innerHTML = `${topbar('Studio', 'home')}<main>${PS_TABS('char')}${LOAD()}</main>${nav('profile')}`;
   await dmLoad(true);
   const slug = dmSlug(q.get('c') || '');
   if (slug) return clProfile(slug);
-  const L = Object.values(DM.chars || {}).sort((a, b) => (a.name || a.slug).localeCompare(b.name || b.slug, 'th'));
+  const ALL = Object.values(DM.chars || {}).sort((a, b) => (a.name || a.slug).localeCompare(b.name || b.slug, 'th'));
+  const isA = (c) => c.profile?.kind === 'animal'; const nA = ALL.filter(isA).length;
+  const L = ALL.filter((c) => (CL_KIND === 'animal' ? isA(c) : CL_KIND === 'person' ? !isA(c) : true));
   $('main').innerHTML = `${PS_TABS('char')}
-    <div class="cl-head"><div><h2>คลังตัวละคร</h2><span class="muted">${L.length} ตัว · ใช้ร่วมทุกเรื่อง</span></div><a class="btn ghost sm" href="#avatars?from=prompts" id="clai">สร้างภาพด้วย AI</a></div>
+    <div class="cl-head"><div><h2>คลังตัวละคร</h2><span class="muted">${ALL.length} ตัว · คน ${ALL.length - nA} · 🐾 สัตว์ ${nA} · ใช้ร่วมทุกเรื่อง</span></div><a class="btn ghost sm" href="#avatars?from=prompts" id="clai">สร้างภาพด้วย AI</a></div>
+    <div class="chips" role="group" aria-label="ประเภท">${[['all', 'ทั้งหมด'], ['person', '🧑 คน'], ['animal', '🐾 สัตว์']].map(([k, t]) => `<button type="button" class="chip" data-clk="${k}" aria-pressed="${CL_KIND === k}">${t}</button>`).join('')}</div>
     ${L.length ? `<div class="cl-grid">${L.map((c) => { const m = clMain(c), f = clFilled(c.profile);
       return `<a class="cl-card" href="#prompts?tab=char&c=${encodeURIComponent(c.slug)}">${m ? `<img src="${m.url}" alt="" loading="lazy">` : '<span class="cl-noimg" aria-hidden="true">?</span>'}
-        <span class="cl-meta"><b>${esc(c.name || c.slug)}</b><span class="muted">${c.poses.length} ท่า</span>
+        <span class="cl-meta"><b>${isA(c) ? '🐾 ' : ''}${esc(c.name || c.slug)}</b><span class="muted">${esc(c.slug)} · ${c.poses.length} ภาพ</span>
         <span class="cl-dots" aria-label="โปรไฟล์: ชุด ${f.outfit ? 'มี' : 'ยังไม่มี'} ของติดตัว ${f.props ? 'มี' : 'ยังไม่มี'} นิสัย ${f.persona ? 'มี' : 'ยังไม่มี'}"><i class="${f.outfit ? 'on' : ''}">ชุด</i><i class="${f.props ? 'on' : ''}">ของ</i><i class="${f.persona ? 'on' : ''}">นิสัย</i></span></span></a>`; }).join('')}</div>`
       : '<div class="soon card"><h2>ยังไม่มีตัวละครในคลัง</h2><p class="muted">เพิ่มตัวละครด้านล่าง หรือตั้งชื่ออังกฤษให้ตัวละครในบทละคร แล้วเพิ่มท่า</p></div>'}
     <details class="card"><summary><b>เพิ่มตัวละครใหม่</b></summary>
       <div class="grid2"><label class="f">ชื่อ<input id="clnm" type="text" maxlength="40" placeholder="เช่น คำรณ"></label>
       <label class="f">ชื่ออังกฤษ (ชื่อไฟล์)<input id="clsl" type="text" maxlength="20" placeholder="เช่น kamron" autocapitalize="off" autocomplete="off" spellcheck="false"></label></div>
       <button type="button" class="btn" id="cladd">เพิ่มตัวละคร</button></details>`;
+  app.querySelectorAll('[data-clk]').forEach((b) => b.onclick = () => { CL_KIND = b.dataset.clk; charLibView(q); });
   $('#cladd').onclick = async () => { const sl = dmSlug($('#clsl').value), nm = $('#clnm').value.trim(); if (!sl) return toast('ใส่ชื่ออังกฤษ (a-z, 0-9) ก่อน'); if (DM.chars?.[sl]) return go(`prompts?tab=char&c=${sl}`);
     try { const r = await api(`api/drama/chars/${sl}/profile`, { method: 'PUT', body: { name: nm || sl } }); DM.chars[sl] = r.char; go(`prompts?tab=char&c=${sl}`); } catch (e) { toast(e.message); } };
 }
@@ -3443,6 +3488,10 @@ function clProfile(slug) {
       <section class="cl-hero">${m ? `<img src="${m.url}" alt="">` : '<span class="cl-noimg" aria-hidden="true">?</span>'}
         <div><label class="f">ชื่อ<input id="cfnm" type="text" maxlength="40" value="${esc(c.name || '')}" placeholder="ชื่อตัวละคร"></label><span class="muted">char/${esc(slug)} · ${c.poses.length} ท่า</span></div></section>
       ${c.poses.length > 1 ? `<div class="cl-strip">${c.poses.map((p) => `<img src="${p.url}" alt="" loading="lazy"${p.id === c.main ? ' class="main"' : ''}>`).join('')}</div>` : ''}
+      <section class="card cl-sec"><h3>ประเภท</h3>
+        <div class="chips" role="group" aria-label="ประเภทตัวละคร"><button type="button" class="chip" data-cfk="person" aria-pressed="${pf.kind !== 'animal'}">🧑 คน</button><button type="button" class="chip" data-cfk="animal" aria-pressed="${pf.kind === 'animal'}">🐾 สัตว์ (ไม่พูด)</button></div>
+        ${pf.kind === 'animal' ? `<div class="grid2"><label class="f">ชนิด<input id="cfspc" type="text" maxlength="60" value="${esc(pf.species || '')}" placeholder="เช่น สุนัข แมว ช้าง"></label><label class="f">สายพันธุ์<input id="cfbrd" type="text" maxlength="60" value="${esc(pf.breed || '')}" placeholder="เช่น ไทยหลังอาน"></label></div>
+        <label class="f">ช่วงอายุ<input id="cfage" type="text" maxlength="30" value="${esc(pf.age || '')}" placeholder="เช่น ลูก / โต / แก่"></label><span class="muted">สัตว์ใช้ภาพอ้างอิงวาดภาพช็อต ไม่ทำคลิปพูด</span>` : ''}</section>
       <section class="card cl-sec"><h3>ชุดประจำตัว</h3><span class="muted">ล็อกไว้ ระบบแนบประโยคนี้ในทุกพรอมต์ภาพช็อตของตัวละครนี้ ช่วยกันเสื้อผ้าเพี้ยนข้ามช็อต</span>
         <label class="f">ภาษาไทย<textarea id="cfout" rows="2" maxlength="200" placeholder="เช่น เสื้อแขนกุดสีน้ำเงินกรมท่า ผ้าคาดเอวสีน้ำตาล กางเกงสะดอสีดำ รองเท้าแตะหนัง">${esc(pf.outfit || '')}</textarea></label>
         <label class="f">ภาษาอังกฤษ (ใช้ในพรอมต์)<textarea id="cfen" rows="2" maxlength="300" placeholder="กดแปลอัตโนมัติ หรือพิมพ์เอง">${esc(pf.outfitEn || '')}</textarea></label>
@@ -3458,6 +3507,7 @@ function clProfile(slug) {
         ${pf.voiceId && !(SCV.voices || []).some((v) => v.id === pf.voiceId) ? `<span style="font-size:13px;color:#c80">เสียงที่ตั้งไว้ (${esc(pf.voiceName || pf.voiceId)}) ไม่อยู่ในบัญชีแล้ว · เลือกใหม่</span>` : ''}
         <button type="button" class="btn ghost sm" id="cfvt">▶ ลองเสียงไทย</button></section>` : ''}
       <div class="cl-save"><button type="button" class="btn" id="cfsave">บันทึกโปรไฟล์</button></div>`;
+    app.querySelectorAll('[data-cfk]').forEach((b) => b.onclick = () => { c.name = $('#cfnm').value; Object.assign(pf, { outfit: $('#cfout').value, outfitEn: $('#cfen').value, traits: $('#cftr2').value, speech: $('#cfsp').value, goal: $('#cfgo').value }); pf.kind = b.dataset.cfk; draw(); });
     app.querySelectorAll('[data-cfp]').forEach((b) => b.onclick = () => { const k = b.dataset.cfp; const on = pf.props.includes(k);
       if (!on && pf.props.length >= 6) return toast('เลือกได้สูงสุด 6 ชิ้น'); pf.props = on ? pf.props.filter((x) => x !== k) : [...pf.props, k]; b.setAttribute('aria-pressed', String(!on)); });
     const vt = $('#cfvt'); if (vt) vt.onclick = async () => { const id = $('#cfvo').value; if (!id) return toast('เลือกเสียงก่อน'); vt.disabled = true; vt.textContent = '…';
@@ -3466,7 +3516,8 @@ function clProfile(slug) {
       b.disabled = true; b.textContent = 'กำลังแปล…'; try { $('#cfen').value = (await api('api/prompts/outfit-en', { method: 'POST', body: { text: t } })).text; } catch (er) { toast(er.message); } b.disabled = false; b.textContent = 'แปลเป็นอังกฤษ'; };
     $('#cfsave').onclick = async (e) => { const b = e.currentTarget; b.disabled = true;
       const vo = $('#cfvo'); const vbody = vo ? { voiceId: vo.value, voiceName: vo.value ? vo.selectedOptions[0].textContent.replace(/ \((โคลน|ออกแบบเอง|ค่าเริ่มต้น)\)$/, '') : '' } : {};
-      const body = { name: $('#cfnm').value.trim(), outfit: $('#cfout').value, outfitEn: $('#cfen').value, props: pf.props, traits: $('#cftr2').value, speech: $('#cfsp').value, goal: $('#cfgo').value, ...vbody };
+      const ani = pf.kind === 'animal' ? { species: $('#cfspc')?.value || '', breed: $('#cfbrd')?.value || '', age: $('#cfage')?.value || '' } : {};
+      const body = { kind: pf.kind === 'animal' ? 'animal' : 'person', ...ani, name: $('#cfnm').value.trim(), outfit: $('#cfout').value, outfitEn: $('#cfen').value, props: pf.props, traits: $('#cftr2').value, speech: $('#cfsp').value, goal: $('#cfgo').value, ...vbody };
       try { const r = await api(`api/drama/chars/${slug}/profile`, { method: 'PUT', body }); DM.chars[slug] = r.char; toast('บันทึกโปรไฟล์แล้ว'); } catch (er) { toast(er.message); } b.disabled = false; };
   };
   draw();
@@ -3488,6 +3539,7 @@ function promptsView(qs) {
   if (PS.tab === 'prop') return propView(q).catch((e) => toast(e.message));
   if (PS.tab === 'script') return (q.get('id') ? scriptEdit(q.get('id'), q.get('ep'), q.get('sc'), q.get('sub')) : scriptList()).catch((e) => toast(e.message));
   if (PS.tab === 'char' && SCV?.admin) return charLibView(q).catch((e) => toast(e.message));
+  if (PS.tab === 'locang' && SCV?.admin) return locAngView().catch((e) => toast(e.message));
   if (PS.tab === 'char') { PS_TOCHAR = true; PS.tab = 'scene'; return go('avatars?from=prompts'); }
   const r = PS.res;
   const chips = (k, opts) => `<div class="chips">${opts.map(([v, l]) => `<button type="button" class="chip" data-ps="${k}" data-v="${v}" aria-pressed="${PS[k] === v}">${l}</button>`).join('')}</div>`;

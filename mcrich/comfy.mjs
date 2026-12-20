@@ -701,8 +701,12 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
       const ratio = IMG_SIZES[b.ratio] ? b.ratio : '9:16';
       const count = Math.max(1, Math.min(4, Math.round(Number(b.count) || 1)));
       // เก็บผลเข้าคลังฉากอัตโนมัติเมื่อเสร็จ (หน้า 🎬 สร้างฉาก) → ขึ้น Drive loc/<slug>/
-      const keep = b.keep && typeof b.keep === 'object' && b.keep.t === 'loc' && /^[a-z0-9][a-z0-9-]{0,39}$/.test(String(b.keep.slug || '')) ? { t: 'loc', slug: String(b.keep.slug), name: clean(b.keep.name, 40), group: clean(b.keep.group, 30) } : null;
-      if (b.keep && !keep) return res.status(400).json({ error: 'ชื่ออังกฤษของฉากใช้ได้แค่ a-z 0-9 และ - เช่น boy-room' });
+      // keep.t 'loc' = ภาพฉาก (angle = ชื่อมุม) · 'char' = ท่าในคลังตัวละคร (view/frame/act/mood)
+      const okSlug = /^[a-z0-9][a-z0-9-]{0,39}$/.test(String(b.keep?.slug || ''));
+      const keep = !b.keep || typeof b.keep !== 'object' || !okSlug ? null
+        : b.keep.t === 'loc' ? { t: 'loc', slug: String(b.keep.slug), name: clean(b.keep.name, 40), group: clean(b.keep.group, 30), angle: clean(b.keep.angle, 30) }
+        : b.keep.t === 'char' ? { t: 'char', slug: String(b.keep.slug), name: clean(b.keep.name, 40), view: clean(b.keep.view, 10), frame: clean(b.keep.frame, 10), act: clean(b.keep.act, 20), mood: clean(b.keep.mood, 20) } : null;
+      if (b.keep && !keep) return res.status(400).json({ error: 'ชื่ออังกฤษใช้ได้แค่ a-z 0-9 และ - เช่น boy-room' });
       const lock = b.seed !== undefined && b.seed !== null && b.seed !== '' && Number.isFinite(Number(b.seed)) ? Math.max(0, Math.min(2 ** 48, Math.floor(Number(b.seed)))) : null;
       const refsIn = (Array.isArray(b.refs) ? b.refs : []).slice(0, 4);
       // ภาพอ้างอิง → ไฟล์บนเซิร์ฟเวอร์
@@ -805,7 +809,8 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
             if (j.status === 'done' && j.uid && j.ref?.itemId && j.ref?.lineId && !j.ref.kind && j.ref.chain !== 'sfx') assemble?.onClip(j.uid, j.ref.itemId, j.ref.lineId); // คลิปพูดเสร็จ → ต่อฉากย่อยเองเมื่อครบ
             if (j.ref?.kind === 'sfx' && j.uid && (j.status === 'done' || j.status === 'error')) assemble?.onClip(j.uid, j.ref.itemId, j.ref.lineId);
             if (j.ref?.kind === 'bridge' && j.uid && j.status === 'done' && j.ref.lineId) assemble?.onClip(j.uid, j.ref.itemId, j.ref.lineId); // ช็อตเชื่อมเสร็จ → ต่อคลิปฉากย่อยใหม่ // เสียงเฉพาะจุดเสร็จ/ล้ม → ต่อฉากย่อย (ล้ม = ใช้แบบไม่มีเสียงเฉพาะจุด)
-            if (j.status === 'done' && j.ref?.keep?.t === 'loc' && !j.kept) { let n = 0; for (const o of j.outputs || []) if (o.kind === 'image' && drama?.locKeep?.(j.uid, j.ref.keep.slug, j, o.f, j.ref.keep.name, j.ref.keep.group || '')) n++; j.kept = n || -1; }
+            if (j.status === 'done' && j.ref?.keep?.t === 'loc' && !j.kept) { let n = 0; for (const o of j.outputs || []) if (o.kind === 'image' && drama?.locKeep?.(j.uid, j.ref.keep.slug, j, o.f, j.ref.keep.name, j.ref.keep.group || '', j.ref.keep.angle || '')) n++; j.kept = n || -1; }
+            if (j.status === 'done' && j.ref?.keep?.t === 'char' && !j.kept) { const k = j.ref.keep; let n = 0; for (const o of j.outputs || []) if (o.kind === 'image' && drama?.charKeep?.(j.uid, k.slug, j, o.f, { name: k.name, view: k.view, frame: k.frame, act: k.act, mood: k.mood })) n++; j.kept = n || -1; }
             if (j.status === 'done' && j.ref?.chain === 'talk2' && !j.chained && !j.chainErr) { try { j.chained = (await chainTalk2(j)).id; } catch (e) { j.chainErr = clean(e.message, 200); log('comfy chain2', j.id, j.chainErr); } }
             if (j.status === 'done' && j.ref?.chain === 'talk' && !j.chained) { try { j.chained = (await chainTalk(j)).id; } catch (e) { j.chainErr = clean(e.message, 200); log('comfy chain', j.id, j.chainErr); } }
             if (j.status === 'done' && ['motion', 'nar'].includes(j.ref?.chain) && !j.chained && !j.chainErr) { try { j.chained = (j.ref.chain === 'motion' ? await chainMotion(j) : await chainNar(j)).id || '-'; } catch (e) { j.chainErr = clean(e.message, 200); log('comfy chain', j.id, j.chainErr); } }

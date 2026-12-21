@@ -12,7 +12,7 @@ import multer from 'multer';
 import { execFile } from 'node:child_process';
 import { registerHd } from './hd.mjs';
 
-const W = 720, H = 1280, FPS = 25;
+const W0 = 720, H0 = 1280, FPS = 25;
 export const MODES = { dance: 'เต้นตาม', replace: 'แทนคนในคลิป', lipsync: 'ลิปซิงก์', music: 'เต้นจากเพลง' };
 const ROLE = { dance: 'tdance', replace: 'treplace', music: 'tmusic', lipsync: 'lipsync' };
 const SC_API = () => (process.env.SC_API_URL || 'https://api.scrapecreators.com').replace(/\/+$/, '');
@@ -84,11 +84,33 @@ export const animInfo = (api) => {
 };
 export const chainInfoOf = (api) => scailInfo(api) || animInfo(api);
 // 👥 คลิปมีหลายคน: แทนเฉพาะคนที่เลือก คนอื่นอยู่เหมือนเดิม (เดิม object_indices ว่าง = ทุกคนในคลิปถูกแทน แต่ภาพอ้างอิงมีคนเดียว → คนอื่นหาย ตัวตนสลับ)
-// target '' = คนที่ตัวใหญ่สุดในภาพ · 'L1'..'L4' = คนที่ 1–4 นับจากซ้าย
-export const scailTarget = (api, target = '') => {
-  const m = /^L([1-4])$/.exec(String(target || ''));
-  for (const n of Object.values(api || {})) if (/^SCAIL2ColoredMask$/.test(n?.class_type || '')) { n.inputs.object_indices = m ? String(Number(m[1]) - 1) : '0'; n.inputs.sort_by = m ? 'left_to_right' : 'area'; }
+// target '' = คนที่โผล่ก่อนในช่วงนั้น (ตัวใหญ่สุดถ้าโผล่พร้อมกัน) · 'L1'..'L4' = คนที่ 1–4 นับจากซ้าย
+// ⚠️ ทดสอบ 21 ธ.ค.: โหนดเรียง "โผล่ก่อน" มาก่อนขนาด → คลิปมีตัดกล้อง/โคลสอัป เป้าเปลี่ยนคนได้ทุกช่วง (ช่วง 2 ไปแทนอีกคน)
+// whoEn = คำบรรยายคนที่จะแทน (อังกฤษ) → ตัวตามคน SAM3 ของคลิปต้นแบบหาเฉพาะคนนั้น 1 คน → เป้าเดิมทุกช่วง
+export const scailTarget = (api, target = '', whoEn = '') => {
+  const m = /^L([1-4])$/.exec(String(target || '')); const who = String(whoEn || '').trim();
+  for (const n of Object.values(api || {})) {
+    if (!/^SCAIL2ColoredMask$/.test(n?.class_type || '')) continue;
+    if (who) {
+      n.inputs.object_indices = '0'; n.inputs.sort_by = 'area';
+      const tr = api[n.inputs.driving_track_data?.[0]]; if (tr && typeof tr.inputs?.max_objects === 'number') tr.inputs.max_objects = 1;
+      const ce = tr && api[tr.inputs?.conditioning?.[0]]; if (ce && typeof ce.inputs?.text === 'string') ce.inputs.text = who;
+    } else { n.inputs.object_indices = m ? String(Number(m[1]) - 1) : '0'; n.inputs.sort_by = m ? 'left_to_right' : 'area'; }
+  }
   return api;
+};
+// 🖼️ คลิปต้นแบบแนวนอน → ทำแนวนอน (เดิมครอปกลางเป็น 9:16 คนขอบภาพหาย ไม่เหมือนต้นฉบับ) · สลับกว้าง/สูงของตัวย่อภาพท่า
+const srcOf = (api, ref) => (Array.isArray(ref) ? api[ref[0]] : null);
+const intOf = (api, ref) => { let n = srcOf(api, ref); for (let i = 0; n && i < 4; i++) { if (typeof n.inputs?.value === 'number') return n; n = srcOf(api, n.inputs?.['values.a'] ?? n.inputs?.a); } return null; };
+export const scailOrient = (api, landscape) => {
+  const sc = Object.values(api || {}).find((n) => /WanSCAILToVideo/i.test(n?.class_type || '')); const rz = sc && srcOf(api, sc.inputs?.pose_video);
+  if (!rz) return false;
+  const wk = Object.keys(rz.inputs).find((k) => /width$/.test(k)), hk = Object.keys(rz.inputs).find((k) => /height$/.test(k)); if (!wk || !hk) return false;
+  const w = Array.isArray(rz.inputs[wk]) ? intOf(api, rz.inputs[wk]) : null, h = Array.isArray(rz.inputs[hk]) ? intOf(api, rz.inputs[hk]) : null;
+  const wv = w ? w.inputs.value : rz.inputs[wk], hv = h ? h.inputs.value : rz.inputs[hk]; if (typeof wv !== 'number' || typeof hv !== 'number') return false;
+  if ((wv > hv) === !!landscape) return true;
+  if (w) w.inputs.value = hv; else rz.inputs[wk] = hv; if (h) h.inputs.value = wv; else rz.inputs[hk] = wv;
+  return true;
 };
 export const chunkCount = (frames, info) => (frames <= info.F ? 1 : 1 + Math.ceil((frames - info.F) / info.S));
 // workflow ของช่วงที่ k (นับจาก 1): ตัดเฟรมต้นแบบเริ่มที่ S×(k−1) · ช่วง 2 ขึ้นไปรับวิดีโอช่วงก่อนเป็น previous_frames
@@ -204,13 +226,16 @@ export function registerTrend(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
       if (!cuts.length) { const every = Math.max(1.5, Math.min(cap, Number(b.every) || 4)); for (let t = every; t < dur - 0.5; t += every) cuts.push(Math.round(t * 100) / 100); }
       const pts = [0, ...cuts, dur]; if (pts.some((t, i) => i && t - pts[i - 1] > cap + 0.05)) return res.status(400).json({ error: `ช่วงร้องของแต่ละคนยาวได้ไม่เกิน ${cap} วิ · เพิ่มจุดสลับ` });
     }
-    const id = crypto.randomBytes(6).toString('hex'); const it = { id, uid: Number(req.uid), at: Date.now(), mode, target: mode === 'replace' && /^L[1-4]$/.test(String(b.target || '')) ? String(b.target) : '', srcId: sm.id, start, end, dur, chars: slugs.map((s, i) => ({ slug: s, name: imgs[i].name0 })),
+    const whoTh = mode === 'replace' ? clean(b.who?.th, 120) : ''; const whoEn = mode === 'replace' ? clean(b.who?.en, 120).replace(/[^\w ,.'-]/g, '') : '';
+    const id = crypto.randomBytes(6).toString('hex'); const it = { id, uid: Number(req.uid), at: Date.now(), mode, target: mode === 'replace' && /^L[1-4]$/.test(String(b.target || '')) ? String(b.target) : '', who: whoEn ? { th: whoTh, en: whoEn } : null, srcId: sm.id, start, end, dur, chars: slugs.map((s, i) => ({ slug: s, name: imgs[i].name0 })),
       title: clean(b.title, 80) || `${imgs.map((x) => x.name0).join(' & ')} ${MODES[mode]}`, prompt: clean(b.prompt, 600), cuts, status: 'running', parts: [], src: sm.from };
     fs.mkdirSync(dirOf(it), { recursive: true });
     const cut = path.join(dirOf(it), 'cut.mp4'); const wav = path.join(dirOf(it), 'cut.wav');
     // เต้นตาม/แทนคน: workflow นับเป็นเฟรม → แปลงคลิปเป็น fps ของ workflow (ค่าเริ่ม 16) ให้ความยาวตรงกับที่ตัด
     await ff(['-ss', String(start), '-i', srcF(sm.id), '-t', String(dur), ...(['dance', 'replace'].includes(mode) ? ['-r', String(fpsOf(w.api))] : []), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', ...(sm.audio ? AENC : ['-an']), cut]);
     if (sm.audio) await ff(['-i', cut, '-vn', '-ac', '1', '-ar', '44100', wav]);
+    // แทนคน: คลิปต้นแบบแนวนอน → ทำ/ประกอบเป็นแนวนอนเหมือนต้นฉบับ (เดิมครอป 9:16 ตรงกลาง)
+    if (mode === 'replace') { const pc = await probe(cut).catch(() => null); it.land = !!(pc?.w && pc.w > pc.h * 1.1); }
     const txtIn = w.inputs.find((x) => x.kind === 'text' && !/neg/i.test(`${x.input} ${x.title}`));
     const values = txtIn && it.prompt ? { [txtIn.key]: it.prompt } : {};
     const send = async (img, seg, extra = {}) => {
@@ -222,6 +247,7 @@ export function registerTrend(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
         files[aIn.key] = { path: a, name: 'song.wav', as: `trend_${id}_${i}.wav`, sub: 'mcrich/trend' };
       }
       const ww = { ...w, api: fitLen(JSON.parse(JSON.stringify(w.api)), secs) };
+      if (mode === 'replace') { scailTarget(ww.api, it.target, it.who?.en); if (it.land) scailOrient(ww.api, true); }
       const j = await comfy.submitOrWait({ w: ww, values, files, talkSecs: mode === 'lipsync' ? secs : 0, ref: { kind: 'trend', trendId: id, part: i }, label: `🕺 ${it.title}${it.parts.length || extra.many ? ` · ${img.name0}` : ''}`, uid: req.uid, prefix: `mcrich/trend/${id}_${i}` });
       it.parts.push({ job: j.id, char: img.name0, seg, status: j.status === 'waiting' ? 'waiting' : 'queued', ...extra });
     };
@@ -250,7 +276,8 @@ export function registerTrend(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
     const w0 = comfy.wfGet(it.chain.wf); if (!w0) throw new Error('ไม่พบ workflow แทนคนในคลิป');
     const info = chainInfoOf(w0.api); if (!info) throw new Error('workflow นี้ไม่รองรับการต่อช่วง');
     const want = (kk) => w0.inputs.find((x) => x.kind === kk); const vIn = want('video') || want('file'), iIn = want('image');
-    const w = { ...w0, api: it.mode === 'replace' ? scailTarget(chunkApi(w0.api, info, k), it.target) : chunkApi(w0.api, info, k), inputs: [...w0.inputs, ...(k > 1 ? [{ key: 'mcprev.file', node: 'mcprev', input: 'file', kind: 'video' }] : [])] };
+    const api0 = chunkApi(w0.api, info, k); if (it.mode === 'replace') { scailTarget(api0, it.target, it.who?.en); if (it.land) scailOrient(api0, true); }
+    const w = { ...w0, api: api0, inputs: [...w0.inputs, ...(k > 1 ? [{ key: 'mcprev.file', node: 'mcprev', input: 'file', kind: 'video' }] : [])] };
     const img = it.chain.img;
     const files = { [iIn.key]: { path: img.file, name: img.name, as: img.name, sub: img.sub }, [vIn.key]: { path: path.join(dirOf(it), 'cutpad.mp4'), name: 'drive.mp4', as: `trend_${it.id}.mp4`, sub: 'mcrich/trend' } };
     if (k > 1) files['mcprev.file'] = { path: prev, name: 'prev.mp4', as: `trend_${it.id}_prev${k - 1}.mp4`, sub: 'mcrich/trend' };
@@ -280,6 +307,7 @@ export function registerTrend(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
     const it = readJ(itemF(id)); if (!it || it.status === 'done') return;
     it.status = 'making'; saveItem(it);
     const d = dirOf(it); const cut = path.join(d, 'cut.mp4'); const hasA = fs.existsSync(path.join(d, 'cut.wav'));
+    const [W, H] = it.land ? [1280, 720] : [W0, H0]; // แทนคนจากคลิปแนวนอน = ผลแนวนอน
     const fill = (dur) => `tpad=stop_mode=clone:stop_duration=${Math.ceil(dur + 1)},trim=duration=${dur.toFixed(3)},setpts=PTS-STARTPTS`;
     const vid = path.join(d, 'video.mp4');
     try {
@@ -311,7 +339,7 @@ export function registerTrend(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
   }
 
   const view = (it) => ({ id: it.id, at: it.at, mode: it.mode, modeLabel: MODES[it.mode], title: it.title, chars: it.chars, dur: it.dur, status: it.status, err: it.err || '', cuts: it.cuts, prompt: it.prompt,
-    parts: it.parts.map((p) => ({ char: p.char, seg: p.seg, status: p.status, side: p.side || '', chunk: p.chunk || 0 })), chunks: it.chain?.N || 0, out: it.out || null, hd: it.hd || null, caption: it.caption || '', tags: it.tags || [], planned: it.planned || null,
+    parts: it.parts.map((p) => ({ char: p.char, seg: p.seg, status: p.status, side: p.side || '', chunk: p.chunk || 0 })), chunks: it.chain?.N || 0, out: it.out || null, hd: it.hd || null, caption: it.caption || '', tags: it.tags || [], planned: it.planned || null, who: it.who || null, land: !!it.land, target: it.target || '',
     thumb: it.status === 'done' ? `api/trend/${it.id}/file/thumb.jpg` : `api/trend/src/${it.srcId}.jpg`, src: it.src || null });
   app.get('/api/trend', auth, admin(async (req, res) => {
     const items = fs.readdirSync(ITEMS).filter((f) => f.endsWith('.json')).map((f) => readJ(path.join(ITEMS, f))).filter((it) => it && it.uid === Number(req.uid)).sort((a, b) => b.at - a.at).slice(0, 60);

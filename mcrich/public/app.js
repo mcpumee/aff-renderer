@@ -3421,8 +3421,11 @@ function drawPromo(keep = false) {
           <button type="button" class="btn sm" data-pmplan="${it.id}">เพิ่มเข้าแผน</button></details>`}` : ''}
       ${['done', 'error'].includes(it.status) ? `<button type="button" class="linkbtn" data-pmredo="${it.id}" style="align-self:flex-start">🔄 ทำภาพหลักและคลิปใหม่ (บทเดิม)</button>` : ''}</article>`).join('') : '<p class="muted">ยังไม่มีงาน</p>';
   const y = keep ? window.scrollY : 0;
+  // หน้าวาดใหม่ทุก 10 วิ (อัปเดตสถานะงาน) → จำช่องที่กำลังพิมพ์ + ตำแหน่งเคอร์เซอร์ แล้วคืนให้ ไม่งั้นพิมพ์อยู่แล้วเด้งออก
+  const fa = document.activeElement; const fk = keep && fa && fa.id && app.contains(fa) && /^(INPUT|TEXTAREA)$/.test(fa.tagName) ? { id: fa.id, v: fa.value, a: fa.selectionStart, b: fa.selectionEnd, t: fa.scrollTop } : null;
   app.innerHTML = `${topbar('Studio', 'home')}<main>${PS_TABS('promo')}<h2>🛍️ ตัวละครขายของ</h2>${form}<h2>งานของฉัน</h2>${list}</main>${nav('profile')}`;
   if (keep) window.scrollTo(0, y);
+  if (fk) { const el = document.getElementById(fk.id); if (el) { el.value = fk.v; el.focus({ preventScroll: true }); try { el.setSelectionRange(fk.a, fk.b); } catch {} el.scrollTop = fk.t; } }
   const re = () => drawPromo(true);
   const sv = () => { const g = (id) => $(`#${id}`); if (g('pmnote')) PM.note = g('pmnote').value; if (g('pms')) PM.start = Math.max(0, Number(g('pms').value) || 0); if (g('pme')) PM.end = Number(g('pme').value) || 0; };
   app.querySelectorAll('[data-pmm]').forEach((b) => b.onclick = () => { sv(); PM.mode = b.dataset.pmm; if (PM.mode === 'replace') PM.chars = PM.chars.slice(0, 1); re(); });

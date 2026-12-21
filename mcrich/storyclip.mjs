@@ -10,6 +10,8 @@ import { audioSecs, padAudio } from './comfy.mjs';
 import { speedFile, normSpeed } from './scriptvoice.mjs';
 import { addHdSource } from './hd.mjs';
 import { elTts } from './video.mjs';
+import { addWorkSource, safeName, DRIVE_ROOT } from './works.mjs';
+import { hdFileFor } from './hd.mjs';
 
 const clean = (v, n) => String(v ?? '').replace(/[\u0000-\u0009\u000b-\u001f]/g, ' ').trim().slice(0, n);
 const num = (v, lo, hi, d) => { const n = Math.round((Number(v) || 0) * 10) / 10; return Number.isFinite(Number(v)) && v !== '' && v !== null ? Math.max(lo, Math.min(hi, n)) : d; };
@@ -64,6 +66,12 @@ export function registerStoryClip(app, { q, auth, wrap, log, DATA_DIR, drama, co
   const LOCK = new Map(); // กันเขียนทับกันในรายการเดียวกัน
   const locked = (id, fn) => { const p = (LOCK.get(id) || Promise.resolve()).then(fn, fn); LOCK.set(id, p.catch(() => {})); return p; };
   const getIt = async (uid, id) => (await q("SELECT id, title, data FROM prompt_items WHERE id=$1 AND user_id=$2 AND kind='story'", [Number(id), uid])).rows[0];
+  // 🗂️ ผลงาน: คลิปเล่าเรื่องล่าสุดของแต่ละเรื่อง → Drive ผลงาน/เล่าเรื่อง/
+  addWorkSource(async (uid) => (await q("SELECT id, title, data FROM prompt_items WHERE user_id=$1 AND kind='story'", [uid])).rows.filter((it) => it.data?.clip?.out?.f).map((it) => {
+    const O = it.data.clip.out; const f = path.join(dirOf(it.id), O.f); const nm = safeName(it.title || `เรื่อง ${it.id}`, 70); const hd = hdFileFor(f);
+    const files = [{ k: 'main', label: 'คลิป', path: f, name: `${nm}.mp4` }, ...(hd ? [{ k: 'hd', label: 'HD 1080p', path: hd, name: `${nm}_1080p.mp4`, hd: true }] : []), ...(O.srt ? [{ k: 'srt', label: 'ซับ .srt', path: path.join(dirOf(it.id), O.srt), name: `${nm}.srt` }] : [])];
+    return { key: `story:${it.id}`, type: 'story', title: it.title || `เรื่อง ${it.id}`, at: O.at, dur: O.sec, dir: `${DRIVE_ROOT}/เล่าเรื่อง`, files, page: '#prompts?tab=story' };
+  }));
   // ⬆️ HD คลิปเล่าเรื่องที่ประกอบเสร็จ
   addHdSource('sclip', async (uid, id) => { const it = await getIt(uid, id); const f = it?.data?.clip?.out?.f; return f ? { file: path.join(dirOf(it.id), f), label: `เล่าเรื่อง · ${it.title || ''}` } : null; });
   // แก้ data.clip แบบอ่าน-แก้-เขียน (ค่าล่าสุดจากฐานข้อมูลเสมอ)

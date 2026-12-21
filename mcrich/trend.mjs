@@ -11,6 +11,7 @@ import crypto from 'node:crypto';
 import multer from 'multer';
 import { execFile } from 'node:child_process';
 import { registerHd } from './hd.mjs';
+import { addWorkSource, ym, safeName, DRIVE_ROOT } from './works.mjs';
 
 const W0 = 720, H0 = 1280, FPS = 25;
 export const MODES = { dance: 'เต้นตาม', replace: 'แทนคนในคลิป', lipsync: 'ลิปซิงก์', music: 'เต้นจากเพลง' };
@@ -139,6 +140,16 @@ export function registerTrend(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
   const saveItem = (it) => writeJ(itemF(it.id), it);
   const dirOf = (it) => path.join(ROOT, it.id);
   registerHd(app, { base: 'trend', auth, admin, comfy, itemF, getItem, saveItem, dirOf, log, notify }); // ⬆️ ขยาย 1080p
+  // 🗂️ ผลงาน: คลิปเทรนด์ที่เสร็จ (ไม่มีเสียง = ไฟล์โพสต์ · มีเสียงต้นฉบับ = ไว้ดู) → Drive ผลงาน/เทรนด์/<ปี-เดือน>/
+  addWorkSource(async (uid) => fs.readdirSync(ITEMS).filter((f) => f.endsWith('.json')).map((f) => readJ(path.join(ITEMS, f))).filter((it) => it && it.uid === Number(uid) && it.status === 'done').map((it) => {
+    const d = dirOf(it); const base = safeName(it.title, 70); const files = [];
+    const hdOk = it.hd?.status === 'done';
+    for (const [n, k, label, sfx] of [['silent', 'main', 'ไม่มีเสียง (ไฟล์โพสต์)', ''], ['audio', 'audio', 'มีเสียงต้นฉบับ', '_เสียงต้นฉบับ']]) {
+      if (fs.existsSync(path.join(d, `${n}.mp4`))) files.push({ k, label, path: path.join(d, `${n}.mp4`), name: `${base}${sfx}.mp4` });
+      if (hdOk && fs.existsSync(path.join(d, `${n}_hd.mp4`))) files.push({ k: `${k}hd`, label: `${label} · HD`, path: path.join(d, `${n}_hd.mp4`), name: `${base}${sfx}_1080p.mp4`, hd: true });
+    }
+    return { key: `trend:${it.id}`, type: 'trend', title: it.title, at: it.done || it.at, dur: it.dur, dir: `${DRIVE_ROOT}/เทรนด์/${ym(it.done || it.at)}`, files, caption: [it.caption, (it.tags || []).join(' ')].filter(Boolean).join('\n'), page: '#prompts?tab=trend' };
+  }));
   const srcF = (id) => (/^[\w-]{6,30}$/.test(id || '') ? path.join(SRC, `${id}.mp4`) : null);
 
   // คลิปต้นฉบับ → mp4 มาตรฐาน (h264 · ยาวไม่เกิน 3 นาที) + ภาพปก

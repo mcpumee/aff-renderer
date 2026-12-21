@@ -627,5 +627,5 @@ export function registerDrama(app, { q, auth, wrap, log, DATA_DIR, drive }) {
 
   // มีท่าแต่เป็นแผ่นอ้างอิงทั้งหมด → ต้องทำภาพช็อตก่อนจึงทำคลิปได้
   const sheetOnly = (uid, slug) => { if (!slug || toSlug(slug) !== slug) return false; const P = meta(uid, slug).poses || []; return P.length > 0 && P.every(isSheet); };
-  return { touch, sheetOnly, poseFor, poseExact, locFor, propFor, charList, locList, importPose, locKeep, charKeep, propRole, propAsset, setAssemble: (m) => { ASM.m = m; }, addSource: (fn) => EXTRA.push(fn) };
+  return { driveState: (uid) => { const st = readJ(stFile(uid), null); return st ? { ...st, rootName: ROOT_NAME } : null; }, touch, sheetOnly, poseFor, poseExact, locFor, propFor, charList, locList, importPose, locKeep, charKeep, propRole, propAsset, setAssemble: (m) => { ASM.m = m; }, addSource: (fn) => EXTRA.push(fn) };
 }

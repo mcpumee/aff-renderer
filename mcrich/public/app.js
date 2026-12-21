@@ -450,6 +450,7 @@ function psItems(r) {
 const PS_LAST = {};
 const PS_GROUPS = () => { const A = !!SCV?.admin; return [
   ['make', 'ผลิต', [A && ['board', 'บอร์ดผลิต'], A && ['comfy', 'ComfyUI']]],
+  ['done', 'ผลงาน', [A && ['works', '🗂️ ผลงาน']]],
   ['write', 'เขียน', [['story', 'เขียนเรื่อง'], ['script', 'บทละคร']]],
   ['lib', 'คลัง', [['char', 'ตัวละคร'], ['scene', 'ฉาก'], A && ['locang', 'มุมฉาก'], A && ['prop', 'สินค้า'], ['lib', 'โฟลเดอร์']]],
   ['gen', 'สร้าง', [A && ['img', 'สร้างภาพ'], A && ['video', 'สร้างวิดีโอ'], A && ['promo', 'ตัวละครขายของ'], A && ['trend', 'คลิปเทรนด์'], A && ['avatar', 'รีวิวอวตาร']]],
@@ -757,6 +758,65 @@ function skDraw(w) {
   const bg = $('#scbgo'); if (bg) bg.onclick = () => { if (!scSure(bg, 'แตะอีกครั้ง (ใช้เครดิต)')) return; bg.disabled = true; bg.textContent = 'กำลังสร้าง…'; skAct('/bg', { text: C.bg?.text || '' }, 'สร้างเสียงพื้นหลังแล้ว'); };
   $('#scrender').onclick = () => skAct('/render', {}, 'เริ่มต่อคลิป');
 }
+// ===== 🗂️ ผลงาน: เฉพาะงานที่เสร็จแล้ว (แยกจากหน้าสร้าง/ติดตาม) · เก็บถาวร + Drive McRich-Studio/ผลงาน/<ประเภท>/ =====
+const DW = { d: null, type: '', hd: '', posted: '', q: '' };
+const dwDur = (s) => (s ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}` : '');
+async function doneWorksView() {
+  if (!SCV?.admin) { app.innerHTML = `${topbar('Studio', 'home')}<main>${PS_TABS('works')}<section class="card"><b>เฉพาะแอดมิน</b></section></main>${nav('profile')}`; return; }
+  app.innerHTML = `${topbar('Studio', 'home')}<main>${PS_TABS('works')}<section class="card"><span class="muted">กำลังรวมผลงาน…</span></section></main>${nav('profile')}`;
+  try { DW.d = await api('api/works'); } catch (e) { DW.d = { items: [], types: {}, err: e.message }; }
+  drawDoneWorks();
+}
+function dwCard(w) {
+  const main = w.files.find((f) => f.k === w.main) || w.files[0]; const u = (f, dl) => `api/works/${w.id}/file/${f.k}${dl ? '?dl=1' : ''}`;
+  const others = w.files.filter((f) => f !== main);
+  return `<article class="card" style="padding:10px;gap:6px;background:var(--s2)">
+    <div style="display:flex;gap:10px;align-items:flex-start">
+      ${main?.here ? `<a href="${u(main)}" target="_blank" rel="noopener" style="flex:0 0 96px"><img src="api/works/${w.id}/thumb" alt="" loading="lazy" style="width:96px;height:128px;object-fit:cover;border-radius:8px;background:#000"></a>` : `<div style="flex:0 0 96px;height:128px;border-radius:8px;background:var(--s1, #222);display:flex;align-items:center;justify-content:center;font-size:12px;text-align:center;padding:4px" class="muted">ไฟล์อยู่ใน Drive</div>`}
+      <div style="display:flex;flex-direction:column;gap:4px;min-width:0;flex:1">
+        <b style="font-size:14px">${esc(w.title)}</b>
+        <span style="display:flex;gap:4px;flex-wrap:wrap"><span class="bd-tag">${esc(w.typeLabel)}</span>${w.kind === 'video' ? `<span class="bd-tag">${w.hd ? '⬆️ 1080p' : 'ยังไม่ HD'}</span>` : w.hd ? '<span class="bd-tag">⬆️ HD</span>' : ''}${w.posted ? '<span class="bd-tag ok">✅ โพสต์แล้ว</span>' : ''}${w.dur ? `<span class="bd-tag">${dwDur(w.dur)}</span>` : ''}</span>
+        <span class="muted" style="font-size:12px">${new Date(w.at).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' })}</span>
+        <span class="muted" style="font-size:12px">📁 ${w.inDrive ? `<a href="${w.driveDir || '#'}" target="_blank" rel="noopener">${esc(w.drivePath)}</a> ✅` : `${esc(w.drivePath)} (กำลังขึ้น Drive…)`}</span>
+      </div>
+    </div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap">
+      ${main?.here ? `<a class="btn sm" href="${u(main, 1)}">⬇️ โหลด${main.hd ? ' HD' : ''}</a>` : main?.drive ? `<a class="btn sm" href="${main.drive}" target="_blank" rel="noopener">เปิดใน Drive</a>` : ''}
+      ${w.caption ? `<button type="button" class="btn ghost sm" data-wkcap="${w.id}">📋 คัดลอกแคปชั่น</button>` : ''}
+      <button type="button" class="btn ghost sm" data-wkpost="${w.id}">${w.posted ? '↩️ ยังไม่โพสต์' : '✅ โพสต์แล้ว'}</button>
+      <a class="btn ghost sm" href="#plan?tab=ep">📅 วางแผนโพสต์</a>
+      ${!w.hd && w.page ? `<a class="btn ghost sm" href="${esc(w.page)}">⬆️ ทำ HD (หน้างาน)</a>` : ''}
+    </div>
+    ${others.length ? `<details><summary class="muted" style="font-size:12px">ไฟล์อื่น ${others.length} ไฟล์</summary><div style="display:flex;flex-direction:column;gap:4px;margin-top:4px">${others.map((f) => `<span style="font-size:12px">${esc(f.label || f.name)} · ${f.here ? `<a href="${u(f, 1)}">⬇️ โหลด</a>` : ''}${f.drive ? ` <a href="${f.drive}" target="_blank" rel="noopener">Drive</a>` : ''}</span>`).join('')}</div></details>` : ''}
+  </article>`;
+}
+function drawDoneWorks() {
+  const d = DW.d || { items: [] }; const T = d.types || {};
+  const q = DW.q.trim().toLowerCase();
+  const list = d.items.filter((w) => (!DW.type || w.type === DW.type) && (!DW.hd || (DW.hd === 'y') === !!w.hd) && (!DW.posted || (DW.posted === 'y') === !!w.posted) && (!q || `${w.title} ${w.group}`.toLowerCase().includes(q)));
+  const cnt = (t) => d.items.filter((w) => w.type === t).length;
+  const chip = (k, v, l) => `<button type="button" class="chip" data-wkf="${k}|${v}" aria-pressed="${DW[k] === v}">${l}</button>`;
+  // ละคร: จัดกลุ่มตามเรื่อง · อื่นๆ เรียงตามวันที่
+  const groups = []; for (const w of list) { const g = w.type === 'drama' ? `🎞️ ${w.group}` : ''; let G = groups.find((x) => x.g === g); if (!G) groups.push(G = { g, items: [] }); G.items.push(w); }
+  app.innerHTML = `${topbar('Studio', 'home')}<main>${PS_TABS('works')}
+    <p class="bd-hint">เฉพาะงานที่เสร็จแล้ว · งานที่กำลังทำดูที่ ⚙️ ComfyUI / หน้าสร้าง · ทุกผลงานขึ้น Drive อัตโนมัติ${d.drive ? ` <a href="${d.drive}" target="_blank" rel="noopener">เปิดโฟลเดอร์ผลงาน</a>` : ' (เชื่อม Google Drive ที่โปรไฟล์ก่อน)'} · ไฟล์บนเซิร์ฟเวอร์เก็บ 30 วัน ใน Drive เก็บถาวร</p>
+    ${d.err ? `<section class="card"><span class="ig-warn">${esc(d.err)}</span></section>` : ''}
+    <div class="chips" style="flex-wrap:wrap">${chip('type', '', `ทั้งหมด ${d.items.length}`)}${Object.entries(T).filter(([t]) => cnt(t)).map(([t, l]) => chip('type', t, `${l} ${cnt(t)}`)).join('')}</div>
+    <div class="chips" style="flex-wrap:wrap">${chip('hd', '', 'ทุกความชัด')}${chip('hd', 'y', '⬆️ HD')}${chip('hd', 'n', 'ยังไม่ HD')}${chip('posted', '', 'ทุกสถานะ')}${chip('posted', 'n', 'ยังไม่โพสต์')}${chip('posted', 'y', 'โพสต์แล้ว')}</div>
+    <input type="search" id="wkq" value="${esc(DW.q)}" placeholder="ค้นชื่อผลงาน / ชื่อเรื่อง" style="width:100%">
+    ${list.length ? groups.map((G) => `${G.g ? `<h3 style="margin:8px 0 0;font-size:15px">${esc(G.g)}</h3>` : ''}<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:8px">${G.items.map(dwCard).join('')}</div>`).join('') : `<section class="card"><span class="muted">${d.items.length ? 'ไม่มีผลงานตามตัวกรองนี้' : 'ยังไม่มีผลงานที่เสร็จ · งานที่เสร็จจากหน้าสร้างจะขึ้นที่นี่เอง'}</span></section>`}
+  </main>${nav('profile')}`;
+  app.querySelectorAll('[data-wkf]').forEach((b) => b.onclick = () => { const [k, v] = b.dataset.wkf.split('|'); DW[k] = v; drawDoneWorks(); });
+  const qi = $('#wkq'); if (qi) qi.oninput = () => { DW.q = qi.value; clearTimeout(DW.t); DW.t = setTimeout(() => { drawDoneWorks(); const n = $('#wkq'); if (n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); } }, 300); };
+  app.querySelectorAll('[data-wkcap]').forEach((b) => b.onclick = async () => { const w = d.items.find((x) => x.id === b.dataset.wkcap); try { await navigator.clipboard.writeText(w.caption); toast('คัดลอกแคปชั่นแล้ว'); } catch { toast('คัดลอกไม่ได้'); } });
+  app.querySelectorAll('[data-wkpost]').forEach((b) => b.onclick = async () => { const w = d.items.find((x) => x.id === b.dataset.wkpost); try { const x = await api(`api/works/${w.id}/posted`, { method: 'POST', body: { posted: !w.posted } }); w.posted = x.posted; drawDoneWorks(); } catch (e) { toast(e.message); } });
+}
+// 🗂️ เก็บภาพจากคิว/หน้าสร้างภาพเป็นผลงาน
+const wpinHtml = (j, o) => (o.kind === 'image' && j.status === 'done' ? `<button type="button" class="btn ghost sm" data-wpin="${j.id}|${esc(o.f)}">🗂️ เก็บเป็นผลงาน</button>` : '');
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest?.('[data-wpin]'); if (!b) return; const [job, f] = b.dataset.wpin.split('|'); b.disabled = true;
+  try { await api('api/works/pin', { method: 'POST', body: { job, f } }); b.textContent = '✅ อยู่ในผลงานแล้ว'; toast('เก็บเป็นผลงานแล้ว · ดูที่ 🗂️ ผลงาน (ขึ้น Drive อัตโนมัติ)'); } catch (x) { b.disabled = false; toast(x.message); }
+});
 // ===== 🎬 สร้างวิดีโอ: ทางเข้าเดียวของงานวิดีโอทุกแบบ + คิวงาน (สั่งไว้ตอน pod ปิด → เปิด pod แล้วรันทีเดียว) =====
 const VH_OPTS = [
   ['promo', '🛍️ ตัวละครคู่สินค้า', 'ตัวละครพูดรีวิว / เต้นกับสินค้า / แทนคนในคลิปรีวิว · ได้คลิป 9:16 พร้อมซับ ป้ายชื่อสินค้า ราคา'],
@@ -2451,7 +2511,7 @@ document.addEventListener('click', async (e) => {
   } catch (x) { b.disabled = false; b.textContent = '⬆️ ทำ HD 1080p'; toast(x.message); }
 });
 function cfMedia(j, poseBtn) {
-  return (j.outputs || []).map((o) => `<div style="display:flex;flex-direction:column;gap:4px">${o.kind === 'video' ? (/\.gif$/i.test(o.f) ? `<img src="${cfOut(j, o)}" alt="" style="width:100%;border-radius:10px">` : `<video controls playsinline preload="metadata" src="${cfOut(j, o)}" style="width:100%;border-radius:10px;background:#000"></video>`) : o.kind === 'audio' ? `<audio controls preload="none" src="${cfOut(j, o)}" style="width:100%"></audio>` : `<img src="${cfOut(j, o)}" alt="" style="width:100%;border-radius:10px">`}<a class="btn ghost sm" href="${cfOut(j, o)}?dl=1" download="${esc(o.dl || o.src || o.f)}" style="text-decoration:none">⬇️ ดาวน์โหลด ${esc(o.dl || o.src || o.f)}</a>${jhdHtml(j, o)}${poseBtn && o.kind === 'image' ? (DM.add?.where === `job:${j.id}|${o.f}` ? dmForm(DM.add) : `<button type="button" class="btn ghost sm" data-cfpose="${j.id}|${o.f}">🧍 ตั้งเป็นท่าตัวละคร</button>`) : ''}</div>`).join('');
+  return (j.outputs || []).map((o) => `<div style="display:flex;flex-direction:column;gap:4px">${o.kind === 'video' ? (/\.gif$/i.test(o.f) ? `<img src="${cfOut(j, o)}" alt="" style="width:100%;border-radius:10px">` : `<video controls playsinline preload="metadata" src="${cfOut(j, o)}" style="width:100%;border-radius:10px;background:#000"></video>`) : o.kind === 'audio' ? `<audio controls preload="none" src="${cfOut(j, o)}" style="width:100%"></audio>` : `<img src="${cfOut(j, o)}" alt="" style="width:100%;border-radius:10px">`}<a class="btn ghost sm" href="${cfOut(j, o)}?dl=1" download="${esc(o.dl || o.src || o.f)}" style="text-decoration:none">⬇️ ดาวน์โหลด ${esc(o.dl || o.src || o.f)}</a>${jhdHtml(j, o)}${wpinHtml(j, o)}${poseBtn && o.kind === 'image' ? (DM.add?.where === `job:${j.id}|${o.f}` ? dmForm(DM.add) : `<button type="button" class="btn ghost sm" data-cfpose="${j.id}|${o.f}">🧍 ตั้งเป็นท่าตัวละคร</button>`) : ''}</div>`).join('');
 }
 async function comfyView() {
   await scVoiceInit(); DM.add = null; await dmLoad(true);
@@ -3020,7 +3080,7 @@ function igJobsHtml() {
   return IG.jobs.slice(0, 12).map((j) => { const [st, tone] = IG_ST[j.status] || [j.status, 'warn'];
     return `<div class="ig-job"><div class="row between" style="gap:8px"><b style="font-size:14px">${esc(j.label)}</b><span class="ig-pill ${tone}">${st}${j.status === 'queued' && j.queue ? ` #${j.queue}` : ''}</span></div>
       ${j.error ? `<span style="font-size:13px;color:var(--bad)">⚠️ ${esc(j.error)}</span>` : ''}
-      ${j.outputs.length ? `<div class="ig-out">${j.outputs.filter((o) => o.kind === 'image').map((o) => `<div class="ig-img"><a href="api/comfy/out/${j.id}/${o.f}" target="_blank" rel="noopener"><img src="api/comfy/out/${j.id}/${o.f}" alt="ผลงาน" loading="lazy"></a><button type="button" class="btn ghost sm" data-keep="${j.id}|${o.f}">⭐ เก็บเข้าคลัง</button><button type="button" class="btn ghost sm" data-pose="${j.id}|${o.f}">ทำท่าใหม่</button>${jhdHtml(j, o)}</div>`).join('')}</div>` : ''}
+      ${j.outputs.length ? `<div class="ig-out">${j.outputs.filter((o) => o.kind === 'image').map((o) => `<div class="ig-img"><a href="api/comfy/out/${j.id}/${o.f}" target="_blank" rel="noopener"><img src="api/comfy/out/${j.id}/${o.f}" alt="ผลงาน" loading="lazy"></a><button type="button" class="btn ghost sm" data-keep="${j.id}|${o.f}">⭐ เก็บเข้าคลัง</button><button type="button" class="btn ghost sm" data-pose="${j.id}|${o.f}">ทำท่าใหม่</button>${jhdHtml(j, o)}${wpinHtml(j, o)}</div>`).join('')}</div>` : ''}
       <details><summary class="muted">พรอมต์ที่ส่ง${j.ref?.refs?.length ? ` · อ้างอิง ${j.ref.refs.length} ภาพ` : ''} · ${esc(j.ref?.ratio || '')}${j.ref?.seed !== undefined ? ` · seed ${j.ref.seed}` : ''}</summary><pre class="ig-pre">${esc(j.ref?.prompt || '')}</pre><div class="row" style="gap:6px;flex-wrap:wrap"><button type="button" class="btn ghost sm" data-reuse="${j.id}">↻ ใช้พรอมต์นี้อีกครั้ง</button>${j.ref?.seed !== undefined ? `<button type="button" class="btn ghost sm" data-useseed="${j.ref.seed}">🔒 ใช้ seed นี้</button>` : ''}</div></details></div>`; }).join('');
 }
 function drawImg() {
@@ -3762,6 +3822,7 @@ function promptsView(qs) {
   if (PS.tab === 'comfy') return comfyView().catch((e) => toast(e.message));
   if (PS.tab === 'img') return imgView().catch((e) => toast(e.message));
   if (PS.tab === 'video') return videoHub().catch((e) => toast(e.message));
+  if (PS.tab === 'works') return doneWorksView().catch((e) => toast(e.message));
   if (PS.tab === 'avatar') return avrView().catch((e) => toast(e.message));
   if (PS.tab === 'trend') return trendView().catch((e) => toast(e.message));
   if (PS.tab === 'promo') return promoView().catch((e) => toast(e.message));

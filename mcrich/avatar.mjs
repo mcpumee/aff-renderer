@@ -15,6 +15,8 @@ import { qwenGraph } from './comfy.mjs';
 import { srtOf } from './assemble.mjs';
 import { addHdSource } from './hd.mjs';
 import { toSlug } from './drama.mjs';
+import { addWorkSource, safeName, DRIVE_ROOT } from './works.mjs';
+import { hdFileFor } from './hd.mjs';
 
 export const FPS = 16;                                   // Wan 2.2 Animate
 export const CHUNK = Math.max(17, Math.min(161, Number(process.env.AVR_CHUNK_FRAMES) || 77));
@@ -94,6 +96,12 @@ export function registerAvatarReview(app, { q, auth, wrap, log, DATA_DIR, comfy,
   const dirOf = (id) => path.join(ROOT, id);
   const metaF = (id) => path.join(dirOf(id), 'meta.json');
   const get = (id) => (/^[a-f0-9]{10}$/.test(id || '') ? readJ(metaF(id)) : null);
+  // 🗂️ ผลงาน: คลิปรีวิวอวตารที่ต่อเสร็จ → Drive ผลงาน/รีวิว/
+  addWorkSource(async (uid) => list().filter((m) => Number(m.uid) === Number(uid) && m.final).map((m) => {
+    const f = path.join(dirOf(m.id), 'final.mp4'); const nm = safeName(m.slug || m.id, 60); const hd = hdFileFor(f);
+    const files = [{ k: 'main', label: 'คลิป', path: f, name: `${nm}.mp4` }, ...(hd ? [{ k: 'hd', label: 'HD 1080p', path: hd, name: `${nm}_1080p.mp4`, hd: true }] : []), ...(m.final.srt ? [{ k: 'srt', label: 'ซับ .srt', path: path.join(dirOf(m.id), 'final.srt'), name: `${nm}.srt` }] : [])];
+    return { key: `review:${m.id}`, type: 'review', title: `รีวิว · ${m.slug || m.id}`, at: m.final.at || m.at, dur: m.final.sec, dir: `${DRIVE_ROOT}/รีวิว`, files, page: '#prompts?tab=avatar' };
+  }));
   // ⬆️ HD คลิปรีวิวอวตารที่เสร็จ
   addHdSource('avr', async (_uid, id) => { const m = get(id); return m ? { file: path.join(dirOf(m.id), 'final.mp4'), label: `รีวิวอวตาร · ${m.slug || m.id}` } : null; });
   const save = (m) => writeJ(metaF(m.id), m);

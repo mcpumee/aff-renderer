@@ -13,6 +13,7 @@ import { registerHd } from './hd.mjs';
 import { elTts, geminiJson } from './video.mjs';
 import { qwenGraph } from './comfy.mjs';
 import { fpsOf, fitLen, capOf } from './trend.mjs';
+import { addWorkSource, ym, safeName, DRIVE_ROOT } from './works.mjs';
 
 const W = 720, H = 1280, FPS = 25, SEG_MAX = 13, GAP = 0.18, TAIL = 0.5;
 export const MODES = { talk: 'พูดรีวิวหน้ากล้อง', dance: 'เต้นกับสินค้า', replace: 'แทนคนในคลิป' };
@@ -76,6 +77,15 @@ export function registerPromo(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
   const saveItem = (it) => writeJ(itemF(it.id), it);
   const dirOf = (it) => path.join(ROOT, it.id);
   registerHd(app, { base: 'promo', auth, admin, comfy, itemF, getItem, saveItem, dirOf, log, notify }); // ⬆️ ขยาย 1080p
+  // 🗂️ ผลงาน: คลิปขายของที่เสร็จ (มี HD = ใช้ HD) → Drive ผลงาน/ขายของ/<ปี-เดือน>/
+  addWorkSource(async (uid) => fs.readdirSync(ITEMS).filter((f) => f.endsWith('.json')).map((f) => readJ(path.join(ITEMS, f))).filter((it) => it && it.uid === Number(uid) && it.status === 'done').map((it) => {
+    const d = dirOf(it); const base = safeName(`${it.prop?.title || it.title}_${(it.chars || []).map((c) => c.name).join('-')}`, 70);
+    const main = ['final', 'audio', 'silent'].find((n) => fs.existsSync(path.join(d, `${n}.mp4`)));
+    const files = main ? [{ k: 'main', label: 'คลิป', path: path.join(d, `${main}.mp4`), name: `${base}.mp4` }] : [];
+    if (main && it.hd?.status === 'done' && fs.existsSync(path.join(d, `${main}_hd.mp4`))) files.push({ k: 'hd', label: 'HD 1080p', path: path.join(d, `${main}_hd.mp4`), name: `${base}_1080p.mp4`, hd: true });
+    return { key: `promo:${it.id}`, type: 'promo', title: `${(it.chars || []).map((c) => c.name).join(' & ')} · ${it.prop?.title || it.title}`, at: it.done || it.at, dur: it.dur, dir: `${DRIVE_ROOT}/ขายของ/${ym(it.done || it.at)}`,
+      files, caption: [it.caption, (it.tags || []).join(' ')].filter(Boolean).join('\n'), page: '#prompts?tab=promo' };
+  }));
   const fail = (it, msg) => { it.status = 'error'; it.err = clean(msg, 300); saveItem(it); notify?.(it.uid, `❌ ตัวละครขายของไม่สำเร็จ: ${it.title}\n${it.err}${link ? `\n${link}` : ''}`).catch(() => {}); };
 
   // ภาพตัวละคร: พูด = ภาพต้นแบบ/หน้าตรง · เต้น/แทนคน = ภาพเต็มตัวก่อน

@@ -10,6 +10,7 @@ import { execFile } from 'node:child_process';
 import { storyCode, seasonNo, p2, castSlug } from './drama.mjs';
 import { speedFile, lineSpeed } from './scriptvoice.mjs';
 import { addHdSource, hdFileFor, hdState, fileVer } from './hd.mjs';
+import { addWorkSource, safeName, DRIVE_ROOT } from './works.mjs';
 
 export const W = 720, H = 1280, FPS = 25, FADE = 0.15;
 export const AMB_LV = { low: -34, mid: -30, high: -26 }; // ความดังเสียงบรรยากาศ (LUFS) · เสียงพูดอยู่ที่ -16
@@ -323,5 +324,21 @@ export function registerAssemble(app, { q, auth, wrap, log, DATA_DIR, drama, not
 
   // ไฟล์ที่ต่อแล้ว (ให้ Drive ซิงก์)
   const fileFor = (itemId, key) => { const m = readJ(metaF(itemId, key), null); const f = path.join(dirOf(itemId), `${key}.mp4`); return m?.status === 'done' && fs.existsSync(f) ? { m, mp4: f, srt: path.join(dirOf(itemId), `${key}.srt`) } : null; };
+  // 🗂️ ผลงาน: คลิปทั้ง EP ที่ต่อแล้ว (ทั้งหมด / เฉพาะฉากที่ผ่าน) → Drive ผลงาน/ละคร/<เรื่อง>/EPxx/ · EP 1080p (ฉากย่อย HD ครบ) ตั้งชื่อ _1080p
+  addWorkSource(async (uid) => {
+    const out = []; const rows = (await q("SELECT id, title, data FROM prompt_items WHERE user_id=$1 AND kind='script' ORDER BY id", [uid])).rows;
+    for (const it of rows) {
+      const D = it.data || {}; const code = storyCode(D); const base0 = code ? `${code}-s${p2(seasonNo(D))}` : safeName(it.title, 30);
+      for (const [ei, E] of (D.eps || []).entries()) for (const ok of [false, true]) {
+        const key = `ep-${E.id}${ok ? '-ok' : ''}`; const ff = fileFor(it.id, key); if (!ff) continue;
+        const nm = `${base0}e${p2(ei + 1)}-${ok ? 'passed' : 'full'}${ff.m.hd ? '_1080p' : ''}`;
+        const files = [{ k: 'main', label: ff.m.hd ? 'คลิป EP 1080p' : 'คลิป EP 720p', path: ff.mp4, name: `${nm}.mp4`, hd: !!ff.m.hd }];
+        if (fs.existsSync(ff.srt)) files.push({ k: 'srt', label: 'ซับ .srt', path: ff.srt, name: `${nm}.srt` });
+        out.push({ key: `drama:${it.id}:${key}`, type: 'drama', title: `${it.title} · EP ${ei + 1}${E.title ? ` ${E.title}` : ''}${ok ? ' (เฉพาะฉากที่ผ่าน)' : ''}`, group: it.title, at: ff.m.at, dur: ff.m.dur,
+          dir: `${DRIVE_ROOT}/ละคร/${safeName(it.title, 60)}/EP${p2(ei + 1)}`, files, page: '#prompts?tab=board' });
+      }
+    }
+    return out;
+  });
   return { enqueue, onClip, buildSub, buildEp, fileFor, ROOT };
 }

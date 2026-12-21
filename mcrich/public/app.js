@@ -3461,13 +3461,20 @@ const LOC_ANG = [
   ['high', 'มุมสูง', 'high angle view from an upper corner looking down across the whole space'],
 ];
 // ย้อนมุม: ใช้ "สไตล์เดียวกัน" แทน "ตรงเป๊ะ" ไม่งั้น AI กลับซ้ายขวาภาพเดิมแทนการหันกล้อง (ทดสอบ 20 ธ.ค.: v3 เห็นประตู/หน้าต่างฝั่งตรงข้ามจริง)
-const locAngPrompt = (en, k) => `${k === 'reverse' ? 'Same location as image1: same architecture style, furniture style, materials, colors and lighting.' : 'The exact same location as image1: same architecture, decor, furniture, materials, colors and lighting.'} New camera position: ${en}. A real three-dimensional space with natural depth and perspective, photographed with a real 24mm lens, photorealistic, cinematic light. Empty location plate, absolutely no people anywhere, no text, no logos. Vertical 9:16.`;
+// ฉากกลางแจ้ง (สวน ตลาด ถนน ชายหาด ฯลฯ): ย้อนมุมแบบในอาคาร ("หันหลังให้ผนัง") ทำให้ AI สร้างเป็นห้อง → ใช้พรอมต์หันกล้อง 180° ใต้ท้องฟ้าแทน
+// ทายจากรหัส/ชื่อฉาก (ทดสอบ 20 ธ.ค.: สวนสาธารณะ/ตลาดนัดกลางคืน ออกมาเป็นห้องในอาคาร)
+const LOC_OUT = /beach|garden|bus-stop|camp|market|-front|park|street|field|rooftop|farm|yard|alley|soi-|temple|ชายหาด|ริมทาง|ริมถนน|ลาน|ตลาด|^หน้า|สวน|ถนน|ทุ่ง|รูฟท็อป|สนาม|ซอย|วัด|ป่า|ทะเล|แม่น้ำ|ภูเขา/i;
+const locIsOut = (m) => LOC_OUT.test(m?.slug || '') || LOC_OUT.test(m?.name || '');
+const LOC_REV_OUT = 'the camera stays at the same spot but turns around 180 degrees and looks in the opposite direction from image1. The picture shows the part of this outdoor place that was behind the original camera: the other side of the path or street, the open sky, trees, buildings or scenery on the opposite side, in the same style. It is still outdoors under the open sky, with the same weather, season and time of day. This is NOT an indoor room: no walls, no ceiling, no roof overhead (unless image1 itself shows a roof). The main subject in the background of image1 is now behind the camera and must not appear';
+const locAngPrompt = (en, k, out = false) => k === 'reverse' && out
+  ? `Same outdoor place as image1: same kind of surroundings, ground, plants, building style, weather, time of day and lighting. New camera position: ${LOC_REV_OUT}. A real three-dimensional outdoor space with natural depth and perspective, photographed with a real 24mm lens, photorealistic, cinematic light. Empty location plate, absolutely no people anywhere, no text, no logos. Vertical 9:16.`
+  : `${k === 'reverse' ? 'Same location as image1: same architecture style, furniture style, materials, colors and lighting.' : 'The exact same location as image1: same architecture, decor, furniture, materials, colors and lighting.'} New camera position: ${en}. A real three-dimensional space with natural depth and perspective, photographed with a real 24mm lens, photorealistic, cinematic light. Empty location plate, absolutely no people anywhere, no text, no logos. Vertical 9:16.`;
 async function locAngQueue(m) {
   const main = m.imgs.find((x) => x.id === m.main) || m.imgs.find((x) => !x.angle) || m.imgs[0]; if (!main) return 0;
   const need = LOC_ANG.filter(([k]) => !m.imgs.some((x) => x.angle === k)); if (!need.length) return 0;
   let n = 0;
   for (const [k, th, en] of need) { // ทีละมุม: keep ระบุชื่อมุมของภาพที่ได้
-    const fd = new FormData(); fd.append('data', JSON.stringify({ prompts: [{ text: locAngPrompt(en, k), label: `${m.name || m.slug} · ${th}`.slice(0, 80), hint: 'locang' }], ratio: '9:16', count: 1, refs: [{ t: 'loc', slug: m.slug, id: main.id }], keep: { t: 'loc', slug: m.slug, name: m.name || '', angle: k } }));
+    const fd = new FormData(); fd.append('data', JSON.stringify({ prompts: [{ text: locAngPrompt(en, k, locIsOut(m)), label: `${m.name || m.slug} · ${th}`.slice(0, 80), hint: 'locang' }], ratio: '9:16', count: 1, refs: [{ t: 'loc', slug: m.slug, id: main.id }], keep: { t: 'loc', slug: m.slug, name: m.name || '', angle: k } }));
     await api('api/comfy/imagine', { method: 'POST', body: fd }); n++;
   }
   return n;

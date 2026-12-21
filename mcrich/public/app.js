@@ -3371,7 +3371,14 @@ const pmParse = (t, names) => { let w = 0; return String(t || '').split('\n').ma
 const pmTextHtml = (t, talk, k) => `<label class="f">ป้ายบนคลิป<input type="text" maxlength="40" data-${k}="tag" value="${esc(t?.tag || '')}" placeholder="เช่น แก้วคริสตัล ฿199"></label>
       <label class="f">ข้อความ 3 วิท้ายคลิป<input type="text" maxlength="60" data-${k}="cta" value="${esc(t?.cta || '')}" placeholder="เช่น กดตะกร้าเลย"></label>
       ${talk ? `<label class="row" style="gap:8px;font-size:14px;align-items:center"><input type="checkbox" data-${k}="sub" ${t?.sub ? 'checked' : ''}> ซับจากเสียงพูด</label>` : ''}`;
-let PM = { text: { tag: '', cta: '', sub: false }, look: { th: '', en: '' }, move: { th: '', en: '' }, asis: false, added: [], setup: null, items: [], props: [], mode: 'talk', chars: [], picks: [], loc: '', len: 30, tone: 'fun', note: '', voices: {}, src: null, start: 0, end: 0, busy: false, pf: '', poll: 0 };
+// 🎨 ปรับแต่งตัวละครที่เลือก: ชุด / อารมณ์ / ท่าทาง (ไทย) → AI แปลอังกฤษ (แปลอย่างเดียว) → แก้อังกฤษเองได้ → ส่งตามนั้น
+const PM_CUST = [['wear', 'ชุด / เสื้อผ้า', 'เช่น เดรสสีแดงเกาะอก รองเท้าส้นสูง'], ['mood', 'อารมณ์ / สีหน้า', 'เช่น ยิ้มขี้เล่น ตาเป็นประกาย'], ['pose', 'ท่าทาง', 'เช่น เอียงตัว มือเท้าเอว ยกแก้วข้างแก้ม']];
+const pmCustHtml = (slug, name) => { const c = PM.cust[slug] || {}; const n = PM_CUST.filter(([k]) => c[k]?.en).length;
+  return `<details class="card" data-pmcd="${esc(slug)}" style="padding:10px;background:var(--s2)"${PM.custOpen?.[slug] ? ' open' : ''}><summary><b>🎨 ปรับแต่ง ${esc(name)}</b>${n ? ` <span class="bd-tag ok">ตั้งแล้ว ${n}</span>` : ' <span class="muted" style="font-size:12px">ชุด · อารมณ์ · ท่าทาง (ไม่บังคับ)</span>'}</summary>
+    ${PM_CUST.map(([k, l, ph]) => `<div style="display:flex;flex-direction:column;gap:4px;margin-top:8px"><label class="f">${l} (ไทย)<input type="text" maxlength="200" data-pmcth="${esc(slug)}|${k}" value="${esc(c[k]?.th || '')}" placeholder="${ph}"></label>
+      <label class="f" style="font-size:12px">อังกฤษ · ส่งตรงไป ComfyUI (แก้เองได้ ไม่ผ่าน AI อีก)<textarea rows="2" maxlength="400" data-pmcen="${esc(slug)}|${k}">${esc(c[k]?.en || '')}</textarea></label></div>`).join('')}
+    <button type="button" class="btn dark sm" data-pmctr="${esc(slug)}" style="margin-top:8px">แปลไทย → EN</button></details>`; };
+let PM = { cust: {}, text: { tag: '', cta: '', sub: false }, look: { th: '', en: '' }, move: { th: '', en: '' }, asis: false, added: [], setup: null, items: [], props: [], mode: 'talk', chars: [], picks: [], loc: '', len: 30, tone: 'fun', note: '', voices: {}, src: null, start: 0, end: 0, busy: false, pf: '', poll: 0 };
 const PM_ST = { writing: 'เขียนบท/ทำเสียง', keys: 'ทำภาพหลัก', clips: 'ทำคลิป', making: 'ประกอบคลิป', done: 'พร้อมโพสต์', error: 'ไม่สำเร็จ' };
 const PM_HINT = { talk: 'AI เขียนบทรีวิวจากข้อมูลสินค้า → เสียงประจำตัวละคร → ภาพตัวละครถือสินค้าในฉาก → คลิปพูดหน้ากล้อง · 2 ตัว = คุยกัน ตัดสลับคนพูด', dance: 'ภาพตัวละครเต็มตัวถือสินค้าในฉาก + คลิปเต้นต้นแบบ → ตัวละครเต้นตามพร้อมสินค้า · 2 ตัว = ซ้าย-ขวา', replace: 'ภาพตัวละครถือสินค้า + คลิปต้นแบบ (คลิปรีวิวที่ถ่ายเอง/คลิปเทรนด์) → เปลี่ยนคนในคลิปเป็นตัวละคร ฉากหลังเดิม · ทีละ 1 ตัว' };
 async function promoView() {
@@ -3406,6 +3413,7 @@ function drawPromo(keep = false) {
     <section class="card" style="gap:10px"><b>2) ตัวละคร (เลือก ${maxC === 1 ? '1 ตัว' : '1–2 ตัว'})</b>
       ${S.chars.length ? `<div class="tr-chars">${S.chars.map((c) => `<button type="button" class="tr-ch" data-pmc="${c.slug}" aria-pressed="${PM.chars.includes(c.slug)}"><img src="${c.img}" alt="" loading="lazy"><span>${esc(c.name)}</span>${talk ? (c.voice ? '<small>🎙️ มีเสียง</small>' : '<small>ยังไม่มีเสียง</small>') : (c.full ? '' : '<small>ไม่มีภาพเต็มตัว</small>')}</button>`).join('')}</div>` : '<span class="muted">ยังไม่มีตัวละครในคลัง</span>'}
       ${noVoice.map((c) => `<label class="f">เสียงของ ${esc(c.name)}<select data-pmv="${c.slug}"><option value="">— เลือกเสียง —</option>${scVoiceList(PM.voices[c.slug]).map((v) => `<option value="${v.id}"${PM.voices[c.slug] === v.id ? ' selected' : ''}>${esc(scVName(v))}</option>`).join('')}</select></label>`).join('')}
+      ${PM.chars.map((slug) => pmCustHtml(slug, S.chars.find((c) => c.slug === slug)?.name || slug)).join('')}
       ${talk && PM.chars.length === 2 ? '<span class="muted" style="font-size:12px">ตัวแรกที่เลือกพูดเปิดก่อน</span>' : ''}</section>
     <section class="card" style="gap:10px"><b>3) สินค้า <span class="muted" style="font-weight:400;font-size:13px">เลือกได้หลายตัว = 1 คลิปต่อสินค้า (สั่งทิ้งไว้ได้)</span></b>
       ${folders.length > 1 ? `<div class="chips"><button type="button" class="chip" data-pmf="" aria-pressed="${!PM.pf}">ทั้งหมด</button>${folders.map((f) => `<button type="button" class="chip" data-pmf="${esc(f)}" aria-pressed="${PM.pf === f}">📁 ${esc(f)}</button>`).join('')}</div>` : ''}
@@ -3481,6 +3489,14 @@ function drawPromo(keep = false) {
   app.querySelectorAll('[data-pmt]').forEach((b) => b.onclick = () => { sv(); PM.tone = b.dataset.pmt; re(); });
   // 🎬 แก้ไทยเอง = ล้างอังกฤษเดิม (เซิร์ฟเวอร์แปลจากไทยใหม่ แปลอย่างเดียว)
   app.querySelectorAll('[data-pmx]').forEach((x) => { const k = x.dataset.pmx; x[k === 'sub' ? 'onchange' : 'oninput'] = () => { PM.text = { ...PM.text, [k]: k === 'sub' ? x.checked : x.value }; }; });
+  app.querySelectorAll('[data-pmcd]').forEach((d) => d.ontoggle = () => { PM.custOpen = { ...(PM.custOpen || {}), [d.dataset.pmcd]: d.open }; });
+  const cSet = (slug, k, v) => { PM.cust = { ...PM.cust, [slug]: { ...(PM.cust[slug] || {}), [k]: { ...(PM.cust[slug]?.[k] || {}), ...v } } }; };
+  app.querySelectorAll('[data-pmcth]').forEach((x) => x.oninput = () => { const [slug, k] = x.dataset.pmcth.split('|'); cSet(slug, k, { th: x.value }); });
+  app.querySelectorAll('[data-pmcen]').forEach((x) => x.oninput = () => { const [slug, k] = x.dataset.pmcen.split('|'); cSet(slug, k, { en: x.value }); });
+  app.querySelectorAll('[data-pmctr]').forEach((b) => b.onclick = async () => { const slug = b.dataset.pmctr; const c = PM.cust[slug] || {}; const todo = PM_CUST.filter(([k]) => (c[k]?.th || '').trim());
+    if (!todo.length) return toast('พิมพ์ภาษาไทยอย่างน้อย 1 ช่องก่อน'); b.disabled = true; b.textContent = 'กำลังแปล…';
+    try { const r = await Promise.all(todo.map(([k]) => api('api/prompts/direct-en', { method: 'POST', body: { text: c[k].th.trim(), who: [] } }).then((x) => [k, x.text]))); for (const [k, en] of r) cSet(slug, k, { en }); toast('แปลแล้ว · แก้อังกฤษต่อได้'); } catch (e) { toast(e.message); }
+    re(); });
   const lk0 = $('#pmlook'); if (lk0) lk0.oninput = () => { PM.look = { th: lk0.value, en: '' }; };
   const mv0 = $('#pmmove'); if (mv0) mv0.oninput = () => { PM.move = { th: mv0.value, en: '' }; };
   const dr = $('#pmdir'); if (dr) dr.onclick = async () => { sv(); if (!PM.picks.length) return toast('เลือกสินค้าก่อน'); PM.busy = 'dir'; re();
@@ -3503,7 +3519,7 @@ function drawPromo(keep = false) {
   const sc = $('#pmsclr'); if (sc) sc.onclick = () => { PM.src = null; re(); };
   const go1 = $('#pmgo'); if (go1) go1.onclick = async () => { sv(); PM.busy = 'go'; re(); let ok = 0; const errs = [];
     for (const slug of PM.picks) {
-      try { const x = await api('api/promo', { method: 'POST', body: { mode: PM.mode, chars: PM.chars, prop: slug, loc: PM.loc, len: PM.len, tone: PM.tone, note: PM.asis ? '' : PM.note.slice(0, 300), text: PM.text, look: PM.look, move: PM.move, script: PM.asis && PM.mode === 'talk' ? pmParse(PM.note, PM.chars.map((c) => S.chars.find((x) => x.slug === c)?.name || c)) : [], voices: PM.voices, srcId: PM.src?.id, start: PM.start, end: PM.end } }); PM.items = [x.item, ...PM.items]; ok++; }
+      try { const x = await api('api/promo', { method: 'POST', body: { mode: PM.mode, chars: PM.chars, prop: slug, loc: PM.loc, len: PM.len, tone: PM.tone, note: PM.asis ? '' : PM.note.slice(0, 300), text: PM.text, cust: Object.fromEntries(PM.chars.map((sl) => [sl, Object.fromEntries(PM_CUST.map(([k]) => [k, PM.cust[sl]?.[k] || {}]))])), look: PM.look, move: PM.move, script: PM.asis && PM.mode === 'talk' ? pmParse(PM.note, PM.chars.map((c) => S.chars.find((x) => x.slug === c)?.name || c)) : [], voices: PM.voices, srcId: PM.src?.id, start: PM.start, end: PM.end } }); PM.items = [x.item, ...PM.items]; ok++; }
       catch (e) { errs.push(`${(PM.props.find((p) => p.slug === slug)?.title || slug).slice(0, 24)}: ${e.message}`); }
     }
     PM.busy = false; if (ok) PM.picks = [];

@@ -112,6 +112,8 @@ export function registerPromo(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
   const PROMO_RULES = 'ห้ามอ้างรักษาโรค ห้ามคำเกินจริง (100%, ดีที่สุดในโลก, เห็นผลทันที) ห้ามพูดถึงเครื่องดื่มแอลกอฮอล์หรือยี่ห้อเหล้าเบียร์ ห้ามใส่ URL ห้ามอีโมจิ';
 
   // 🎬 กำกับภาพหลัก (look) + ท่าทางตอนพูด (move): ไทยที่พี่เขียน/เกลาแล้ว + อังกฤษที่ส่ง ComfyUI · อังกฤษว่าง = แปลจากไทยตอนทำงาน (แปลอย่างเดียว ไม่เติม)
+  // 🎨 ปรับแต่งตัวละคร: {slug: {wear|mood|pose: {th, en}}} · อังกฤษที่พี่เห็น/แก้แล้ว ส่งตรงไปพรอมต์
+  const custIn = (x, slugs) => Object.fromEntries(slugs.map((sl) => [sl, Object.fromEntries(['wear', 'mood', 'pose'].map((k) => [k, { th: clean(x?.[sl]?.[k]?.th, 200), en: clean(x?.[sl]?.[k]?.en, 400) }]))]));
   const textIn = (x) => ({ tag: clean(x?.tag, 40), cta: clean(x?.cta, 60), sub: !!x?.sub });
   const hasText = (t, talk) => !!(t?.tag || t?.cta || (talk && t?.sub));
   const dirIn = (x) => ({ th: clean(x?.th, 400), en: clean(x?.en, 700) });
@@ -197,7 +199,7 @@ ${duo ? `ตัวละคร 2 คนคุยสลับกัน:\n${who}` 
     const it = { id, uid: Number(req.uid), at: Date.now(), mode, status: 'writing', len: [15, 30, 45].includes(Number(b.len)) ? Number(b.len) : 30, tone: TONES[b.tone] ? b.tone : 'fun', note: clean(b.note, 300),
       chars: chars.map((c) => ({ slug: c.slug, name: c.name, voice: c.voice || '' })), prop: { slug: prop.slug, title: prop.title, link: prop.link, price: prop.price, rate: prop.rate },
       loc: loc ? clean(b.loc, 40) : '', src: src ? { id: src.id, start, end, dur, audio: !!src.audio } : null, dur,
-      script: mode === 'talk' ? scriptIn(b.script, chars.length) : [], text: textIn(b.text), look: dirIn(b.look), move: mode === 'talk' ? dirIn(b.move) : { th: '', en: '' },
+      script: mode === 'talk' ? scriptIn(b.script, chars.length) : [], text: textIn(b.text), cust: custIn(b.cust, chars.map((c) => c.slug)), look: dirIn(b.look), move: mode === 'talk' ? dirIn(b.move) : { th: '', en: '' },
       title: clean(b.title, 80) || `${chars.map((c) => c.name).join(' & ')} · ${prop.title.slice(0, 30)}`, keys: [], parts: [], segs: [], lines: [], caption: '', tags: [] };
     saveItem(it);
     res.json({ item: view(it) });
@@ -273,14 +275,17 @@ ${facts}
       const uploads = [{ path: c.file, as: c.fname || path.basename(c.file), sub: c.sub }, pImg, ...(lImg ? [lImg] : [])];
       const names = uploads.map((u) => `${u.sub}/${u.as}`);
       const talk = it.mode === 'talk';
+      const cu = Object.fromEntries(Object.entries(it.cust?.[c.slug] || {}).map(([k, v]) => [k, v?.en || ''])); // 🎨 ปรับแต่งตัวละคร
       const text = [
-        `The person from image1 (${c.name}): exact same face, hairstyle, body and outfit from image1${c.outfit ? ` (${c.outfit})` : ''}.`,
+        cu.wear ? `The person from image1 (${c.name}): exact same face, hairstyle and body from image1, now wearing ${cu.wear}.` : `The person from image1 (${c.name}): exact same face, hairstyle, body and outfit from image1${c.outfit ? ` (${c.outfit})` : ''}.`,
+        cu.mood ? `Facial expression: ${cu.mood}.` : '',
+        cu.pose ? `Pose: ${cu.pose}.` : '',
         `The product from image2: keep its exact shape, colors, materials, labels and real-life size.`,
         lookEn ? `${lookEn}${talk ? ' Mouth closed.' : ' Full body visible from head to feet, arms free.'}` : talk ? `${it.hold || 'Holding the product up near the chest with one hand, presenting it to the camera'}, looking straight into the camera with a friendly confident smile, mouth closed, like a TikTok product review.`
           : `${it.hold || 'Holding the product naturally in one hand'}, standing, full body visible from head to feet, arms relaxed and free, facing the camera.`,
         lImg ? `Inside the location from image3: keep its decor, materials and lighting.` : `Background: ${it.scene || 'a clean bright modern setting that suits the product'}.`,
         `${talk ? 'Medium shot from the waist up, the product clearly visible in frame.' : 'Full body shot, plenty of space around the person.'} Exactly 1 person, no other people. Photorealistic, natural light, vertical 9:16, no text, no logos, no watermark.`,
-      ].join('\n');
+      ].filter(Boolean).join('\n');
       const api = qwenGraph({ prompt: text, refs: names, ratio: '9:16', batch: 1, seed: Math.floor(Math.random() * 2 ** 48), prefix: `mcrich/img/${day}/promo` });
       const j = await comfy.submitOrWait({ w: { id: 'imagine', name: '🎨 สร้างภาพ (Qwen Image 2.1)', api, inputs: [] }, uploads,
         ref: { kind: 'promo', id: it.id, step: 'key', k, prompt: text.slice(0, 4000) }, label: `🛍️ ภาพหลัก · ${c.name} · ${prop.title.slice(0, 24)}`, uid: it.uid });
@@ -303,7 +308,8 @@ ${facts}
       const prompt = moveEn ? `Static camera, medium shot. The person talks directly to the camera like a lively TikTok product reviewer. ${moveEn} The product stays in the hand and keeps its shape, natural breathing and blinking, expressive face. Photorealistic, realistic lighting.`
         : 'Static camera, medium shot. The person talks directly to the camera like a friendly TikTok product reviewer, holding the product and showing it: small natural hand and arm gestures, the product stays in the hand and keeps its shape, head nods and tilts with the words, natural breathing and blinking, expressive face. Photorealistic, realistic lighting.';
       for (const [i, s] of it.segs.entries()) {
-        const j = await comfy.submitOrWait({ w, values: txt ? { [txt.key]: prompt } : {}, talkSecs: s.d, files: { [iIn.key]: key(s.who), [aIn.key]: { path: path.join(d, s.f), name: 'line.wav', as: `promo_${it.id}_s${i}.wav`, sub: 'mcrich/promo' } },
+        const md = it.cust?.[it.chars[s.who]?.slug]?.mood?.en; const pr = md ? `${prompt} Facial expression: ${md}.` : prompt; // 🎨 อารมณ์ที่ตั้งไว้
+        const j = await comfy.submitOrWait({ w, values: txt ? { [txt.key]: pr } : {}, talkSecs: s.d, files: { [iIn.key]: key(s.who), [aIn.key]: { path: path.join(d, s.f), name: 'line.wav', as: `promo_${it.id}_s${i}.wav`, sub: 'mcrich/promo' } },
           ref: { kind: 'promo', id: it.id, step: 'part', part: i }, label: `🛍️ ${it.chars[s.who].name} พูด ${i + 1}/${it.segs.length} · ${it.prop.title.slice(0, 20)}`, uid: it.uid, prefix: `mcrich/promo/${it.id}_${i}` });
         it.parts.push({ job: j.id, char: it.chars[s.who].name, status: j.status === 'waiting' ? 'waiting' : 'queued' });
       }

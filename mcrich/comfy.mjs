@@ -84,17 +84,28 @@ export const IMG_SIZES = { '9:16': [864, 1536], '16:9': [1536, 864], '1:1': [115
 export const QWEN = { unet: 'qwen_image_2.1_int8_convrot.safetensors', clip: 'qwen3vl_8b_int8_convrot.safetensors', vae: 'qwen_image_2.1_vae_bf16.safetensors' };
 // ⬆️ ขยายคลิป 1080p ด้วย SeedVR2 (ทดสอบ 21 ธ.ค.: คม + ผิวธรรมชาติกว่า ESRGAN) · ต้องมี node ComfyUI-SeedVR2_VideoUpscaler บน pod (runpod/seedvr2-node.sh)
 // SeedVR2 ไม่ใช้ระบบจัดการหน่วยความจำของ ComfyUI → ปล่อยโมเดลที่ค้างใน VRAM ก่อนด้วย VRAM_Debug (KJNodes) ไม่งั้น OOM
-export function seedvrGraph({ video, prefix = 'mcrich/hd', resolution = 1080 }) {
+// image = ไฟล์ภาพนิ่ง (ขยายภาพเดียว · batch_size 1) แทน video
+export function seedvrGraph({ video, image, prefix = 'mcrich/hd', resolution = 1080 }) {
+  const still = !!image;
   return {
-    1: { class_type: 'LoadVideo', inputs: { file: video } },
-    2: { class_type: 'GetVideoComponents', inputs: { video: ['1', 0] } },
-    3: { class_type: 'VRAM_Debug', inputs: { empty_cache: true, gc_collect: true, unload_all_models: true, image_pass: ['2', 0] } },
+    ...(still ? { 1: { class_type: 'LoadImage', inputs: { image } } } : { 1: { class_type: 'LoadVideo', inputs: { file: video } }, 2: { class_type: 'GetVideoComponents', inputs: { video: ['1', 0] } } }),
+    3: { class_type: 'VRAM_Debug', inputs: { empty_cache: true, gc_collect: true, unload_all_models: true, image_pass: still ? ['1', 0] : ['2', 0] } },
     4: { class_type: 'SeedVR2LoadDiTModel', inputs: { model: 'seedvr2_ema_3b_fp8_e4m3fn.safetensors', device: 'cuda:0', blocks_to_swap: 0, swap_io_components: false, offload_device: 'cpu', cache_model: false, attention_mode: 'sdpa' } },
     5: { class_type: 'SeedVR2LoadVAEModel', inputs: { model: 'ema_vae_fp16.safetensors', device: 'cuda:0', encode_tiled: true, encode_tile_size: 1024, encode_tile_overlap: 128, decode_tiled: true, decode_tile_size: 1024, decode_tile_overlap: 128, tile_debug: 'false', offload_device: 'cpu', cache_model: false } },
-    6: { class_type: 'SeedVR2VideoUpscaler', inputs: { image: ['3', 1], dit: ['4', 0], vae: ['5', 0], seed: 42, resolution, max_resolution: 0, batch_size: 21, uniform_batch_size: false, temporal_overlap: 0, prepend_frames: 0, color_correction: 'lab', input_noise_scale: 0, latent_noise_scale: 0, offload_device: 'cpu', enable_debug: false } },
-    7: { class_type: 'CreateVideo', inputs: { images: ['6', 0], fps: ['2', 2] } },
-    8: { class_type: 'SaveVideo', inputs: { video: ['7', 0], filename_prefix: prefix, format: 'mp4', codec: 'h264' } },
+    6: { class_type: 'SeedVR2VideoUpscaler', inputs: { image: ['3', 1], dit: ['4', 0], vae: ['5', 0], seed: 42, resolution, max_resolution: 0, batch_size: still ? 1 : 21, uniform_batch_size: false, temporal_overlap: 0, prepend_frames: 0, color_correction: 'lab', input_noise_scale: 0, latent_noise_scale: 0, offload_device: 'cpu', enable_debug: false } },
+    ...(still ? { 8: { class_type: 'SaveImage', inputs: { images: ['6', 0], filename_prefix: prefix } } }
+      : { 7: { class_type: 'CreateVideo', inputs: { images: ['6', 0], fps: ['2', 2] } }, 8: { class_type: 'SaveVideo', inputs: { video: ['7', 0], filename_prefix: prefix, format: 'mp4', codec: 'h264' } } }),
   };
+}
+// ⬆️ HD ของงานใดก็ได้: ภาพนิ่ง = ขยาย 2 เท่า (ด้านสั้นไม่เกิน 2160) · วิดีโอ = ด้านสั้น 1080 · ชัดพออยู่แล้ว = 0 (ไม่ต้องทำ)
+export function hdTarget(kind, w, h) {
+  const s = Math.min(Number(w) || 0, Number(h) || 0); if (!s) return kind === 'image' ? 2048 : 1080;
+  if (kind === 'image') { const t = Math.min(2160, Math.round(s * 2 / 16) * 16); return t > s + 16 ? t : 0; }
+  return s < 1060 ? 1080 : 0;
+}
+export const hdName = (f) => { const e = path.extname(f); return `${f.slice(0, f.length - e.length)}_hd${e}`; };
+export function mediaSize(file) {
+  return new Promise((ok) => execFile('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', file], { timeout: 20000 }, (e, out) => { const [w, h] = String(out || '').trim().split(',').map(Number); ok(!e && w > 0 && h > 0 ? [w, h] : [0, 0]); }));
 }
 export function qwenGraph({ prompt, neg = '', refs = [], ratio = '9:16', batch = 1, seed = 0, steps = 25, prefix = 'mcrich/img' }) {
   const [width, height] = IMG_SIZES[ratio] || IMG_SIZES['9:16'];
@@ -188,7 +199,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
   const wfList = () => fs.readdirSync(WF).filter((f) => f.endsWith('.json')).map((f) => readJ(path.join(WF, f))).filter(Boolean).sort((a, b) => b.at - a.at);
   const wfGet = (id) => (/^[\w-]{4,40}$/.test(id || '') ? readJ(path.join(WF, `${id}.json`)) : null);
   const jobGet = (id) => (/^[\w-]{4,40}$/.test(id || '') ? readJ(path.join(JOBS, `${id}.json`)) : null);
-  const jobView = (j) => j && ({ kept: j.kept || 0, chained: j.chained || '', chainErr: j.chainErr || '', id: j.id, wf: j.wf, wfName: j.wfName, status: j.status, error: j.error, at: j.at, done: j.done, outputs: j.outputs || [], ref: j.ref || null, queue: j.queue ?? null, label: j.label || '', code: j.code || '', why: j.status === 'waiting' ? j.why || '' : '', made: j.made || j.at });
+  const jobView = (j) => j && ({ hd: j.hd || null, kept: j.kept || 0, chained: j.chained || '', chainErr: j.chainErr || '', id: j.id, wf: j.wf, wfName: j.wfName, status: j.status, error: j.error, at: j.at, done: j.done, outputs: j.outputs || [], ref: j.ref || null, queue: j.queue ?? null, label: j.label || '', code: j.code || '', why: j.status === 'waiting' ? j.why || '' : '', made: j.made || j.at });
 
   // ---- ตั้งค่า / ทดสอบ ----
   app.get('/api/comfy/config', auth, admin(async (_req, res) => {
@@ -884,7 +895,40 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
   const sweep = () => { const cut = Date.now() - KEEP_DAYS * 864e5; for (const f of fs.readdirSync(JOBS)) { const j = readJ(path.join(JOBS, f)); if (j && j.at < cut) { fs.rmSync(path.join(OUT, j.id), { recursive: true, force: true }); fs.rmSync(path.join(JOBS, f), { force: true }); } } };
   setTimeout(sweep, 90e3); setInterval(sweep, 6 * 3600e3).unref?.();
   // ⬆️ ส่งงานขยาย 1080p: อัปคลิปขึ้น pod (ไว้ชั้นบนสุดของ input เพราะ LoadVideo ของ ComfyUI ไม่อ่านโฟลเดอร์ย่อย) → SeedVR2 → ผลกลับมาเป็น outputs ของงาน (เสียงเดิมให้โมดูลที่เรียกใส่กลับเอง)
-  const hdSubmit = ({ file, uid, label, ref }) => { const as = `hd_${crypto.randomBytes(5).toString('hex')}${path.extname(file) || '.mp4'}`;
-    return submitOrWait({ w: { id: 'hd', name: '⬆️ ขยาย 1080p (SeedVR2)', api: seedvrGraph({ video: as, prefix: `mcrich/hd/${ref?.id || 'x'}` }), inputs: [] }, uploads: [{ path: file, as, sub: '' }], ref, label, uid }); };
+  const hdSubmit = ({ file, uid, label, ref, image = false, resolution = 1080 }) => { const as = `hd_${crypto.randomBytes(5).toString('hex')}${path.extname(file) || (image ? '.png' : '.mp4')}`;
+    return submitOrWait({ w: { id: 'hd', name: image ? '⬆️ ขยายภาพ HD (SeedVR2)' : '⬆️ ขยาย 1080p (SeedVR2)', api: seedvrGraph({ ...(image ? { image: as } : { video: as }), resolution, prefix: `mcrich/hd/${ref?.id || 'x'}` }), inputs: [] }, uploads: [{ path: file, as, sub: '' }], ref, label, uid }); };
+  // ⬆️ ปุ่ม HD ของทุกงานในคิว (ภาพ/วิดีโอ ไม่ว่าจากหน้าไหน) · ผลเก็บในงานเดิมเป็น <ชื่อเดิม>_hd · ไฟล์เดิมไม่ถูกแตะ · วิดีโอใส่เสียงเดิมกลับให้
+  const HD_BUSY = ['waiting', 'queued', 'running'];
+  app.post('/api/comfy/jobs/:id/hd', auth, admin(async (req, res) => {
+    const j = jobGet(req.params.id); const f = String(req.body?.f || '');
+    if (!j) return res.status(404).json({ error: 'ไม่พบงาน' });
+    if (j.status !== 'done' || j.wf === 'hd') return res.status(409).json({ error: 'ทำ HD ได้เฉพาะงานที่เสร็จแล้ว' });
+    const o = (j.outputs || []).find((x) => x.f === f);
+    if (!o || o.hdOf || !['image', 'video'].includes(o.kind) || /\.gif$/i.test(f)) return res.status(400).json({ error: 'ไฟล์นี้ทำ HD ไม่ได้' });
+    if (HD_BUSY.includes(j.hd?.[f]?.status)) return res.status(409).json({ error: 'กำลังทำ HD อยู่แล้ว' });
+    const file = path.join(OUT, j.id, f); if (!fs.existsSync(file)) return res.status(404).json({ error: 'ไฟล์หมดอายุหรือถูกลบแล้ว' });
+    const [w, h] = await mediaSize(file); const resolution = hdTarget(o.kind, w, h);
+    if (!resolution) return res.status(409).json({ error: `ชัดพออยู่แล้ว (${w}×${h})` });
+    try {
+      const x = await hdSubmit({ file, uid: req.uid, image: o.kind === 'image', resolution, label: `⬆️ HD · ${clean(j.label || j.wfName, 50)}`, ref: { kind: 'job-hd', id: j.id, f } });
+      const cur = jobGet(j.id) || j; cur.hd = { ...(cur.hd || {}), [f]: { status: x.status === 'waiting' ? 'waiting' : 'queued', job: x.id, at: Date.now(), res: resolution } };
+      writeJ(path.join(JOBS, `${j.id}.json`), cur); res.json({ hd: cur.hd });
+    } catch (e) { res.status(502).json({ error: clean(e.message, 200) }); }
+  }));
+  HOOKS.push(async (hj) => {
+    if (hj.ref?.kind !== 'job-hd') return;
+    const j = jobGet(hj.ref.id); const f = hj.ref.f; if (!j || j.hd?.[f]?.job !== hj.id) return;
+    const put = (v) => { const cur = jobGet(j.id) || j; cur.hd = { ...(cur.hd || {}), [f]: { ...(cur.hd?.[f] || {}), ...v } }; if (v.out) cur.outputs = [...(cur.outputs || []).filter((x) => x.f !== v.out.f), v.out]; writeJ(path.join(JOBS, `${j.id}.json`), cur); };
+    if (hj.status === 'error') return put({ status: 'error', err: clean(hj.error, 200) || 'งานบน pod ไม่สำเร็จ' });
+    const src = (j.outputs || []).find((x) => x.f === f); const o = (hj.outputs || []).find((x) => x.kind === src?.kind);
+    if (!src || !o) return put({ status: 'error', err: 'pod ไม่ได้ส่งไฟล์ HD กลับมา' });
+    const got = path.join(OUT, hj.id, o.f); const name = src.kind === 'image' ? hdName(f).replace(/\.[^.]+$/, path.extname(o.f)) : hdName(f); const dst = path.join(OUT, j.id, name);
+    try {
+      if (src.kind === 'image') fs.copyFileSync(got, dst);
+      else await new Promise((ok, no) => execFile('ffmpeg', ['-v', 'error', '-y', '-i', got, '-i', path.join(OUT, j.id, f), '-map', '0:v', '-map', '1:a?', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-shortest', '-movflags', '+faststart', dst], { timeout: 600000 }, (e, _o, err) => (e ? no(new Error(String(err || e.message).trim().slice(-200))) : ok())));
+      const dl = hdName(src.dl || src.src || f).replace(/\.[^.]+$/, path.extname(name));
+      put({ status: 'done', f: name, done: Date.now(), out: { f: name, kind: src.kind, src: name, type: 'output', dl, hdOf: f } });
+    } catch (e) { put({ status: 'error', err: clean(e.message, 200) }); log('job-hd', j.id, e.message); }
+  });
   return { hdSubmit, submitOrWait, jobGet, wfGet, wfList, jobView, outFile: (j, f) => path.join(OUT, j.id, f), onDone: (fn) => HOOKS.push(fn), isAdmin, role: (k) => wfGet(cfg()[k]), qwenGraph, cancelJob };
 }

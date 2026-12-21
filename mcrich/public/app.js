@@ -2393,9 +2393,29 @@ function cfSlotPanel(c) {
 }
 const cfKind = { image: '🖼️ ภาพ', audio: '🔊 เสียง', video: '🎞️ วิดีโอ', text: '✏️ ข้อความ', seed: '🎲 seed', number: '🔢 ตัวเลข' };
 const cfOut = (j, o) => `api/comfy/out/${j.id}/${o.f}`;
+// ⬆️ HD ของทุกงาน (ภาพ/วิดีโอ) · ผล HD เป็นไฟล์ใหม่ในงานเดิม ไฟล์เดิมยังอยู่
+const JHD_BUSY = ['waiting', 'queued', 'running'];
+const jhdBusy = (j) => Object.values(j?.hd || {}).some((h) => JHD_BUSY.includes(h.status));
+function jhdHtml(j, o) {
+  if (j.status !== 'done' || j.wf === 'hd' || o.hdOf || !['image', 'video'].includes(o.kind) || /\.gif$/i.test(o.f)) return o.hdOf ? '<span class="bd-tag" style="align-self:flex-start">⬆️ HD</span>' : '';
+  const h = j.hd?.[o.f]; const vid = o.kind === 'video';
+  if (h && JHD_BUSY.includes(h.status)) return `<span class="muted" style="font-size:12px">⬆️ กำลังทำ HD${h.status === 'waiting' ? ' (รอ pod เปิด)' : '…'}${vid ? ' · วิดีโอใช้เวลา ~40 เท่าของความยาวคลิป' : ''}</span>`;
+  if (h?.status === 'done') return `<span class="muted" style="font-size:12px">✅ มีไฟล์ HD แล้ว (${esc(h.f || '')})</span>`;
+  return `${h?.status === 'error' ? `<span style="font-size:12px;color:#c33">HD ไม่สำเร็จ: ${esc(h.err || '')}</span>` : ''}<button type="button" class="btn ghost sm" data-jhd="${j.id}|${esc(o.f)}">⬆️ ทำ HD ${vid ? '(1080p)' : '(ขยาย 2 เท่า)'}</button>`;
+}
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest?.('[data-jhd]'); if (!b) return;
+  const [id, f] = b.dataset.jhd.split('|'); b.disabled = true; b.textContent = 'กำลังส่ง…';
+  try {
+    const x = await api(`api/comfy/jobs/${id}/hd`, { method: 'POST', body: { f } });
+    for (const L of [CF.jobs, IG.jobs]) { const j = (L || []).find((y) => y.id === id); if (j) j.hd = x.hd; }
+    toast('ส่งทำ HD แล้ว · ไฟล์ HD จะขึ้นในงานเดิมเมื่อเสร็จ');
+    if ($('#cfjobs')) { cfRenderJobs(); cfPoll(); } else if ($('#igjobs')) { $('#igjobs').innerHTML = igJobsHtml(); igBindJobs(); igPoll(); } else b.textContent = '⬆️ ส่งแล้ว';
+  } catch (x) { b.disabled = false; b.textContent = '⬆️ ทำ HD'; toast(x.message); }
+});
 const cfStatus = (j) => ({ waiting: '🕒 รอ pod เปิด (ส่งเองอัตโนมัติ)', queued: `⏳ รอคิว${j.queue ? ` (ลำดับ ${j.queue})` : ''}`, running: '⚙️ กำลังรัน', done: '✅ เสร็จ', error: '❌ ไม่สำเร็จ' }[j.status] || j.status);
 function cfMedia(j, poseBtn) {
-  return (j.outputs || []).map((o) => `<div style="display:flex;flex-direction:column;gap:4px">${o.kind === 'video' ? (/\.gif$/i.test(o.f) ? `<img src="${cfOut(j, o)}" alt="" style="width:100%;border-radius:10px">` : `<video controls playsinline preload="metadata" src="${cfOut(j, o)}" style="width:100%;border-radius:10px;background:#000"></video>`) : o.kind === 'audio' ? `<audio controls preload="none" src="${cfOut(j, o)}" style="width:100%"></audio>` : `<img src="${cfOut(j, o)}" alt="" style="width:100%;border-radius:10px">`}<a class="btn ghost sm" href="${cfOut(j, o)}?dl=1" download="${esc(o.dl || o.src || o.f)}" style="text-decoration:none">⬇️ ดาวน์โหลด ${esc(o.dl || o.src || o.f)}</a>${poseBtn && o.kind === 'image' ? (DM.add?.where === `job:${j.id}|${o.f}` ? dmForm(DM.add) : `<button type="button" class="btn ghost sm" data-cfpose="${j.id}|${o.f}">🧍 ตั้งเป็นท่าตัวละคร</button>`) : ''}</div>`).join('');
+  return (j.outputs || []).map((o) => `<div style="display:flex;flex-direction:column;gap:4px">${o.kind === 'video' ? (/\.gif$/i.test(o.f) ? `<img src="${cfOut(j, o)}" alt="" style="width:100%;border-radius:10px">` : `<video controls playsinline preload="metadata" src="${cfOut(j, o)}" style="width:100%;border-radius:10px;background:#000"></video>`) : o.kind === 'audio' ? `<audio controls preload="none" src="${cfOut(j, o)}" style="width:100%"></audio>` : `<img src="${cfOut(j, o)}" alt="" style="width:100%;border-radius:10px">`}<a class="btn ghost sm" href="${cfOut(j, o)}?dl=1" download="${esc(o.dl || o.src || o.f)}" style="text-decoration:none">⬇️ ดาวน์โหลด ${esc(o.dl || o.src || o.f)}</a>${jhdHtml(j, o)}${poseBtn && o.kind === 'image' ? (DM.add?.where === `job:${j.id}|${o.f}` ? dmForm(DM.add) : `<button type="button" class="btn ghost sm" data-cfpose="${j.id}|${o.f}">🧍 ตั้งเป็นท่าตัวละคร</button>`) : ''}</div>`).join('');
 }
 async function comfyView() {
   await scVoiceInit(); DM.add = null; await dmLoad(true);
@@ -2453,7 +2473,7 @@ function cfBindJobs() {
   app.querySelectorAll('[data-cfpose]').forEach((b) => b.onclick = () => { const [job, f] = b.dataset.cfpose.split('|'); DM.add = dmNew(`job:${job}|${f}`, '', { askSlug: true, src: { job, f }, preview: `api/comfy/out/${job}/${f}` }); cfRenderJobs(); });
   dmBindForm(cfRenderJobs);
   app.querySelectorAll('[data-cfjdel]').forEach((b) => b.onclick = async () => { if (!sure(b, 'แตะอีกครั้ง')) return; try { await api(`api/comfy/jobs/${b.dataset.cfjdel}`, { method: 'DELETE' }); CF.jobs = CF.jobs.filter((j) => j.id !== b.dataset.cfjdel); cfRenderJobs(); } catch (e) { toast(e.message); } });
-  clearTimeout(CF.t); if (CF.jobs.some((j) => ['waiting', 'queued', 'running'].includes(j.status))) CF.t = setTimeout(() => cfPoll(), 5000);
+  clearTimeout(CF.t); if (CF.jobs.some((j) => ['waiting', 'queued', 'running'].includes(j.status) || jhdBusy(j))) CF.t = setTimeout(() => cfPoll(), 5000);
 }
 function cfRenderJobs() { const el = $('#cfjobs'); if (!el) return; el.innerHTML = cfJobsHtml(); cfBindJobs(); }
 function CF_REST(W, c, sure) {
@@ -2964,7 +2984,7 @@ function igJobsHtml() {
   return IG.jobs.slice(0, 12).map((j) => { const [st, tone] = IG_ST[j.status] || [j.status, 'warn'];
     return `<div class="ig-job"><div class="row between" style="gap:8px"><b style="font-size:14px">${esc(j.label)}</b><span class="ig-pill ${tone}">${st}${j.status === 'queued' && j.queue ? ` #${j.queue}` : ''}</span></div>
       ${j.error ? `<span style="font-size:13px;color:var(--bad)">⚠️ ${esc(j.error)}</span>` : ''}
-      ${j.outputs.length ? `<div class="ig-out">${j.outputs.filter((o) => o.kind === 'image').map((o) => `<div class="ig-img"><a href="api/comfy/out/${j.id}/${o.f}" target="_blank" rel="noopener"><img src="api/comfy/out/${j.id}/${o.f}" alt="ผลงาน" loading="lazy"></a><button type="button" class="btn ghost sm" data-keep="${j.id}|${o.f}">⭐ เก็บเข้าคลัง</button><button type="button" class="btn ghost sm" data-pose="${j.id}|${o.f}">ทำท่าใหม่</button></div>`).join('')}</div>` : ''}
+      ${j.outputs.length ? `<div class="ig-out">${j.outputs.filter((o) => o.kind === 'image').map((o) => `<div class="ig-img"><a href="api/comfy/out/${j.id}/${o.f}" target="_blank" rel="noopener"><img src="api/comfy/out/${j.id}/${o.f}" alt="ผลงาน" loading="lazy"></a><button type="button" class="btn ghost sm" data-keep="${j.id}|${o.f}">⭐ เก็บเข้าคลัง</button><button type="button" class="btn ghost sm" data-pose="${j.id}|${o.f}">ทำท่าใหม่</button>${jhdHtml(j, o)}</div>`).join('')}</div>` : ''}
       <details><summary class="muted">พรอมต์ที่ส่ง${j.ref?.refs?.length ? ` · อ้างอิง ${j.ref.refs.length} ภาพ` : ''} · ${esc(j.ref?.ratio || '')}${j.ref?.seed !== undefined ? ` · seed ${j.ref.seed}` : ''}</summary><pre class="ig-pre">${esc(j.ref?.prompt || '')}</pre><div class="row" style="gap:6px;flex-wrap:wrap"><button type="button" class="btn ghost sm" data-reuse="${j.id}">↻ ใช้พรอมต์นี้อีกครั้ง</button>${j.ref?.seed !== undefined ? `<button type="button" class="btn ghost sm" data-useseed="${j.ref.seed}">🔒 ใช้ seed นี้</button>` : ''}</div></details></div>`; }).join('');
 }
 function drawImg() {
@@ -3142,7 +3162,7 @@ async function igRefresh(force) {
 }
 function igPoll() {
   clearTimeout(IG_POLL);
-  if (!IG.jobs.some((j) => ['waiting', 'queued', 'running'].includes(j.status))) return;
+  if (!IG.jobs.some((j) => ['waiting', 'queued', 'running'].includes(j.status) || jhdBusy(j))) return;
   IG_POLL = setTimeout(async () => { if (!location.hash.includes('tab=img')) return; await igRefresh(); igPoll(); }, 6000);
 }
 function psWriteForm() {

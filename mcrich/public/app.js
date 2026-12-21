@@ -3361,7 +3361,10 @@ async function promoView() {
 function promoPoll() {
   clearTimeout(PM.poll);
   if (!PM.items.some((x) => !['done', 'error'].includes(x.status))) return;
-  PM.poll = setTimeout(async () => { if (!location.hash.includes('tab=promo')) return; try { PM.items = (await api('api/promo')).items; drawPromo(true); } catch {} promoPoll(); }, 10000);
+  PM.poll = setTimeout(async () => { if (!location.hash.includes('tab=promo')) return; try { PM.items = (await api('api/promo')).items;
+    // กำลังพิมพ์/พิมพ์ด้วยเสียงอยู่ในช่องไหนก็ตาม → ไม่วาดหน้าใหม่เลย (ไม่งั้นการพิมพ์เสียงขาดตอน) · รอพิมพ์เสร็จ (ออกจากช่อง) ค่อยอัปเดตสถานะงาน
+    const fa = document.activeElement; if (fa && app.contains(fa) && /^(INPUT|TEXTAREA|SELECT)$/.test(fa.tagName)) PM.dirty = true; else drawPromo(true);
+  } catch {} promoPoll(); }, 10000);
 }
 function drawPromo(keep = false) {
   if (!location.hash.includes('tab=promo')) return;
@@ -3439,6 +3442,7 @@ function drawPromo(keep = false) {
   app.querySelectorAll('[data-pmlen]').forEach((b) => b.onclick = () => { sv(); PM.len = Number(b.dataset.pmlen); re(); });
   app.querySelectorAll('[data-pmt]').forEach((b) => b.onclick = () => { sv(); PM.tone = b.dataset.pmt; re(); });
   const nt = $('#pmnote'); if (nt) nt.oninput = () => { PM.note = nt.value; const e = $('#pmest'); if (e) e.textContent = pmEst(nt.value); };
+  app.querySelectorAll('main input, main textarea, main select').forEach((x) => x.addEventListener('blur', () => setTimeout(() => { if (!PM.dirty) return; const fa = document.activeElement; if (fa && app.contains(fa) && /^(INPUT|TEXTAREA|SELECT)$/.test(fa.tagName)) return; PM.dirty = false; sv(); re(); }, 300)));
   const ai0 = $('#pmasis'); if (ai0) ai0.onchange = () => { sv(); PM.asis = ai0.checked; re(); };
   const pol = $('#pmpol'); if (pol) pol.onclick = async () => { sv();
     if (!PM.chars.length) return toast('เลือกตัวละครก่อน'); if (!PM.picks.length) return toast('เลือกสินค้าก่อน (AI เกลาบทตามสินค้าตัวแรก)');

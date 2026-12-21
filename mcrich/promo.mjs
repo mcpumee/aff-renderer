@@ -44,9 +44,9 @@ function splitText(t, max = 26) {
 }
 const assT = (s) => { s = Math.max(0, s); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60; return `${h}:${String(m).padStart(2, '0')}:${x.toFixed(2).padStart(5, '0')}`; };
 const assTxt = (s) => String(s).replace(/[{}\\]/g, '').replace(/\n/g, '\\N');
-function assOf({ dur, cues = [], title, price, cta = 'ลิงก์สั่งซื้ออยู่ในตะกร้า' }) {
+// ข้อความบนคลิป: มีเฉพาะที่พี่พิมพ์ (ป้ายบน / ข้อความท้ายคลิป / ซับ) · ไม่พิมพ์ = ไม่มีอะไรบนจอ (ไม่ใส่ป้าย "สร้างด้วย AI" เอง)
+function assOf({ dur, cues = [], tag = '', cta = '' }) {
   const ev = (st, a, b, t) => `Dialogue: 0,${assT(a)},${assT(b)},${st},,0,0,0,,${assTxt(t)}`;
-  const tag = [clean(title, 34), price ? baht(price) : ''].filter(Boolean).join('  ');
   const ctaAt = Math.max(0, dur - 3);
   return `[Script Info]
 ScriptType: v4.00+
@@ -58,12 +58,11 @@ WrapStyle: 0
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
 Style: Sub,Garuda,46,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,3.2,0,2,40,40,170,1
 Style: Tag,Garuda,34,&H00FFFFFF,&H00FFFFFF,&H002A2AE0,&H002A2AE0,1,0,0,0,100,100,0,0,3,10,0,8,40,40,70,1
-Style: Ai,Garuda,22,&H40FFFFFF,&H40FFFFFF,&H80000000,&H80000000,0,0,0,0,100,100,0,0,1,1.5,0,9,24,24,24,1
 Style: Cta,Garuda,44,&H0000E5FF,&H0000E5FF,&H00000000,&H90000000,1,0,0,0,100,100,0,0,3,14,0,2,40,40,330,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-${[tag && ev('Tag', 0, dur, tag), ev('Ai', 0, dur, 'สร้างด้วย AI'), ...cues.map((c) => ev('Sub', c.a, c.b, c.t)), ev('Cta', ctaAt, dur, cta)].filter(Boolean).join('\n')}
+${[tag && ev('Tag', 0, dur, tag), ...cues.map((c) => ev('Sub', c.a, c.b, c.t)), cta && ev('Cta', ctaAt, dur, cta)].filter(Boolean).join('\n')}
 `;
 }
 
@@ -113,6 +112,8 @@ export function registerPromo(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
   const PROMO_RULES = 'ห้ามอ้างรักษาโรค ห้ามคำเกินจริง (100%, ดีที่สุดในโลก, เห็นผลทันที) ห้ามพูดถึงเครื่องดื่มแอลกอฮอล์หรือยี่ห้อเหล้าเบียร์ ห้ามใส่ URL ห้ามอีโมจิ';
 
   // 🎬 กำกับภาพหลัก (look) + ท่าทางตอนพูด (move): ไทยที่พี่เขียน/เกลาแล้ว + อังกฤษที่ส่ง ComfyUI · อังกฤษว่าง = แปลจากไทยตอนทำงาน (แปลอย่างเดียว ไม่เติม)
+  const textIn = (x) => ({ tag: clean(x?.tag, 40), cta: clean(x?.cta, 60), sub: !!x?.sub });
+  const hasText = (t, talk) => !!(t?.tag || t?.cta || (talk && t?.sub));
   const dirIn = (x) => ({ th: clean(x?.th, 400), en: clean(x?.en, 700) });
   async function dirEn(d) {
     if (!d?.th || d.en) return d?.en || '';
@@ -196,7 +197,7 @@ ${duo ? `ตัวละคร 2 คนคุยสลับกัน:\n${who}` 
     const it = { id, uid: Number(req.uid), at: Date.now(), mode, status: 'writing', len: [15, 30, 45].includes(Number(b.len)) ? Number(b.len) : 30, tone: TONES[b.tone] ? b.tone : 'fun', note: clean(b.note, 300),
       chars: chars.map((c) => ({ slug: c.slug, name: c.name, voice: c.voice || '' })), prop: { slug: prop.slug, title: prop.title, link: prop.link, price: prop.price, rate: prop.rate },
       loc: loc ? clean(b.loc, 40) : '', src: src ? { id: src.id, start, end, dur, audio: !!src.audio } : null, dur,
-      script: mode === 'talk' ? scriptIn(b.script, chars.length) : [], look: dirIn(b.look), move: mode === 'talk' ? dirIn(b.move) : { th: '', en: '' },
+      script: mode === 'talk' ? scriptIn(b.script, chars.length) : [], text: textIn(b.text), look: dirIn(b.look), move: mode === 'talk' ? dirIn(b.move) : { th: '', en: '' },
       title: clean(b.title, 80) || `${chars.map((c) => c.name).join(' & ')} · ${prop.title.slice(0, 30)}`, keys: [], parts: [], segs: [], lines: [], caption: '', tags: [] };
     saveItem(it);
     res.json({ item: view(it) });
@@ -349,15 +350,15 @@ ${facts}
       }
       const vl = path.join(d, 'v.txt'); fs.writeFileSync(vl, segs.map((s) => `file '${s}'`).join('\n')); await ff(['-f', 'concat', '-safe', '0', '-i', vl, '-c', 'copy', vid]);
       const al = path.join(d, 'a.txt'); fs.writeFileSync(al, it.segs.map((s) => `file '${path.join(d, s.f)}'`).join('\n')); const voice = path.join(d, 'voice.wav'); await ff(['-f', 'concat', '-safe', '0', '-i', al, '-c:a', 'pcm_s16le', voice]);
-      fs.writeFileSync(ass, assOf({ dur: t, cues, title: it.prop.title, price: it.prop.price }));
-      await ff(['-i', vid, '-i', voice, '-vf', `ass='${escF(ass)}'`, '-map', '0:v', '-map', '1:a', ...ENC, ...AENC, '-af', 'loudnorm=I=-16:TP=-1.5:LRA=11', '-shortest', path.join(d, 'final.mp4')]);
+      const tx = it.text || {}; if (hasText(tx, true)) fs.writeFileSync(ass, assOf({ dur: t, cues: tx.sub ? cues : [], tag: tx.tag, cta: tx.cta }));
+      await ff(['-i', vid, '-i', voice, ...(hasText(tx, true) ? ['-vf', `ass='${escF(ass)}'`] : []), '-map', '0:v', '-map', '1:a', ...ENC, ...AENC, '-af', 'loudnorm=I=-16:TP=-1.5:LRA=11', '-shortest', path.join(d, 'final.mp4')]);
       it.dur = Math.round(t * 10) / 10; it.out = { final: true };
     } else {
       const dur = it.src.dur;
       if (it.parts.length > 1) await ff(['-i', it.parts[0].file, '-i', it.parts[1].file, '-filter_complex', `[0:v]${FIT(W / 2, H)},${fill(dur)}[a];[1:v]${FIT(W / 2, H)},${fill(dur)}[b];[a][b]hstack=inputs=2[v]`, '-map', '[v]', '-an', ...ENC, vid]);
       else await ff(['-i', it.parts[0].file, '-vf', `${FIT(W, H)},${fill(dur)}`, '-an', ...ENC, vid]);
-      fs.writeFileSync(ass, assOf({ dur, title: it.prop.title, price: it.prop.price }));
-      await ff(['-i', vid, '-vf', `ass='${escF(ass)}'`, '-an', ...ENC, path.join(d, 'silent.mp4')]);
+      const tx = it.text || {}; if (hasText(tx, false)) fs.writeFileSync(ass, assOf({ dur, tag: tx.tag, cta: tx.cta }));
+      await ff(['-i', vid, ...(hasText(tx, false) ? ['-vf', `ass='${escF(ass)}'`] : []), '-an', ...ENC, path.join(d, 'silent.mp4')]);
       const cut = path.join(d, 'cut.mp4');
       if (it.src.audio) await ff(['-i', path.join(d, 'silent.mp4'), '-i', cut, '-map', '0:v', '-map', '1:a', '-c:v', 'copy', ...AENC, '-shortest', '-movflags', '+faststart', path.join(d, 'audio.mp4')]);
       it.out = { silent: true, audio: !!it.src.audio };
@@ -373,7 +374,7 @@ ${facts}
   // ---- ดู/จัดการ ----
   const view = (it) => ({ id: it.id, at: it.at, mode: it.mode, modeLabel: MODES[it.mode], title: it.title, tone: it.tone, chars: it.chars.map((c) => ({ slug: c.slug, name: c.name })), prop: it.prop, loc: it.loc, dur: it.dur, len: it.len,
     status: it.status, err: it.err || '', keys: (it.keys || []).map((k, i) => ({ char: k.char, status: k.status, img: k.file ? `api/promo/${it.id}/key/${i}` : '' })), parts: (it.parts || []).map((p) => ({ char: p.char, status: p.status })),
-    lines: (it.lines || []).map((l) => ({ who: it.chars[l.who]?.name || '', text: l.text })), look: it.look || null, move: it.move || null, out: it.out || null, caption: it.status === 'done' ? it.caption : '', tags: it.tags || [], planned: it.planned || null,
+    lines: (it.lines || []).map((l) => ({ who: it.chars[l.who]?.name || '', text: l.text })), look: it.look || null, move: it.move || null, text: it.text || null, out: it.out || null, caption: it.status === 'done' ? it.caption : '', tags: it.tags || [], planned: it.planned || null,
     thumb: it.status === 'done' ? `api/promo/${it.id}/file/thumb.jpg` : (it.keys?.[0]?.file ? `api/promo/${it.id}/key/0` : '') });
   app.get('/api/promo', auth, admin(async (req, res) => {
     const items = fs.readdirSync(ITEMS).filter((f) => f.endsWith('.json')).map((f) => readJ(path.join(ITEMS, f))).filter((it) => it && it.uid === Number(req.uid)).sort((a, b) => b.at - a.at).slice(0, 60);
@@ -396,11 +397,20 @@ ${facts}
     fs.rmSync(dirOf(it), { recursive: true, force: true }); fs.rmSync(itemF(it.id), { force: true }); res.json({ ok: true });
   }));
   // 🔄 ทำภาพหลัก + คลิปใหม่ (บท/เสียงเดิม) · ใช้ตอนภาพไม่สวยหรืองานล้ม
+  // ✏️ แก้ข้อความบนคลิปแล้วประกอบใหม่ (ใช้คลิปเดิม ไม่ต้องเปิด pod)
+  app.post('/api/promo/:id/retext', auth, admin(async (req, res) => {
+    const it = getItem(req.uid, req.params.id); if (!it) return res.status(404).json({ error: 'ไม่พบ' });
+    if (it.status !== 'done' || !(it.parts || []).every((p) => p.file && fs.existsSync(p.file))) return res.status(409).json({ error: 'ทำได้เฉพาะงานที่เสร็จแล้วและยังมีคลิปเดิมอยู่' });
+    it.text = textIn(req.body?.text);
+    if (it.caption?.includes('(คลิปนี้สร้างด้วย AI)')) it.caption = it.caption.replace(/\n?🛒 \S+/g, '\n{LINK}').replace(/\n\(คลิปนี้สร้างด้วย AI\)$/, '');
+    it.status = 'making'; it.out = null; saveItem(it); res.json({ item: view(it) });
+    finish(it.id).catch((e) => { const x = readJ(itemF(it.id)); if (x) fail(x, e.message); });
+  }));
   app.post('/api/promo/:id/redo', auth, admin(async (req, res) => {
     const it = getItem(req.uid, req.params.id); if (!it) return res.status(404).json({ error: 'ไม่พบ' });
     if (['writing', 'making'].includes(it.status)) return res.status(409).json({ error: 'กำลังทำอยู่ รอสักครู่' });
     it.err = ''; it.out = null; it.planned = null;
-    if (req.body?.look) it.look = dirIn(req.body.look); if (req.body?.move && it.mode === 'talk') it.move = dirIn(req.body.move); // 🎬 กำกับใหม่ก่อนทำซ้ำ
+    if (req.body?.text) it.text = textIn(req.body.text); if (req.body?.look) it.look = dirIn(req.body.look); if (req.body?.move && it.mode === 'talk') it.move = dirIn(req.body.move); // 🎬 กำกับใหม่ก่อนทำซ้ำ
     if (it.mode === 'talk' && !it.segs?.length) { it.status = 'writing'; saveItem(it); res.json({ item: view(it) }); return build(it.id).catch((e) => { const x = readJ(itemF(it.id)); if (x) fail(x, e.message); }); }
     if (it.mode !== 'talk' && !fs.existsSync(path.join(dirOf(it), 'cut.mp4'))) { it.status = 'writing'; saveItem(it); res.json({ item: view(it) }); return build(it.id).catch((e) => { const x = readJ(itemF(it.id)); if (x) fail(x, e.message); }); }
     const chars = it.chars.map((c) => ({ ...charOf(it.uid, c.slug, it.mode), voice: c.voice })); const prop = await propOf(it.uid, it.prop.slug);

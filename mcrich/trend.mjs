@@ -113,6 +113,9 @@ export const scailOrient = (api, landscape) => {
   if (w) w.inputs.value = hv; else rz.inputs[wk] = hv; if (h) h.inputs.value = wv; else rz.inputs[hk] = wv;
   return true;
 };
+// 🖼️ แนวนอน: ภาพอ้างอิงตัวละคร (แนวตั้ง) ต้องเติมขอบดำให้เป็น 16:9 ก่อน · ไม่งั้นโหนดครอปกลางเหลือแถบกลางตัว หน้า/ชุดหาย (ทดสอบ 21 ธ.ค.: ได้ Goku ชุดส้มแทนโย)
+// โหมดแทนคนวางตัวละครบนพื้นดำอยู่แล้ว → ขอบดำไม่กระทบ
+export const padLandArgs = (src, out) => ['-v', 'error', '-y', '-i', src, '-vf', "pad=w='max(iw,ceil(ih*16/9/2)*2)':h='max(ih,ceil(iw*9/16/2)*2)':x='(ow-iw)/2':y='(oh-ih)/2':color=black", '-frames:v', '1', out];
 export const chunkCount = (frames, info) => (frames <= info.F ? 1 : 1 + Math.ceil((frames - info.F) / info.S));
 // workflow ของช่วงที่ k (นับจาก 1): ตัดเฟรมต้นแบบเริ่มที่ S×(k−1) · ช่วง 2 ขึ้นไปรับวิดีโอช่วงก่อนเป็น previous_frames
 export const chunkApi = (api, info, k) => {
@@ -250,7 +253,7 @@ export function registerTrend(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
     const txtIn = w.inputs.find((x) => x.kind === 'text' && !/neg/i.test(`${x.input} ${x.title}`));
     const values = txtIn && it.prompt ? { [txtIn.key]: it.prompt } : {};
     const send = async (img, seg, extra = {}) => {
-      const i = it.parts.length; const files = { [iIn.key]: { path: img.file, name: img.name, as: img.name, sub: img.sub } };
+      const i = it.parts.length; const rf = mode === 'replace' && it.land ? await landRef(it, img) : img; const files = { [iIn.key]: { path: rf.file, name: rf.name, as: rf.name, sub: rf.sub } };
       const secs = seg[1] - seg[0];
       if (vIn && ['dance', 'replace'].includes(mode)) files[vIn.key] = { path: cut, name: 'drive.mp4', as: `trend_${id}.mp4`, sub: 'mcrich/trend' };
       if (aIn && ['lipsync', 'music'].includes(mode)) {
@@ -282,6 +285,11 @@ export function registerTrend(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
     res.json({ item: view(it), cap, warn: [...(!duoSing && (Number(b.end) || sm.dur) - start > cap + 0.05 ? [`workflow นี้ทำได้ยาวสุด ${cap} วิ · ตัดเหลือ ${dur} วิ`] : []), ...imgs.filter((x) => x.missFrame).map((x) => `${x.name0} ยังไม่มีภาพกรอบที่เลือก · ใช้ภาพที่มีแทน`), ...imgs.filter((x) => !frame && ['dance', 'music', 'replace'].includes(mode) && !x.full).map((x) => `${x.name0} ยังไม่มีภาพเต็มตัว (ใช้ภาพที่มีแทน ท่าเต้นอาจไม่ครบ)`)] });
   }));
 
+  const landRef = async (it, img) => {
+    const name = `${path.basename(img.name, path.extname(img.name))}_land.png`; const out = path.join(dirOf(it), name);
+    if (!fs.existsSync(out)) await ff(padLandArgs(img.file, out).slice(3));
+    return { ...img, file: out, name };
+  };
   // ส่งช่วงที่ k ของคลิปแทนคนแบบยาว (prev = ไฟล์วิดีโอช่วงก่อนหน้า)
   async function sendChunk(it, k, prev) {
     const w0 = comfy.wfGet(it.chain.wf); if (!w0) throw new Error('ไม่พบ workflow แทนคนในคลิป');
@@ -289,8 +297,8 @@ export function registerTrend(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
     const want = (kk) => w0.inputs.find((x) => x.kind === kk); const vIn = want('video') || want('file'), iIn = want('image');
     const api0 = chunkApi(w0.api, info, k); if (it.mode === 'replace') { scailTarget(api0, it.target, it.who?.en); if (it.land) scailOrient(api0, true); }
     const w = { ...w0, api: api0, inputs: [...w0.inputs, ...(k > 1 ? [{ key: 'mcprev.file', node: 'mcprev', input: 'file', kind: 'video' }] : [])] };
-    const img = it.chain.img;
-    const files = { [iIn.key]: { path: img.file, name: img.name, as: img.name, sub: img.sub }, [vIn.key]: { path: path.join(dirOf(it), 'cutpad.mp4'), name: 'drive.mp4', as: `trend_${it.id}.mp4`, sub: 'mcrich/trend' } };
+    const img = it.chain.img; const ref = it.land ? await landRef(it, img) : img;
+    const files = { [iIn.key]: { path: ref.file, name: ref.name, as: ref.name, sub: ref.sub }, [vIn.key]: { path: path.join(dirOf(it), 'cutpad.mp4'), name: 'drive.mp4', as: `trend_${it.id}.mp4`, sub: 'mcrich/trend' } };
     if (k > 1) files['mcprev.file'] = { path: prev, name: 'prev.mp4', as: `trend_${it.id}_prev${k - 1}.mp4`, sub: 'mcrich/trend' };
     const j = await comfy.submitOrWait({ w, values: it.chain.values, files, ref: { kind: 'trend', trendId: it.id, part: k - 1 }, label: `🕺 ${it.title} · ช่วง ${k}/${it.chain.N}`, uid: it.uid, prefix: `mcrich/trend/${it.id}_${k - 1}` });
     it.parts[k - 1] = { job: j.id, char: img.name0, seg: [0, it.dur], chunk: k, status: j.status === 'waiting' ? 'waiting' : 'queued' };

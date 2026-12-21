@@ -3326,6 +3326,7 @@ function drawTrend(keep = false) {
         <span class="muted" style="font-size:12px">ตัวแรกที่เลือกร้องก่อน แล้วสลับกันไปเรื่อยๆ</span>` : ''}</section>
     <section class="card" style="gap:10px"><b>4) รายละเอียด (ไม่บังคับ)</b>
       <label class="f">ชื่อคลิป<input type="text" id="trtitle" maxlength="80" value="${esc(TR.title)}" placeholder="เช่น Boy เต้นตามเพลงฮิต"></label>
+      ${TR.mode === 'replace' ? `<div class="f"><span>คลิปมีหลายคน → แทนคนไหน (คนอื่นอยู่เหมือนเดิม)</span><div class="chips">${[['', 'ตัวใหญ่สุดในภาพ'], ['L1', 'คนที่ 1 จากซ้าย'], ['L2', 'คนที่ 2'], ['L3', 'คนที่ 3']].map(([k, l]) => `<button type="button" class="chip" data-trtg="${k}" aria-pressed="${(TR.target || '') === k}">${l}</button>`).join('')}</div></div>` : ''}
       ${TR.mode === 'dance' ? `<div class="f"><span>ภาพตัวละครที่ใช้ (ให้ตรงกับคนในคลิปต้นฉบับ)</span><div class="chips">${[['', 'อัตโนมัติ (เต็มตัว)'], ['full', 'เต็มตัว'], ['half', 'ครึ่งตัว'], ['close', 'ใกล้/หน้า']].map(([k, l]) => `<button type="button" class="chip" data-trfr="${k}" aria-pressed="${(TR.frame || '') === k}">${l}</button>`).join('')}</div><span class="muted" style="font-size:12px">คลิปถ่ายใกล้ เห็นแค่ครึ่งตัว → เลือก "ครึ่งตัว" · ใช้ภาพเต็มตัวกับคลิปใกล้ ตัวละครจะเล็ก ลอย ไม่เข้าแทนที่จริง</span></div>` : ''}
       ${TR.mode === 'lipsync' ? '' : `<label class="f">ฉาก/บรรยากาศ (อังกฤษ)<input type="text" id="trprompt" maxlength="600" value="${esc(TR.prompt)}" placeholder="เช่น dancing on a rooftop at sunset, city lights"></label>`}
       <button type="button" class="btn" id="trgo" ${src && TR.chars.length && r && !TR.busy ? '' : 'disabled'}>${TR.busy === 'go' ? 'กำลังส่ง…' : `🚀 ส่งทำบน pod${TR.chars.length ? ` (${TR.chars.length} ตัว)` : ''}`}</button>
@@ -3356,10 +3357,11 @@ function drawTrend(keep = false) {
   const cl = $('#trclr'); if (cl) cl.onclick = () => { TR.src = null; re(); };
   const nw = $('#trnow'); if (nw) nw.onclick = () => { const v = $('#trvid'); if (!v) return; const len = Math.max(0.5, (TR.end || TR.src.dur) - TR.start); TR.start = Math.round(v.currentTime * 10) / 10; TR.end = Math.min(TR.src.dur, Math.round((TR.start + len) * 10) / 10); re(); };
   app.querySelectorAll('[data-trfr]').forEach((b) => b.onclick = () => { sv(); TR.frame = b.dataset.trfr; re(); });
+  app.querySelectorAll('[data-trtg]').forEach((b) => b.onclick = () => { sv(); TR.target = b.dataset.trtg; re(); });
   app.querySelectorAll('[data-trm]').forEach((b) => b.onclick = () => { sv(); TR.mode = b.dataset.trm; if (TR.mode === 'replace' && TR.chars.length > 1) TR.chars = TR.chars.slice(0, 1); re(); });
   app.querySelectorAll('[data-trc]').forEach((b) => b.onclick = () => { sv(); const s = b.dataset.trc; if (TR.chars.includes(s)) TR.chars = TR.chars.filter((x) => x !== s); else { if (TR.chars.length >= (TR.mode === 'replace' ? 1 : 2)) TR.chars.shift(); TR.chars.push(s); } re(); });
   const go1 = $('#trgo'); if (go1) go1.onclick = async () => { sv(); TR.busy = 'go'; re();
-    try { const r = await api('api/trend', { method: 'POST', body: { srcId: TR.src.id, mode: TR.mode, chars: TR.chars, frame: TR.mode === 'dance' ? TR.frame || '' : '', start: TR.start, end: TR.end, title: TR.title, prompt: TR.prompt, every: TR.every, cuts: TR.cuts } });
+    try { const r = await api('api/trend', { method: 'POST', body: { srcId: TR.src.id, mode: TR.mode, chars: TR.chars, frame: TR.mode === 'dance' ? TR.frame || '' : '', target: TR.mode === 'replace' ? TR.target || '' : '', start: TR.start, end: TR.end, title: TR.title, prompt: TR.prompt, every: TR.every, cuts: TR.cuts } });
       TR.items = [r.item, ...TR.items]; TR.title = ''; toast(r.warn?.length ? r.warn.join(' · ') : 'ส่งทำบน pod แล้ว · เสร็จแล้วแจ้ง LINE'); trendPoll(); } catch (e) { toast(e.message); }
     TR.busy = false; re(); };
   app.querySelectorAll('[data-trres]').forEach((b) => b.onclick = async () => {

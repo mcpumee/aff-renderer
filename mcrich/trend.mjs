@@ -83,6 +83,13 @@ export const animInfo = (api) => {
   return { kind: 'anim', an: an[0], F, P: 1, S: F - 1 };
 };
 export const chainInfoOf = (api) => scailInfo(api) || animInfo(api);
+// 👥 คลิปมีหลายคน: แทนเฉพาะคนที่เลือก คนอื่นอยู่เหมือนเดิม (เดิม object_indices ว่าง = ทุกคนในคลิปถูกแทน แต่ภาพอ้างอิงมีคนเดียว → คนอื่นหาย ตัวตนสลับ)
+// target '' = คนที่ตัวใหญ่สุดในภาพ · 'L1'..'L4' = คนที่ 1–4 นับจากซ้าย
+export const scailTarget = (api, target = '') => {
+  const m = /^L([1-4])$/.exec(String(target || ''));
+  for (const n of Object.values(api || {})) if (/^SCAIL2ColoredMask$/.test(n?.class_type || '')) { n.inputs.object_indices = m ? String(Number(m[1]) - 1) : '0'; n.inputs.sort_by = m ? 'left_to_right' : 'area'; }
+  return api;
+};
 export const chunkCount = (frames, info) => (frames <= info.F ? 1 : 1 + Math.ceil((frames - info.F) / info.S));
 // workflow ของช่วงที่ k (นับจาก 1): ตัดเฟรมต้นแบบเริ่มที่ S×(k−1) · ช่วง 2 ขึ้นไปรับวิดีโอช่วงก่อนเป็น previous_frames
 export const chunkApi = (api, info, k) => {
@@ -92,7 +99,10 @@ export const chunkApi = (api, info, k) => {
     if (k > 1) { a.mcprev = { class_type: 'LoadVideo', _meta: { title: 'ช่วงก่อนหน้า' }, inputs: { file: 'prev.mp4' } }; a.mcprevc = { class_type: 'GetVideoComponents', inputs: { video: ['mcprev', 0] } }; a[info.an].inputs.continue_motion = ['mcprevc', 0]; }
     return a;
   }
-  a[info.fb].inputs.batch_index = off; a[info.sc].inputs.video_frame_offset = off;
+  // ⚠️ บั๊กเดิม (แก้ 21 ธ.ค.): เคยตั้ง video_frame_offset = off ด้วย แต่ ImageFromBatch ตัดหน้าต่างท่าเริ่มที่ off ให้แล้ว
+  // โหนด WanSCAILToVideo ตัด pose_video[video_frame_offset − 5:] ซ้ำอีกรอบ → ช่วง 2 เหลือท่า ~10 เฟรม · ช่วง 3+ ไม่มีท่าเลย → ตัวละครค้างท่าเดียวทั้งคลิป
+  // ที่ถูก: หน้าต่างท่าตัดไว้แล้ว → offset = 0 (โหนดลบ 5 เฟรมของช่วงก่อนแล้วได้ 0 = ใช้ท่าครบ 81 เฟรมของหน้าต่าง)
+  a[info.fb].inputs.batch_index = off; a[info.sc].inputs.video_frame_offset = 0;
   if (k > 1) { a.mcprev = { class_type: 'LoadVideo', _meta: { title: 'ช่วงก่อนหน้า' }, inputs: { file: 'prev.mp4' } }; a.mcprevc = { class_type: 'GetVideoComponents', inputs: { video: ['mcprev', 0] } }; a[info.sc].inputs.previous_frames = ['mcprevc', 0]; }
   return a;
 };
@@ -194,7 +204,7 @@ export function registerTrend(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
       if (!cuts.length) { const every = Math.max(1.5, Math.min(cap, Number(b.every) || 4)); for (let t = every; t < dur - 0.5; t += every) cuts.push(Math.round(t * 100) / 100); }
       const pts = [0, ...cuts, dur]; if (pts.some((t, i) => i && t - pts[i - 1] > cap + 0.05)) return res.status(400).json({ error: `ช่วงร้องของแต่ละคนยาวได้ไม่เกิน ${cap} วิ · เพิ่มจุดสลับ` });
     }
-    const id = crypto.randomBytes(6).toString('hex'); const it = { id, uid: Number(req.uid), at: Date.now(), mode, srcId: sm.id, start, end, dur, chars: slugs.map((s, i) => ({ slug: s, name: imgs[i].name0 })),
+    const id = crypto.randomBytes(6).toString('hex'); const it = { id, uid: Number(req.uid), at: Date.now(), mode, target: mode === 'replace' && /^L[1-4]$/.test(String(b.target || '')) ? String(b.target) : '', srcId: sm.id, start, end, dur, chars: slugs.map((s, i) => ({ slug: s, name: imgs[i].name0 })),
       title: clean(b.title, 80) || `${imgs.map((x) => x.name0).join(' & ')} ${MODES[mode]}`, prompt: clean(b.prompt, 600), cuts, status: 'running', parts: [], src: sm.from };
     fs.mkdirSync(dirOf(it), { recursive: true });
     const cut = path.join(dirOf(it), 'cut.mp4'); const wav = path.join(dirOf(it), 'cut.wav');
@@ -240,7 +250,7 @@ export function registerTrend(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
     const w0 = comfy.wfGet(it.chain.wf); if (!w0) throw new Error('ไม่พบ workflow แทนคนในคลิป');
     const info = chainInfoOf(w0.api); if (!info) throw new Error('workflow นี้ไม่รองรับการต่อช่วง');
     const want = (kk) => w0.inputs.find((x) => x.kind === kk); const vIn = want('video') || want('file'), iIn = want('image');
-    const w = { ...w0, api: chunkApi(w0.api, info, k), inputs: [...w0.inputs, ...(k > 1 ? [{ key: 'mcprev.file', node: 'mcprev', input: 'file', kind: 'video' }] : [])] };
+    const w = { ...w0, api: it.mode === 'replace' ? scailTarget(chunkApi(w0.api, info, k), it.target) : chunkApi(w0.api, info, k), inputs: [...w0.inputs, ...(k > 1 ? [{ key: 'mcprev.file', node: 'mcprev', input: 'file', kind: 'video' }] : [])] };
     const img = it.chain.img;
     const files = { [iIn.key]: { path: img.file, name: img.name, as: img.name, sub: img.sub }, [vIn.key]: { path: path.join(dirOf(it), 'cutpad.mp4'), name: 'drive.mp4', as: `trend_${it.id}.mp4`, sub: 'mcrich/trend' } };
     if (k > 1) files['mcprev.file'] = { path: prev, name: 'prev.mp4', as: `trend_${it.id}_prev${k - 1}.mp4`, sub: 'mcrich/trend' };

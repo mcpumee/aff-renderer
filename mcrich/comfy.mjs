@@ -82,6 +82,20 @@ export const motionPrompt = (shot) => `${String(shot || '').split('\n').filter((
 // ส่งข้อความตามที่พิมพ์ทุกตัวอักษร (ไม่ผ่านตัวเกลาพรอมต์ของ workflow) · ภาพอ้างอิงสูงสุด 4 ภาพ = image1..image4 ในข้อความ
 export const IMG_SIZES = { '9:16': [864, 1536], '16:9': [1536, 864], '1:1': [1152, 1152], '3:4': [1008, 1344], '4:3': [1344, 1008] };
 export const QWEN = { unet: 'qwen_image_2.1_int8_convrot.safetensors', clip: 'qwen3vl_8b_int8_convrot.safetensors', vae: 'qwen_image_2.1_vae_bf16.safetensors' };
+// ⬆️ ขยายคลิป 1080p ด้วย SeedVR2 (ทดสอบ 21 ธ.ค.: คม + ผิวธรรมชาติกว่า ESRGAN) · ต้องมี node ComfyUI-SeedVR2_VideoUpscaler บน pod (runpod/seedvr2-node.sh)
+// SeedVR2 ไม่ใช้ระบบจัดการหน่วยความจำของ ComfyUI → ปล่อยโมเดลที่ค้างใน VRAM ก่อนด้วย VRAM_Debug (KJNodes) ไม่งั้น OOM
+export function seedvrGraph({ video, prefix = 'mcrich/hd', resolution = 1080 }) {
+  return {
+    1: { class_type: 'LoadVideo', inputs: { file: video } },
+    2: { class_type: 'GetVideoComponents', inputs: { video: ['1', 0] } },
+    3: { class_type: 'VRAM_Debug', inputs: { empty_cache: true, gc_collect: true, unload_all_models: true, image_pass: ['2', 0] } },
+    4: { class_type: 'SeedVR2LoadDiTModel', inputs: { model: 'seedvr2_ema_3b_fp8_e4m3fn.safetensors', device: 'cuda:0', blocks_to_swap: 0, swap_io_components: false, offload_device: 'cpu', cache_model: false, attention_mode: 'sdpa' } },
+    5: { class_type: 'SeedVR2LoadVAEModel', inputs: { model: 'ema_vae_fp16.safetensors', device: 'cuda:0', encode_tiled: true, encode_tile_size: 1024, encode_tile_overlap: 128, decode_tiled: true, decode_tile_size: 1024, decode_tile_overlap: 128, tile_debug: 'false', offload_device: 'cpu', cache_model: false } },
+    6: { class_type: 'SeedVR2VideoUpscaler', inputs: { image: ['3', 1], dit: ['4', 0], vae: ['5', 0], seed: 42, resolution, max_resolution: 0, batch_size: 21, uniform_batch_size: false, temporal_overlap: 0, prepend_frames: 0, color_correction: 'lab', input_noise_scale: 0, latent_noise_scale: 0, offload_device: 'cpu', enable_debug: false } },
+    7: { class_type: 'CreateVideo', inputs: { images: ['6', 0], fps: ['2', 2] } },
+    8: { class_type: 'SaveVideo', inputs: { video: ['7', 0], filename_prefix: prefix, format: 'mp4', codec: 'h264' } },
+  };
+}
 export function qwenGraph({ prompt, neg = '', refs = [], ratio = '9:16', batch = 1, seed = 0, steps = 25, prefix = 'mcrich/img' }) {
   const [width, height] = IMG_SIZES[ratio] || IMG_SIZES['9:16'];
   const g = {
@@ -869,5 +883,8 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
   // ลบงานเก่าเกิน 30 วัน
   const sweep = () => { const cut = Date.now() - KEEP_DAYS * 864e5; for (const f of fs.readdirSync(JOBS)) { const j = readJ(path.join(JOBS, f)); if (j && j.at < cut) { fs.rmSync(path.join(OUT, j.id), { recursive: true, force: true }); fs.rmSync(path.join(JOBS, f), { force: true }); } } };
   setTimeout(sweep, 90e3); setInterval(sweep, 6 * 3600e3).unref?.();
-  return { submitOrWait, jobGet, wfGet, wfList, jobView, outFile: (j, f) => path.join(OUT, j.id, f), onDone: (fn) => HOOKS.push(fn), isAdmin, role: (k) => wfGet(cfg()[k]), qwenGraph, cancelJob };
+  // ⬆️ ส่งงานขยาย 1080p: อัปคลิปขึ้น pod (ไว้ชั้นบนสุดของ input เพราะ LoadVideo ของ ComfyUI ไม่อ่านโฟลเดอร์ย่อย) → SeedVR2 → ผลกลับมาเป็น outputs ของงาน (เสียงเดิมให้โมดูลที่เรียกใส่กลับเอง)
+  const hdSubmit = ({ file, uid, label, ref }) => { const as = `hd_${crypto.randomBytes(5).toString('hex')}${path.extname(file) || '.mp4'}`;
+    return submitOrWait({ w: { id: 'hd', name: '⬆️ ขยาย 1080p (SeedVR2)', api: seedvrGraph({ video: as, prefix: `mcrich/hd/${ref?.id || 'x'}` }), inputs: [] }, uploads: [{ path: file, as, sub: '' }], ref, label, uid }); };
+  return { hdSubmit, submitOrWait, jobGet, wfGet, wfList, jobView, outFile: (j, f) => path.join(OUT, j.id, f), onDone: (fn) => HOOKS.push(fn), isAdmin, role: (k) => wfGet(cfg()[k]), qwenGraph, cancelJob };
 }

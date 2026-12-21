@@ -10,6 +10,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import multer from 'multer';
 import { execFile } from 'node:child_process';
+import { registerHd } from './hd.mjs';
 
 const W = 720, H = 1280, FPS = 25;
 export const MODES = { dance: 'เต้นตาม', replace: 'แทนคนในคลิป', lipsync: 'ลิปซิงก์', music: 'เต้นจากเพลง' };
@@ -105,6 +106,7 @@ export function registerTrend(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
   const getItem = (uid, id) => { const f = itemF(id); const it = f && readJ(f); return it && it.uid === Number(uid) ? it : null; };
   const saveItem = (it) => writeJ(itemF(it.id), it);
   const dirOf = (it) => path.join(ROOT, it.id);
+  registerHd(app, { base: 'trend', auth, admin, comfy, itemF, getItem, saveItem, dirOf, log, notify }); // ⬆️ ขยาย 1080p
   const srcF = (id) => (/^[\w-]{6,30}$/.test(id || '') ? path.join(SRC, `${id}.mp4`) : null);
 
   // คลิปต้นฉบับ → mp4 มาตรฐาน (h264 · ยาวไม่เกิน 3 นาที) + ภาพปก
@@ -171,7 +173,8 @@ export function registerTrend(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
     const slugs = [...new Set((Array.isArray(b.chars) ? b.chars : []).map((x) => clean(x, 20)).filter(Boolean))].slice(0, 2);
     if (!slugs.length) return res.status(400).json({ error: 'เลือกตัวละครอย่างน้อย 1 ตัว' });
     if (mode === 'replace' && slugs.length > 1) return res.status(400).json({ error: 'แบบ "แทนคนในคลิป" ทำได้ทีละ 1 ตัว · คู่ใช้แบบ "เต้นตาม"' });
-    const frame = ['full', 'half', 'close'].includes(b.frame) ? b.frame : '';
+    // แทนคน (SCAIL) ต้องใช้ภาพเต็มตัวเสมอ (ทดสอบ 21 ธ.ค.: ภาพครึ่งตัว = หน้าลอยบนพื้นดำ ฉากหาย) · เลือกกรอบได้เฉพาะเต้นตาม
+    const frame = mode === 'dance' && ['full', 'half', 'close'].includes(b.frame) ? b.frame : '';
     const imgs = slugs.map((s) => charImg(req.uid, s, mode, frame)); if (imgs.some((x) => !x)) return res.status(400).json({ error: 'ตัวละครที่เลือกยังไม่มีภาพในคลัง' });
     // ต่อช่วงได้: แทนคน (SCAIL-2) และเต้นตาม (Wan Animate 2) แบบตัวเดียว · เต้นคู่ยังทำได้ช่วงเดียว
     const chainAll = ['replace', 'dance'].includes(mode) ? chainInfoOf(w.api) : null;
@@ -298,7 +301,7 @@ export function registerTrend(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
   }
 
   const view = (it) => ({ id: it.id, at: it.at, mode: it.mode, modeLabel: MODES[it.mode], title: it.title, chars: it.chars, dur: it.dur, status: it.status, err: it.err || '', cuts: it.cuts, prompt: it.prompt,
-    parts: it.parts.map((p) => ({ char: p.char, seg: p.seg, status: p.status, side: p.side || '', chunk: p.chunk || 0 })), chunks: it.chain?.N || 0, out: it.out || null, caption: it.caption || '', tags: it.tags || [], planned: it.planned || null,
+    parts: it.parts.map((p) => ({ char: p.char, seg: p.seg, status: p.status, side: p.side || '', chunk: p.chunk || 0 })), chunks: it.chain?.N || 0, out: it.out || null, hd: it.hd || null, caption: it.caption || '', tags: it.tags || [], planned: it.planned || null,
     thumb: it.status === 'done' ? `api/trend/${it.id}/file/thumb.jpg` : `api/trend/src/${it.srcId}.jpg`, src: it.src || null });
   app.get('/api/trend', auth, admin(async (req, res) => {
     const items = fs.readdirSync(ITEMS).filter((f) => f.endsWith('.json')).map((f) => readJ(path.join(ITEMS, f))).filter((it) => it && it.uid === Number(req.uid)).sort((a, b) => b.at - a.at).slice(0, 60);
@@ -306,7 +309,7 @@ export function registerTrend(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
   }));
   app.get('/api/trend/:id/file/:name', auth, admin(async (req, res) => {
     const it = getItem(req.uid, req.params.id); const nm = String(req.params.name);
-    if (!it || !/^(silent|audio)\.mp4$|^thumb\.jpg$/.test(nm)) return res.status(404).json({ error: 'ไม่พบไฟล์' });
+    if (!it || !/^(silent|audio)(_hd)?\.mp4$|^thumb\.jpg$/.test(nm)) return res.status(404).json({ error: 'ไม่พบไฟล์' });
     const f = path.join(dirOf(it), nm); if (!fs.existsSync(f)) return res.status(404).json({ error: 'ยังไม่มีไฟล์' });
     if (req.query.dl) res.setHeader('content-disposition', `attachment; filename="trend-${it.id}-${nm === 'silent.mp4' ? 'no-music' : nm}"`);
     res.sendFile(f);

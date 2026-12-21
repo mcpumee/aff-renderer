@@ -253,7 +253,8 @@ export function registerDrama(app, { q, auth, wrap, log, DATA_DIR, drive }) {
         const m = meta(req.uid, slug); if (b.name) m.name = clean(b.name, 40);
         if (m.imgs.length >= max) return res.status(400).json({ error: `${what}นี้มีครบ ${max} ภาพแล้ว ลบภาพที่ไม่ใช้ก่อน` });
         const role = PROP_ROLES.includes(String(b.role || '')) ? String(b.role) : '';
-        const im = { id: crypto.randomBytes(4).toString('hex'), ext, at: Date.now(), ...(req.file ? { orig: true } : {}), ...(role ? { role } : {}) };
+        const angle = route === 'locs' ? clean(b.angle, 30) : ''; // 📐 ภาพมุมฉาก (เช่น reverse) ที่เพิ่มจากงาน ComfyUI
+        const im = { id: crypto.randomBytes(4).toString('hex'), ext, at: Date.now(), ...(req.file ? { orig: true } : {}), ...(role ? { role } : {}), ...(angle ? { angle } : {}) };
         fs.mkdirSync(sDir(req.uid, slug), { recursive: true }); fs.copyFileSync(src, file(req.uid, slug, im));
         m.imgs.push(im); if (String(b.main) === '1' || (!m.main && req.file && drive === 'prop')) m.main = im.id;
         save(req.uid, m); touch(req.uid);

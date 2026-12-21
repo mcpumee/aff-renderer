@@ -3287,9 +3287,18 @@ async function trendView() {
   const [s, l] = await Promise.all([api('api/trend/setup'), api('api/trend')]); TR.setup = s; TR.items = l.items;
   drawTrend(); trendPoll();
 }
+// ⬆️ ขยาย 1080p (SeedVR2 บน pod) · base = 'trend' | 'promo' · เสร็จแล้วมีปุ่มดาวน์โหลดไฟล์ _hd
+const HD_LBL = { final: 'คลิป', silent: 'ไม่มีเพลง', audio: 'มีเสียงต้นฉบับ' };
+const hdHtml = (base, it) => { const h = it.hd || {}; const act = ['waiting', 'queued', 'running'].includes(h.status);
+  return `<div class="row" style="gap:6px;flex-wrap:wrap;align-items:center">${h.status === 'done' ? (h.files || []).map((n) => `<a class="btn sm" href="api/${base}/${it.id}/file/${n}_hd.mp4?dl=1">⬇️ 1080p ${HD_LBL[n] || n}</a>`).join('')
+    : `<button type="button" class="btn ghost sm" data-hd="${base}|${it.id}" ${act ? 'disabled' : ''}>${act ? (h.status === 'waiting' ? '⬆️ รอเปิด pod…' : '⬆️ กำลังขยาย 1080p…') : '⬆️ ขยาย 1080p (SeedVR2)'}</button>${h.status === 'error' ? `<span class="cal-warn" style="font-size:12px">ขยายไม่สำเร็จ: ${esc(h.err || '')}</span>` : '<span class="muted" style="font-size:12px">คลิป 30 วิ ≈ 20 นาทีบน pod</span>'}`}</div>`; };
+const hdBind = (list, redraw, poll) => app.querySelectorAll('[data-hd]').forEach((b) => b.onclick = async () => { const [base, id] = b.dataset.hd.split('|'); b.disabled = true;
+  try { const r = await api(`api/${base}/${id}/hd`, { method: 'POST', body: {} }); const it = list().find((x) => x.id === id); if (it) it.hd = r.hd; toast(r.hd.status === 'waiting' ? 'เข้าคิวแล้ว · จะขยายเองเมื่อเปิด pod' : 'กำลังขยาย 1080p · เสร็จแล้วแจ้ง LINE'); } catch (e) { toast(e.message); }
+  redraw(); poll(); });
+const hdAct = (it) => ['waiting', 'queued', 'running'].includes(it.hd?.status);
 function trendPoll() {
   clearTimeout(TR.poll);
-  if (!TR.items.some((x) => !['done', 'error'].includes(x.status))) return;
+  if (!TR.items.some((x) => !['done', 'error'].includes(x.status) || hdAct(x))) return;
   TR.poll = setTimeout(async () => { if (!location.hash.includes('tab=trend')) return; try { TR.items = (await api('api/trend')).items; drawTrend(true); } catch {} trendPoll(); }, 8000);
 }
 function drawTrend(keep = false) {
@@ -3316,7 +3325,7 @@ function drawTrend(keep = false) {
         <span class="muted" style="font-size:12px">ตัวแรกที่เลือกร้องก่อน แล้วสลับกันไปเรื่อยๆ</span>` : ''}</section>
     <section class="card" style="gap:10px"><b>4) รายละเอียด (ไม่บังคับ)</b>
       <label class="f">ชื่อคลิป<input type="text" id="trtitle" maxlength="80" value="${esc(TR.title)}" placeholder="เช่น Boy เต้นตามเพลงฮิต"></label>
-      ${['replace', 'dance'].includes(TR.mode) ? `<div class="f"><span>ภาพตัวละครที่ใช้ (ให้ตรงกับคนในคลิปต้นฉบับ)</span><div class="chips">${[['', 'อัตโนมัติ (เต็มตัว)'], ['full', 'เต็มตัว'], ['half', 'ครึ่งตัว'], ['close', 'ใกล้/หน้า']].map(([k, l]) => `<button type="button" class="chip" data-trfr="${k}" aria-pressed="${(TR.frame || '') === k}">${l}</button>`).join('')}</div><span class="muted" style="font-size:12px">คลิปถ่ายใกล้ เห็นแค่ครึ่งตัว → เลือก "ครึ่งตัว" · ใช้ภาพเต็มตัวกับคลิปใกล้ ตัวละครจะเล็ก ลอย ไม่เข้าแทนที่จริง</span></div>` : ''}
+      ${TR.mode === 'dance' ? `<div class="f"><span>ภาพตัวละครที่ใช้ (ให้ตรงกับคนในคลิปต้นฉบับ)</span><div class="chips">${[['', 'อัตโนมัติ (เต็มตัว)'], ['full', 'เต็มตัว'], ['half', 'ครึ่งตัว'], ['close', 'ใกล้/หน้า']].map(([k, l]) => `<button type="button" class="chip" data-trfr="${k}" aria-pressed="${(TR.frame || '') === k}">${l}</button>`).join('')}</div><span class="muted" style="font-size:12px">คลิปถ่ายใกล้ เห็นแค่ครึ่งตัว → เลือก "ครึ่งตัว" · ใช้ภาพเต็มตัวกับคลิปใกล้ ตัวละครจะเล็ก ลอย ไม่เข้าแทนที่จริง</span></div>` : ''}
       ${TR.mode === 'lipsync' ? '' : `<label class="f">ฉาก/บรรยากาศ (อังกฤษ)<input type="text" id="trprompt" maxlength="600" value="${esc(TR.prompt)}" placeholder="เช่น dancing on a rooftop at sunset, city lights"></label>`}
       <button type="button" class="btn" id="trgo" ${src && TR.chars.length && r && !TR.busy ? '' : 'disabled'}>${TR.busy === 'go' ? 'กำลังส่ง…' : `🚀 ส่งทำบน pod${TR.chars.length ? ` (${TR.chars.length} ตัว)` : ''}`}</button>
       <span class="muted" style="font-size:12px">ได้ 2 ไฟล์: แบบไม่มีเพลง (ไว้โพสต์ แล้วกดใส่เสียงเทรนด์ในแอป TikTok/IG กันโดนเคลม) + แบบมีเสียงต้นฉบับ (ไว้ดูจังหวะ)</span></section>`;
@@ -3328,6 +3337,7 @@ function drawTrend(keep = false) {
       ${it.chunks && it.status !== 'done' ? `<button type="button" class="btn ghost sm" data-trres="${it.id}" style="align-self:flex-start">▶️ ทำต่อจากช่วงที่ค้าง (เสร็จแล้ว ${it.parts.filter((p) => p.status === 'done').length}/${it.chunks})</button>` : ''}
       ${it.status === 'done' ? `<video src="api/trend/${it.id}/file/${it.out?.audio ? 'audio' : 'silent'}.mp4" controls playsinline style="width:100%;max-height:420px;border-radius:12px;background:#000"></video>
         <div class="row" style="gap:6px;flex-wrap:wrap"><a class="btn sm" href="api/trend/${it.id}/file/silent.mp4?dl=1">⬇️ ไม่มีเพลง (โพสต์)</a>${it.out?.audio ? `<a class="btn dark sm" href="api/trend/${it.id}/file/audio.mp4?dl=1">⬇️ มีเสียงต้นฉบับ</a>` : ''}<button type="button" class="btn dark sm" data-trcp="${it.id}">📋 แคปชั่น</button></div>
+        ${hdHtml('trend', it)}
         ${it.planned ? `<span class="muted" style="font-size:12px">✅ อยู่ในแผนโพสต์: ${esc(it.planned.series)} · ${esc(it.planned.ep)}</span>` : `<details class="card" style="padding:10px;background:var(--s2)"><summary><b>📅 ใส่แผนโพสต์</b></summary>
           <div class="chips" data-trpl="${it.id}">${[['tiktok', 'TikTok'], ['ig', 'IG Reels'], ['fb', 'FB Reels'], ['yts', 'YT Shorts'], ['fbgroup', 'FB กลุ่ม']].map(([k, l]) => `<button type="button" class="chip" data-p="${k}" aria-pressed="${['tiktok', 'ig'].includes(k)}">${l}</button>`).join('')}</div>
           <div class="grid2"><label class="f">วัน<input type="date" data-trd="${it.id}" value="${ppToday()}"></label><label class="f">เวลา<input type="time" data-trt="${it.id}" value="18:00"></label></div>
@@ -3348,7 +3358,7 @@ function drawTrend(keep = false) {
   app.querySelectorAll('[data-trm]').forEach((b) => b.onclick = () => { sv(); TR.mode = b.dataset.trm; if (TR.mode === 'replace' && TR.chars.length > 1) TR.chars = TR.chars.slice(0, 1); re(); });
   app.querySelectorAll('[data-trc]').forEach((b) => b.onclick = () => { sv(); const s = b.dataset.trc; if (TR.chars.includes(s)) TR.chars = TR.chars.filter((x) => x !== s); else { if (TR.chars.length >= (TR.mode === 'replace' ? 1 : 2)) TR.chars.shift(); TR.chars.push(s); } re(); });
   const go1 = $('#trgo'); if (go1) go1.onclick = async () => { sv(); TR.busy = 'go'; re();
-    try { const r = await api('api/trend', { method: 'POST', body: { srcId: TR.src.id, mode: TR.mode, chars: TR.chars, frame: TR.frame || '', start: TR.start, end: TR.end, title: TR.title, prompt: TR.prompt, every: TR.every, cuts: TR.cuts } });
+    try { const r = await api('api/trend', { method: 'POST', body: { srcId: TR.src.id, mode: TR.mode, chars: TR.chars, frame: TR.mode === 'dance' ? TR.frame || '' : '', start: TR.start, end: TR.end, title: TR.title, prompt: TR.prompt, every: TR.every, cuts: TR.cuts } });
       TR.items = [r.item, ...TR.items]; TR.title = ''; toast(r.warn?.length ? r.warn.join(' · ') : 'ส่งทำบน pod แล้ว · เสร็จแล้วแจ้ง LINE'); trendPoll(); } catch (e) { toast(e.message); }
     TR.busy = false; re(); };
   app.querySelectorAll('[data-trres]').forEach((b) => b.onclick = async () => {
@@ -3359,6 +3369,7 @@ function drawTrend(keep = false) {
   app.querySelectorAll('[data-trdel]').forEach((b) => b.onclick = async () => { if (!confirm('ลบคลิปนี้?')) return; try { await api(`api/trend/${b.dataset.trdel}`, { method: 'DELETE' }); TR.items = TR.items.filter((x) => x.id !== b.dataset.trdel); re(); } catch (e) { toast(e.message); } });
   app.querySelectorAll('[data-trcp]').forEach((b) => b.onclick = () => { const it = TR.items.find((x) => x.id === b.dataset.trcp); copyTxt(`${it.caption}\n${it.tags.join(' ')}`); });
   app.querySelectorAll('[data-trpl] [data-p]').forEach((b) => b.onclick = () => b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') === 'true' ? 'false' : 'true'));
+  hdBind(() => TR.items, re, trendPoll);
   app.querySelectorAll('[data-trplan]').forEach((b) => b.onclick = async () => { const id = b.dataset.trplan;
     const body = { platforms: [...app.querySelectorAll(`[data-trpl="${id}"] [aria-pressed="true"]`)].map((x) => x.dataset.p), date: $(`[data-trd="${id}"]`).value, time: $(`[data-trt="${id}"]`).value, series: $(`[data-trse="${id}"]`).value };
     try { const r = await api(`api/trend/${id}/plan`, { method: 'POST', body }); const it = TR.items.find((x) => x.id === id); it.planned = { series: body.series, ep: it.title }; toast(`เพิ่มเข้าแผนโพสต์ ${r.n} รายการ`); re(); } catch (e) { toast(e.message); } });
@@ -3391,7 +3402,7 @@ async function promoView() {
 }
 function promoPoll() {
   clearTimeout(PM.poll);
-  if (!PM.items.some((x) => !['done', 'error'].includes(x.status))) return;
+  if (!PM.items.some((x) => !['done', 'error'].includes(x.status) || hdAct(x))) return;
   PM.poll = setTimeout(async () => { if (!location.hash.includes('tab=promo')) return; try { PM.items = (await api('api/promo')).items;
     // กำลังพิมพ์/พิมพ์ด้วยเสียงอยู่ในช่องไหนก็ตาม → ไม่วาดหน้าใหม่เลย (ไม่งั้นการพิมพ์เสียงขาดตอน) · รอพิมพ์เสร็จ (ออกจากช่อง) ค่อยอัปเดตสถานะงาน
     const fa = document.activeElement; if (fa && app.contains(fa) && /^(INPUT|TEXTAREA|SELECT)$/.test(fa.tagName)) PM.dirty = true; else drawPromo(true);
@@ -3457,6 +3468,7 @@ function drawPromo(keep = false) {
       ${it.lines.length ? `<details><summary class="muted" style="font-size:13px">บทพูด ${it.lines.length} ประโยค</summary><ol style="margin:6px 0 0;padding-inline-start:20px;font-size:13px">${it.lines.map((l) => `<li>${it.chars.length > 1 ? `<b>${esc(l.who)}:</b> ` : ''}${esc(l.text)}</li>`).join('')}</ol></details>` : ''}
       ${it.status === 'done' ? `<video src="api/promo/${it.id}/file/${it.out?.final ? 'final' : it.out?.audio ? 'audio' : 'silent'}.mp4" controls playsinline style="width:100%;max-height:420px;border-radius:12px;background:#000"></video>
         <div class="row" style="gap:6px;flex-wrap:wrap">${it.out?.final ? `<a class="btn sm" href="api/promo/${it.id}/file/final.mp4?dl=1">⬇️ ดาวน์โหลดคลิป</a>` : `<a class="btn sm" href="api/promo/${it.id}/file/silent.mp4?dl=1">⬇️ ไม่มีเพลง (โพสต์)</a>${it.out?.audio ? `<a class="btn dark sm" href="api/promo/${it.id}/file/audio.mp4?dl=1">⬇️ มีเสียงต้นฉบับ</a>` : ''}`}<button type="button" class="btn dark sm" data-pmcp="${it.id}">📋 แคปชั่น + ลิงก์</button></div>
+        ${hdHtml('promo', it)}
         ${it.planned ? `<span class="muted" style="font-size:12px">✅ อยู่ในแผนโพสต์: ${esc(it.planned.series)} · ${esc(it.planned.ep)}</span>` : `<details class="card" style="padding:10px;background:var(--s2)"><summary><b>📅 ใส่แผนโพสต์</b></summary>
           <div class="chips" data-pmpl="${it.id}">${[['tiktok', 'TikTok'], ['shopee', 'Shopee Video'], ['ig', 'IG Reels'], ['fb', 'FB Reels'], ['fbgroup', 'FB กลุ่ม'], ['thaimart', 'Thaimart']].map(([k, l]) => `<button type="button" class="chip" data-p="${k}" aria-pressed="${['tiktok', 'shopee'].includes(k)}">${l}</button>`).join('')}</div>
           <div class="grid2"><label class="f">วัน<input type="date" data-pmd="${it.id}" value="${ppToday()}"></label><label class="f">เวลา<input type="time" data-pmtm="${it.id}" value="19:00"></label></div>
@@ -3539,6 +3551,7 @@ function drawPromo(keep = false) {
   app.querySelectorAll('[data-pmrgo]').forEach((b) => b.onclick = async () => { const id = b.dataset.pmrgo; const r = rdOf(id); b.disabled = true;
     try { const x = await api(`api/promo/${id}/redo`, { method: 'POST', body: { look: r.look, move: r.move } }); PM.items = PM.items.map((i) => (i.id === id ? x.item : i)); delete PM.rd[id]; toast('สั่งทำใหม่ตามที่กำกับแล้ว'); promoPoll(); } catch (e) { toast(e.message); }
     re(); });
+  hdBind(() => PM.items, re, promoPoll);
   app.querySelectorAll('[data-pmredo]').forEach((b) => b.onclick = async () => { try { const x = await api(`api/promo/${b.dataset.pmredo}/redo`, { method: 'POST', body: {} }); PM.items = PM.items.map((i) => (i.id === x.item.id ? x.item : i)); toast('สั่งทำใหม่แล้ว'); re(); promoPoll(); } catch (e) { toast(e.message); } });
   app.querySelectorAll('[data-pmcp]').forEach((b) => b.onclick = () => { const it = PM.items.find((x) => x.id === b.dataset.pmcp); copyTxt(`${it.caption}\n${it.tags.join(' ')}`); });
   app.querySelectorAll('[data-pmpl] [data-p]').forEach((b) => b.onclick = () => b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') === 'true' ? 'false' : 'true'));

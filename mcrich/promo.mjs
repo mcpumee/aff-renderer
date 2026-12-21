@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
+import { registerHd } from './hd.mjs';
 import { elTts, geminiJson } from './video.mjs';
 import { qwenGraph } from './comfy.mjs';
 import { fpsOf, fitLen, capOf } from './trend.mjs';
@@ -74,6 +75,7 @@ export function registerPromo(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
   const getItem = (uid, id) => { const f = itemF(id); const it = f && readJ(f); return it && it.uid === Number(uid) ? it : null; };
   const saveItem = (it) => writeJ(itemF(it.id), it);
   const dirOf = (it) => path.join(ROOT, it.id);
+  registerHd(app, { base: 'promo', auth, admin, comfy, itemF, getItem, saveItem, dirOf, log, notify }); // ⬆️ ขยาย 1080p
   const fail = (it, msg) => { it.status = 'error'; it.err = clean(msg, 300); saveItem(it); notify?.(it.uid, `❌ ตัวละครขายของไม่สำเร็จ: ${it.title}\n${it.err}${link ? `\n${link}` : ''}`).catch(() => {}); };
 
   // ภาพตัวละคร: พูด = ภาพต้นแบบ/หน้าตรง · เต้น/แทนคน = ภาพเต็มตัวก่อน
@@ -380,7 +382,7 @@ ${facts}
   // ---- ดู/จัดการ ----
   const view = (it) => ({ id: it.id, at: it.at, mode: it.mode, modeLabel: MODES[it.mode], title: it.title, tone: it.tone, chars: it.chars.map((c) => ({ slug: c.slug, name: c.name })), prop: it.prop, loc: it.loc, dur: it.dur, len: it.len,
     status: it.status, err: it.err || '', keys: (it.keys || []).map((k, i) => ({ char: k.char, status: k.status, img: k.file ? `api/promo/${it.id}/key/${i}` : '' })), parts: (it.parts || []).map((p) => ({ char: p.char, status: p.status })),
-    lines: (it.lines || []).map((l) => ({ who: it.chars[l.who]?.name || '', text: l.text })), look: it.look || null, move: it.move || null, text: it.text || null, out: it.out || null, caption: it.status === 'done' ? it.caption : '', tags: it.tags || [], planned: it.planned || null,
+    lines: (it.lines || []).map((l) => ({ who: it.chars[l.who]?.name || '', text: l.text })), look: it.look || null, move: it.move || null, text: it.text || null, out: it.out || null, hd: it.hd || null, caption: it.status === 'done' ? it.caption : '', tags: it.tags || [], planned: it.planned || null,
     thumb: it.status === 'done' ? `api/promo/${it.id}/file/thumb.jpg` : (it.keys?.[0]?.file ? `api/promo/${it.id}/key/0` : '') });
   app.get('/api/promo', auth, admin(async (req, res) => {
     const items = fs.readdirSync(ITEMS).filter((f) => f.endsWith('.json')).map((f) => readJ(path.join(ITEMS, f))).filter((it) => it && it.uid === Number(req.uid)).sort((a, b) => b.at - a.at).slice(0, 60);
@@ -392,7 +394,7 @@ ${facts}
   }));
   app.get('/api/promo/:id/file/:name', auth, admin(async (req, res) => {
     const it = getItem(req.uid, req.params.id); const nm = String(req.params.name);
-    if (!it || !/^(final|silent|audio)\.mp4$|^thumb\.jpg$/.test(nm)) return res.status(404).json({ error: 'ไม่พบไฟล์' });
+    if (!it || !/^(final|silent|audio)(_hd)?\.mp4$|^thumb\.jpg$/.test(nm)) return res.status(404).json({ error: 'ไม่พบไฟล์' });
     const f = path.join(dirOf(it), nm); if (!fs.existsSync(f)) return res.status(404).json({ error: 'ยังไม่มีไฟล์' });
     if (req.query.dl) res.setHeader('content-disposition', `attachment; filename="promo-${it.id}-${nm === 'silent.mp4' ? 'no-music.mp4' : nm}"`);
     res.sendFile(f);
@@ -409,13 +411,13 @@ ${facts}
     if (it.status !== 'done' || !(it.parts || []).every((p) => p.file && fs.existsSync(p.file))) return res.status(409).json({ error: 'ทำได้เฉพาะงานที่เสร็จแล้วและยังมีคลิปเดิมอยู่' });
     it.text = textIn(req.body?.text);
     if (it.caption?.includes('(คลิปนี้สร้างด้วย AI)')) it.caption = it.caption.replace(/\n?🛒 \S+/g, '\n{LINK}').replace(/\n\(คลิปนี้สร้างด้วย AI\)$/, '');
-    it.status = 'making'; it.out = null; saveItem(it); res.json({ item: view(it) });
+    it.status = 'making'; it.out = null; it.hd = null; saveItem(it); res.json({ item: view(it) });
     finish(it.id).catch((e) => { const x = readJ(itemF(it.id)); if (x) fail(x, e.message); });
   }));
   app.post('/api/promo/:id/redo', auth, admin(async (req, res) => {
     const it = getItem(req.uid, req.params.id); if (!it) return res.status(404).json({ error: 'ไม่พบ' });
     if (['writing', 'making'].includes(it.status)) return res.status(409).json({ error: 'กำลังทำอยู่ รอสักครู่' });
-    it.err = ''; it.out = null; it.planned = null;
+    it.err = ''; it.out = null; it.planned = null; it.hd = null;
     if (req.body?.text) it.text = textIn(req.body.text); if (req.body?.look) it.look = dirIn(req.body.look); if (req.body?.move && it.mode === 'talk') it.move = dirIn(req.body.move); // 🎬 กำกับใหม่ก่อนทำซ้ำ
     if (it.mode === 'talk' && !it.segs?.length) { it.status = 'writing'; saveItem(it); res.json({ item: view(it) }); return build(it.id).catch((e) => { const x = readJ(itemF(it.id)); if (x) fail(x, e.message); }); }
     if (it.mode !== 'talk' && !fs.existsSync(path.join(dirOf(it), 'cut.mp4'))) { it.status = 'writing'; saveItem(it); res.json({ item: view(it) }); return build(it.id).catch((e) => { const x = readJ(itemF(it.id)); if (x) fail(x, e.message); }); }

@@ -480,7 +480,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
       const pl = B.phone?.on && B.phone.locs?.[L.c]; if (pl?.slug) { const r = drama?.locFor?.(req.uid, String(pl.slug), String(pl.id || '')); if (r) return { ...r, label: String(pl.slug) }; }
       if (!loc) return null; const k = talkOrder.indexOf(L.c); if (k < 1) return { ...loc, label: B.loc.slug };
       const all = drama?.locList?.(req.uid) || []; const bm = all.find((m) => m.slug === B.loc.slug);
-      const AO = ['reverse', 'mid', 'wide', 'high']; const angSort = (imgs) => imgs.map((im, i) => [im, AO.includes(im.angle) ? AO.indexOf(im.angle) : 9, i]).sort((a, b) => a[1] - b[1] || a[2] - b[2]).map((x) => x[0]);
+      const AO = ['reverse', 'mid', 'wide', 'high']; const angSort = (imgs) => imgs.map((im, i) => [im, AO.includes(im.angle) ? AO.indexOf(im.angle) : 9, i]).sort((a, b) => a[1] - b[1] || (a[1] < 9 ? b[2] - a[2] : a[2] - b[2])).map((x) => x[0]); // มุมซ้ำ → ภาพใหม่สุดก่อน (ตรงกับแอป)
       const cand = [...angSort((bm?.imgs || []).filter((x) => x.id !== loc.id)).map((im) => [bm.slug, im.id]),
         ...all.filter((m) => m.slug !== B.loc.slug && fam(m.slug) === fam(B.loc.slug) && fam(m.slug) !== m.slug && fam(m.slug).includes('-')).sort((a, b) => (a.slug < b.slug ? -1 : 1)).map((m) => [m.slug, (m.imgs.find((x) => x.id === m.main) || m.imgs[0])?.id]).filter((x) => x[1])];
       if (!cand.length) return { ...loc, label: B.loc.slug };

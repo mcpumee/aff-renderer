@@ -832,7 +832,8 @@ const stIsNar = (L) => !L.c || L.c === '_nar';
 const stVis = (D, B) => (D?.mode === 'narrate' ? (B.lines || []).filter((L) => String(L.text || '').trim()) : stTalk(B));
 // ภาพฉากมุมอื่นของคนพูดคนที่ 2+ (ฉากเดียวกัน): ภาพอื่นใน slug เดิมก่อน แล้วค่อยสถานที่ตระกูลเดียวกัน (เช่น uncle-pub-wide / -corner / -bar) · ต้องตรงกับเซิร์ฟเวอร์ (run-sub locAlt)
 const ANG_ORDER = ['reverse', 'mid', 'wide', 'high'];
-const stAngSort = (imgs) => imgs.map((im, i) => [im, ANG_ORDER.includes(im.angle) ? ANG_ORDER.indexOf(im.angle) : 9, i]).sort((a, b) => a[1] - b[1] || a[2] - b[2]).map((x) => x[0]);
+// มุมเดียวกันมีหลายภาพ (เช่น ย้อนมุมใหม่ที่เพิ่มทีหลัง) → ใช้ภาพที่เพิ่มล่าสุดก่อน · ต้องตรงกับ comfy.mjs angSort
+const stAngSort = (imgs) => imgs.map((im, i) => [im, ANG_ORDER.includes(im.angle) ? ANG_ORDER.indexOf(im.angle) : 9, i]).sort((a, b) => a[1] - b[1] || (a[1] < 9 ? b[2] - a[2] : a[2] - b[2])).map((x) => x[0]);
 // 📞 โทรคุย: ฉากของตัวละครคนนั้น (ตั้งใน 🎨 สไตล์ฉาก) · ต้องตรงกับเซิร์ฟเวอร์ (run-sub locAlt)
 const stPhoneLoc = (B, cid) => { const pl = B.phone?.on && B.phone.locs?.[cid]; const m = pl && (DM.locs || []).find((x) => x.slug === pl.slug); const im = m?.imgs.find((x) => x.id === pl.id); return im ? { m, im, alt: true } : null; };
 function stLocAlt(B, L) {

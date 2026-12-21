@@ -720,7 +720,7 @@ function skDraw(w) {
     <button type="button" class="btn" id="scrender" ${R?.status === 'working' ? 'disabled' : ''}>${R?.status === 'working' ? `กำลังต่อคลิป… ${esc(R.step || '')}` : '📦 ต่อเป็นคลิป'}</button>
     ${R?.status === 'error' ? `<span style="color:var(--bad,#c00);font-size:13px">ต่อคลิปไม่สำเร็จ: ${esc(R.error)}</span>` : ''}
     ${O?.f ? `<div class="card" style="gap:8px;padding:12px"><b>คลิปล่าสุด · ${O.sec?.toFixed?.(1) || ''} วิ</b><video controls playsinline preload="metadata" src="api/sclip/${SK.id}/file/${O.f}" style="width:100%;max-height:70vh;background:#000;border-radius:10px"></video>
-      <div class="grid2"><a class="btn dark" href="api/sclip/${SK.id}/file/${O.f}?dl=1">⬇️ ดาวน์โหลด MP4</a>${O.srt ? `<a class="btn ghost" href="api/sclip/${SK.id}/file/${O.srt}?dl=1">ซับ .srt</a>` : ''}</div>
+      <div class="grid2"><a class="btn dark" href="api/sclip/${SK.id}/file/${O.f}?dl=1">⬇️ ดาวน์โหลด MP4</a>${O.srt ? `<a class="btn ghost" href="api/sclip/${SK.id}/file/${O.srt}?dl=1">ซับ .srt</a>` : ''}</div>${fhdBox('sclip', SK.id)}
       ${O.warn?.length ? `<details><summary class="muted" style="font-size:13px">หมายเหตุ ${O.warn.length} ข้อ</summary><ul style="margin:4px 0;padding-left:18px;font-size:12px">${O.warn.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></details>` : ''}</div>` : ''}
   </section>`;
   const sh = (id) => C.shots.find((s) => s.id === id);
@@ -1034,7 +1034,9 @@ function stDramaHtml() {
           ${ST.auto ? `<span class="bd-hint" role="status">${esc(ST.auto)}</span>` : ''}</div>`; })() : ''}
       ${toRun.length ? `<button type="button" class="btn" id="strunep">${ST_ARM === `run:${E.id}` ? `กดอีกครั้งเพื่อยืนยัน · ${toRun.length} ฉากย่อย · ${nLines} ภาพ + ${nLines} คลิป` : `ส่งผลิตทุกฉากย่อยที่พร้อม (${toRun.length})`}</button>` : ''}
       ${(() => { const nP = subs.filter((x) => x.B.pass).length; const eo = ST_ASM.eps?.[`${E.id}-ok`]; return `<div class="bd-row" style="flex-wrap:wrap;gap:6px"><b>✅ ผ่านแล้ว ${nP}/${all} ฉากย่อย</b>${nP === all && all ? '<span class="bd-tag ok">ครบทั้ง EP · กด "ต่อคลิปทั้ง EP" ได้เลย</span>' : ''}</div>
-      <div class="bd-row" style="flex-wrap:wrap;gap:6px"><button type="button" class="btn sm" id="stasmok" ${!nP || eo?.pending ? 'disabled' : ''}>🎞️ ต่อเฉพาะฉากที่ผ่าน (${nP})</button>${stAsmLine(eo, `ep-${E.id}-ok`, `${code}-e${p2c(ST.dEp + 1)}-passed`) || ''}</div>`; })()}
+      <div class="bd-row" style="flex-wrap:wrap;gap:6px"><button type="button" class="btn sm" id="stasmok" ${!nP || eo?.pending ? 'disabled' : ''}>🎞️ ต่อเฉพาะฉากที่ผ่าน (${nP})</button>${stAsmLine(eo, `ep-${E.id}-ok`, `${code}-e${p2c(ST.dEp + 1)}-passed`) || ''}</div>
+      ${(() => { const ps = subs.filter((x) => x.B.pass && ST_ASM.subs?.[x.B.id]?.status === 'done'); const hs = (x) => (FHD[`sub|${ST.drama.id}|${x.B.id}`] || ST_ASM.subs?.[x.B.id]?.hd)?.status; const need = ps.filter((x) => !['done', 'waiting', 'queued', 'running'].includes(hs(x))); const nHd = ps.filter((x) => hs(x) === 'done').length;
+        return ps.length ? `<div class="bd-row" style="flex-wrap:wrap;gap:6px"><b>⬆️ HD ${nHd}/${ps.length} ฉากที่ผ่าน</b>${need.length ? `<button type="button" class="btn ghost sm" data-fhdall="sub|${ST.drama.id}|${need.map((x) => x.B.id).join(',')}">⬆️ ทำ HD ฉากที่ผ่านแล้ว (${need.length})</button>` : ''}<span class="bd-hint">ทุกฉากที่ต่อเป็น HD ครบ → กด "ต่อเฉพาะฉากที่ผ่าน" อีกครั้ง จะได้คลิป EP 1080p</span></div>` : ''; })()}`; })()}
       <div class="bd-acts"><button type="button" class="btn ghost sm" id="stasmep" ${em?.pending ? 'disabled' : ''}>${ST_ARM === `ep:${E.id}` ? `ยังไม่พร้อม ${notReady} ฉากย่อย · กดอีกครั้งเพื่อต่อแบบร่าง` : 'ต่อคลิปทั้ง EP'}</button>
         <button type="button" class="btn ghost sm" id="stplanall" ${ST.planBusy || !nNoPlan ? 'disabled' : ''}>${ST.planBusy ? 'AI กำลังสรุป…' : 'สรุปเหตุการณ์ทั้ง EP'}</button>
         ${nPend ? `<button type="button" class="btn ghost sm" id="stokall">อนุมัติเหตุการณ์ (${nPend})</button>` : '<button type="button" id="stokall" hidden></button>'}</div>
@@ -1153,7 +1155,7 @@ function stSubHtml(D, S, B, si, bi, code) {
 }
 const stAsmLine = (m, file, dl) => (!m ? '' : m.pending ? `<span>${m.pending === 'running' ? 'กำลังต่อคลิป…' : 'รอคิวต่อคลิป'}</span>`
   : m.status === 'error' ? `<span class="ig-warn">ต่อไม่สำเร็จ: ${esc(m.err || '')}</span>`
-  : `<span>${Math.floor(m.dur / 60)}:${p2c(Math.round(m.dur % 60))} นาที${m.draft ? ' · <b>ร่าง</b>' : ''} · <a href="api/assemble/file/${ST.drama.id}/${file}.mp4" target="_blank" rel="noopener">ดู</a> · <a href="api/assemble/file/${ST.drama.id}/${file}.srt?dl=${dl}.srt">ซับ .srt</a></span>`);
+  : `<span>${Math.floor(m.dur / 60)}:${p2c(Math.round(m.dur % 60))} นาที${m.draft ? ' · <b>ร่าง</b>' : ''}${/^ep-/.test(file) ? (m.hd ? ' · <b>⬆️ 1080p</b>' : ' · 720p') : ''} · <a href="api/assemble/file/${ST.drama.id}/${file}.mp4" target="_blank" rel="noopener">ดู</a> · <a href="api/assemble/file/${ST.drama.id}/${file}.srt?dl=${dl}.srt">ซับ .srt</a></span>${/^sub-/.test(file) ? fhdBox('sub', ST.drama.id, file.slice(4)) : ''}`);
 const p2c = (n) => String(n).padStart(2, '0');
 const stSt = (j) => (j ? `${cfStatus(j)}` : '—');
 // งานของฉากย่อย: ภาพช็อต (จากคิว) + คลิปพูด (L.clip หรือที่ต่อจากภาพช็อต)
@@ -2414,6 +2416,40 @@ document.addEventListener('click', async (e) => {
   } catch (x) { b.disabled = false; b.textContent = '⬆️ ทำ HD'; toast(x.message); }
 });
 const cfStatus = (j) => ({ waiting: '🕒 รอ pod เปิด (ส่งเองอัตโนมัติ)', queued: `⏳ รอคิว${j.queue ? ` (ลำดับ ${j.queue})` : ''}`, running: '⚙️ กำลังรัน', done: '✅ เสร็จ', error: '❌ ไม่สำเร็จ' }[j.status] || j.status);
+// ⬆️ HD ไฟล์ผลงานสรุป (ฉากย่อยละคร · เล่าเรื่องสั้น · รีวิวอวตาร): ใส่ fhdBox() ไว้ในหน้า แล้วระบบเติมสถานะ/ปุ่มให้เอง
+const FHD = {}; const FHD_BUSY = ['waiting', 'queued', 'running'];
+const fhdBox = (kind, id, key = '-') => `<span class="fhd" data-fhdbox="${kind}|${id}|${esc(key)}" style="display:inline-flex;gap:6px;flex-wrap:wrap;align-items:center"></span>`;
+const fhdUrl = (kind, id, key, dl) => `api/filehd/file?kind=${kind}&id=${encodeURIComponent(id)}&key=${encodeURIComponent(key)}${dl ? '&dl=1' : ''}`;
+function fhdInner(kind, id, key) {
+  const h = FHD[`${kind}|${id}|${key}`];
+  if (h && FHD_BUSY.includes(h.status)) return `<span class="muted" style="font-size:12px">⬆️ กำลังทำ HD 1080p${h.status === 'waiting' ? ' (รอ pod เปิด)' : '…'}</span>`;
+  if (h?.status === 'done') return `<span class="bd-tag ok">⬆️ HD 1080p</span><a class="btn ghost sm" href="${fhdUrl(kind, id, key)}" target="_blank" rel="noopener">▶️ ดู HD</a><a class="btn ghost sm" href="${fhdUrl(kind, id, key, 1)}">⬇️ โหลด HD</a>`;
+  const note = h?.status === 'error' ? `<span style="font-size:12px;color:#c33">HD ไม่สำเร็จ: ${esc(h.err || '')}</span>` : h?.status === 'stale' ? '<span class="muted" style="font-size:12px">คลิปถูกต่อใหม่ HD เดิมใช้ไม่ได้แล้ว</span>' : '';
+  return `${note}<button type="button" class="btn ghost sm" data-fhd="${kind}|${id}|${esc(key)}">⬆️ ทำ HD 1080p</button>`;
+}
+async function fhdFill(all) {
+  const boxes = [...document.querySelectorAll(all ? '[data-fhdbox]' : '[data-fhdbox]:not([data-fhdok])')]; if (!boxes.length) return;
+  const groups = {}; for (const b of boxes) { const [k, id, key] = b.dataset.fhdbox.split('|'); (groups[`${k}|${id}`] ||= new Set()).add(key); b.dataset.fhdok = '1'; }
+  for (const [g, keys] of Object.entries(groups)) {
+    const [k, id] = g.split('|');
+    try { const x = await api(`api/filehd?kind=${k}&id=${encodeURIComponent(id)}&keys=${encodeURIComponent([...keys].join(','))}`); for (const key of keys) FHD[`${k}|${id}|${key}`] = x.hd?.[key] || null; } catch { continue; }
+  }
+  for (const b of document.querySelectorAll('[data-fhdbox]')) { const [k, id, key] = b.dataset.fhdbox.split('|'); if (`${k}|${id}|${key}` in FHD) b.innerHTML = fhdInner(k, id, key); }
+}
+setInterval(() => { fhdFill(false); }, 1500);
+setInterval(() => { if ([...document.querySelectorAll('[data-fhdbox]')].some((b) => FHD_BUSY.includes(FHD[b.dataset.fhdbox]?.status))) fhdFill(true); }, 15000);
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest?.('[data-fhd],[data-fhdall]'); if (!b) return;
+  const all = b.dataset.fhdall; const [kind, id, k] = (all || b.dataset.fhd).split('|'); const keys = all ? k.split(',').filter(Boolean) : [k];
+  if (all && b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = `กดอีกครั้ง: ส่งทำ HD ${keys.length} ฉากย่อย (ใช้ pod ~40 เท่าของความยาวคลิป)`; return; }
+  b.disabled = true; b.textContent = 'กำลังส่ง…';
+  try {
+    const x = await api('api/filehd', { method: 'POST', body: all ? { kind, id, keys } : { kind, id, key: k } });
+    for (const [key, h] of Object.entries(x.hd || {})) FHD[`${kind}|${id}|${key}`] = h;
+    toast(x.error ? `ส่งแล้วบางส่วน · ${x.error}` : 'ส่งทำ HD แล้ว · เสร็จแล้วปุ่มจะเปลี่ยนเป็น "ดู HD"');
+    fhdFill(true); if (all) { b.textContent = `⬆️ ส่งทำ HD แล้ว ${Object.keys(x.hd || {}).length} ฉาก`; }
+  } catch (x) { b.disabled = false; b.textContent = '⬆️ ทำ HD 1080p'; toast(x.message); }
+});
 function cfMedia(j, poseBtn) {
   return (j.outputs || []).map((o) => `<div style="display:flex;flex-direction:column;gap:4px">${o.kind === 'video' ? (/\.gif$/i.test(o.f) ? `<img src="${cfOut(j, o)}" alt="" style="width:100%;border-radius:10px">` : `<video controls playsinline preload="metadata" src="${cfOut(j, o)}" style="width:100%;border-radius:10px;background:#000"></video>`) : o.kind === 'audio' ? `<audio controls preload="none" src="${cfOut(j, o)}" style="width:100%"></audio>` : `<img src="${cfOut(j, o)}" alt="" style="width:100%;border-radius:10px">`}<a class="btn ghost sm" href="${cfOut(j, o)}?dl=1" download="${esc(o.dl || o.src || o.f)}" style="text-decoration:none">⬇️ ดาวน์โหลด ${esc(o.dl || o.src || o.f)}</a>${jhdHtml(j, o)}${poseBtn && o.kind === 'image' ? (DM.add?.where === `job:${j.id}|${o.f}` ? dmForm(DM.add) : `<button type="button" class="btn ghost sm" data-cfpose="${j.id}|${o.f}">🧍 ตั้งเป็นท่าตัวละคร</button>`) : ''}</div>`).join('');
 }
@@ -3234,7 +3270,7 @@ function avrCard(m) {
     <b style="font-size:14px">③ เสียง ซับ และคลิปสุดท้าย</b>
     <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"><select data-avv="${m.id}" style="flex:1;min-width:160px">${voices.map(([v, l]) => `<option value="${v}"${v === m.voice ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select><label style="font-size:13px;display:flex;gap:4px;align-items:center"><input type="checkbox" data-avs="${m.id}"${m.subs ? ' checked' : ''}> ซับไทย</label></div>
     ${m.final ? `<video src="${m.final.url}" controls playsinline style="width:100%;max-height:70vh;border-radius:10px;background:#000"></video>
-      <div style="display:flex;gap:6px;flex-wrap:wrap"><a class="btn sm" href="${m.final.url}&dl=1">⬇️ MP4</a>${m.final.srt ? `<a class="btn ghost sm" href="${m.final.srt}&dl=1">⬇️ ซับ .srt</a>` : ''}<span class="muted" style="font-size:12px;align-self:center">${m.final.sec} วิ · ขึ้น Drive: review/${esc(m.slug)}/</span></div>` : ''}
+      <div style="display:flex;gap:6px;flex-wrap:wrap"><a class="btn sm" href="${m.final.url}&dl=1">⬇️ MP4</a>${m.final.srt ? `<a class="btn ghost sm" href="${m.final.srt}&dl=1">⬇️ ซับ .srt</a>` : ''}<span class="muted" style="font-size:12px;align-self:center">${m.final.sec} วิ · ขึ้น Drive: review/${esc(m.slug)}/</span></div>${fhdBox('avr', m.id)}` : ''}
     ${pr.n && pr.done === pr.n && m.step !== 'finish' ? `<button type="button" class="btn ${m.final ? 'ghost ' : ''}sm" data-avfin="${m.id}">${m.final ? '🎞️ ต่อคลิปใหม่ (หลังเปลี่ยนเสียง/ซับ)' : '🎞️ ต่อคลิป'}</button>` : ''}
     <button type="button" class="btn ghost sm" data-avdel="${m.id}" style="align-self:flex-start">ลบงานนี้</button>
   </section></details>`;

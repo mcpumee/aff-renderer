@@ -13,6 +13,7 @@ import { execFile } from 'node:child_process';
 import * as V from './video.mjs';
 import { qwenGraph } from './comfy.mjs';
 import { srtOf } from './assemble.mjs';
+import { addHdSource } from './hd.mjs';
 import { toSlug } from './drama.mjs';
 
 export const FPS = 16;                                   // Wan 2.2 Animate
@@ -93,6 +94,8 @@ export function registerAvatarReview(app, { q, auth, wrap, log, DATA_DIR, comfy,
   const dirOf = (id) => path.join(ROOT, id);
   const metaF = (id) => path.join(dirOf(id), 'meta.json');
   const get = (id) => (/^[a-f0-9]{10}$/.test(id || '') ? readJ(metaF(id)) : null);
+  // ⬆️ HD คลิปรีวิวอวตารที่เสร็จ
+  addHdSource('avr', async (_uid, id) => { const m = get(id); return m ? { file: path.join(dirOf(m.id), 'final.mp4'), label: `รีวิวอวตาร · ${m.slug || m.id}` } : null; });
   const save = (m) => writeJ(metaF(m.id), m);
   const admin = (fn) => wrap(async (req, res) => { if (!(await comfy.isAdmin(req.uid))) return res.status(403).json({ error: 'เฉพาะแอดมิน' }); return fn(req, res); });
   const up = multer({ dest: TMP, limits: { fileSize: 200 * 1024 * 1024, files: 3 } });

@@ -9,6 +9,7 @@ import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { storyCode, seasonNo, p2, castSlug } from './drama.mjs';
 import { speedFile, lineSpeed } from './scriptvoice.mjs';
+import { addHdSource, hdFileFor, hdState, fileVer } from './hd.mjs';
 
 export const W = 720, H = 1280, FPS = 25, FADE = 0.15;
 export const AMB_LV = { low: -34, mid: -30, high: -26 }; // ความดังเสียงบรรยากาศ (LUFS) · เสียงพูดอยู่ที่ -16
@@ -41,6 +42,12 @@ export function registerAssemble(app, { q, auth, wrap, log, DATA_DIR, drama, not
   const isAdmin = async (uid) => !!(await q('SELECT is_admin FROM users WHERE id=$1', [uid])).rows[0]?.is_admin;
   const admin = (fn) => wrap(async (req, res) => { if (!(await isAdmin(req.uid))) return res.status(403).json({ error: 'เฉพาะแอดมิน' }); return fn(req, res); });
   const getItem = async (uid, itemId) => (await q("SELECT id, data FROM prompt_items WHERE id=$1 AND user_id=$2 AND kind='script'", [itemId, uid])).rows[0];
+  // ⬆️ HD คลิปฉากย่อย (แบบ ก.: ทำ HD ทีละฉากย่อย → ต่อ EP ใช้ไฟล์ HD ให้เอง)
+  addHdSource('sub', async (uid, id, key) => {
+    if (!/^[\w-]{1,40}$/.test(key)) return null; const it = await getItem(uid, id); if (!it) return null;
+    let label = 'ฉากย่อย'; for (const [ei, E] of (it.data?.eps || []).entries()) for (const [si, S] of (E.scenes || []).entries()) for (const [bi, B] of (S.subs || []).entries()) if (B.id === key) label = `${E.title || `EP${ei + 1}`} ฉาก ${si + 1}.${bi + 1}`;
+    return { file: path.join(dirOf(it.id), `sub-${key}.mp4`), label, ver: readJ(metaF(it.id, `sub-${key}`), {})?.ver || '' };
+  });
   const findSub = (D, subId) => { for (const [ei, E] of (D.eps || []).entries()) for (const [si, S] of (E.scenes || []).entries()) for (const [bi, B] of (S.subs || []).entries()) if (B.id === subId) return { E, S, B, ei, si, bi }; return null; };
   const stamp = (f) => { try { return `${f}@${fs.statSync(f).mtimeMs}`; } catch { return f; } };
 
@@ -200,15 +207,22 @@ export function registerAssemble(app, { q, auth, wrap, log, DATA_DIR, drama, not
     const onlyOk = /-ok$/.test(epId); const eid = onlyOk ? epId.slice(0, -3) : epId;
     const D = it.data || {}; const E = (D.eps || []).find((e) => e.id === eid); if (!E) throw new Error('ไม่พบ EP');
     const mf = metaF(itemId, `ep-${epId}`); writeJ(mf, { ...readJ(mf, {}), pending: 'running' });
-    const parts = []; const cues = []; const warn = []; let t = 0; let draft = false;
+    const parts = []; const cues = []; const warn = []; let t = 0; let draft = false; const subsUsed = [];
     for (const [si, S] of (E.scenes || []).entries()) for (const [bi, B] of (S.subs || []).entries()) {
       if (onlyOk && !B.pass) continue;
       let m; try { m = await buildSub(uid, itemId, B.id); } catch (e) { warn.push(`ฉาก ${si + 1}.${bi + 1}: ${e.message}`); continue; }
       if (!m || m.status !== 'done') { warn.push(`ฉาก ${si + 1}.${bi + 1}: ยังไม่มีบรรทัดที่มีเสียง (ข้าม)`); continue; }
       if (m.draft) { draft = true; warn.push(`ฉาก ${si + 1}.${bi + 1}: ยังเป็นร่าง`); }
-      const src = path.join(dirOf(itemId), `sub-${B.id}.mp4`); const d = (await probe(src)).dur;
+      const src0 = path.join(dirOf(itemId), `sub-${B.id}.mp4`);
+      subsUsed.push({ B, src0, hd: hdFileFor(src0, m.ver), si, bi, m });
+    }
+    // ทุกฉากย่อยมี HD ตรงกับฉบับล่าสุด → ต่อ EP เป็น 1080p · ไม่ครบ = 720p เหมือนเดิม (บอกว่าฉากไหนยังไม่ HD)
+    const allHd = subsUsed.length > 0 && subsUsed.every((x) => x.hd); const noHd = subsUsed.filter((x) => !x.hd);
+    if (subsUsed.some((x) => x.hd) && !allHd) warn.push(`ยังไม่ HD ${noHd.length} ฉากย่อย (${noHd.slice(0, 6).map((x) => `${x.si + 1}.${x.bi + 1}`).join(', ')}) · EP นี้จึงต่อเป็น 720p`);
+    for (const { B, src0, hd, m } of subsUsed) {
+      const src = allHd ? hd : src0; const d = (await probe(src)).dur;
       // เฟดเข้า/ออกสั้นๆ ระหว่างฉากย่อย (แคชตามเวอร์ชันฉากย่อย)
-      const fx = path.join(SEG, `fade_${crypto.createHash('sha1').update(`${m.ver}|${FADE}|${W}`).digest('hex').slice(0, 20)}.mp4`);
+      const fx = path.join(SEG, `fade_${crypto.createHash('sha1').update(`${m.ver}|${FADE}|${W}${allHd ? `|hd|${fileVer(src)}` : ''}`).digest('hex').slice(0, 20)}.mp4`);
       if (!fs.existsSync(fx)) {
         const st = Math.max(0, d - FADE).toFixed(3);
         await ff(['-i', src, '-vf', `fade=t=in:st=0:d=${FADE},fade=t=out:st=${st}:d=${FADE}`, '-af', `afade=t=in:st=0:d=${FADE},afade=t=out:st=${st}:d=${FADE}`, ...ENC, `${fx}.tmp.mp4`]);
@@ -222,7 +236,7 @@ export function registerAssemble(app, { q, auth, wrap, log, DATA_DIR, drama, not
     if (!parts.length) { const m = { status: 'error', at: Date.now(), err: onlyOk ? 'ยังไม่มีฉากย่อยที่ติ๊ก ✅ ผ่านแล้ว' : 'EP นี้ยังไม่มีฉากย่อยที่ต่อได้ (ต้องมีเสียงอย่างน้อย 1 บรรทัด)', warn }; writeJ(mf, m); return m; }
     const mp4 = path.join(dirOf(itemId), `ep-${epId}.mp4`); await concat(parts, mp4);
     fs.writeFileSync(path.join(dirOf(itemId), `ep-${epId}.srt`), srtOf(cues));
-    const m = { status: 'done', at: Date.now(), ver: crypto.createHash('sha1').update(parts.join('|')).digest('hex').slice(0, 16), dur: Math.round(t * 10) / 10, subs: parts.length, draft, warn, label: `${E.title || 'EP'}${onlyOk ? ' (เฉพาะฉากที่ผ่าน)' : ''}` };
+    const m = { status: 'done', at: Date.now(), ver: crypto.createHash('sha1').update(parts.join('|')).digest('hex').slice(0, 16), dur: Math.round(t * 10) / 10, subs: parts.length, draft, warn, hd: allHd, label: `${E.title || 'EP'}${onlyOk ? ' (เฉพาะฉากที่ผ่าน)' : ''}` };
     writeJ(mf, m); drama?.touch?.(uid); return m;
   }
 
@@ -286,7 +300,7 @@ export function registerAssemble(app, { q, auth, wrap, log, DATA_DIR, drama, not
   app.get('/api/assemble/status', auth, admin(async (req, res) => {
     const it = await getItem(req.uid, req.query.itemId); if (!it) return res.status(404).json({ error: 'ไม่พบบท' });
     const d = dirOf(it.id); const out = { subs: {}, eps: {} };
-    if (fs.existsSync(d)) for (const f of fs.readdirSync(d).filter((x) => x.endsWith('.json'))) { const m = readJ(path.join(d, f), {}); const mm = f.match(/^(sub|ep)-([\w-]+)\.json$/); if (mm) out[mm[1] === 'sub' ? 'subs' : 'eps'][mm[2]] = m; }
+    if (fs.existsSync(d)) for (const f of fs.readdirSync(d).filter((x) => x.endsWith('.json'))) { const m = readJ(path.join(d, f), {}); const mm = f.match(/^(sub|ep)-([\w-]+)\.json$/); if (mm) out[mm[1] === 'sub' ? 'subs' : 'eps'][mm[2]] = mm[1] === 'sub' ? { ...m, hd: hdState(path.join(d, `sub-${mm[2]}.mp4`), m.ver) } : m; }
     res.json(out);
   }));
   app.get('/api/assemble/file/:itemId/:name', auth, admin(async (req, res) => {

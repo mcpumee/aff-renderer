@@ -8,6 +8,7 @@ import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { audioSecs, padAudio } from './comfy.mjs';
 import { speedFile, normSpeed } from './scriptvoice.mjs';
+import { addHdSource } from './hd.mjs';
 import { elTts } from './video.mjs';
 
 const clean = (v, n) => String(v ?? '').replace(/[\u0000-\u0009\u000b-\u001f]/g, ' ').trim().slice(0, n);
@@ -63,6 +64,8 @@ export function registerStoryClip(app, { q, auth, wrap, log, DATA_DIR, drama, co
   const LOCK = new Map(); // กันเขียนทับกันในรายการเดียวกัน
   const locked = (id, fn) => { const p = (LOCK.get(id) || Promise.resolve()).then(fn, fn); LOCK.set(id, p.catch(() => {})); return p; };
   const getIt = async (uid, id) => (await q("SELECT id, title, data FROM prompt_items WHERE id=$1 AND user_id=$2 AND kind='story'", [Number(id), uid])).rows[0];
+  // ⬆️ HD คลิปเล่าเรื่องที่ประกอบเสร็จ
+  addHdSource('sclip', async (uid, id) => { const it = await getIt(uid, id); const f = it?.data?.clip?.out?.f; return f ? { file: path.join(dirOf(it.id), f), label: `เล่าเรื่อง · ${it.title || ''}` } : null; });
   // แก้ data.clip แบบอ่าน-แก้-เขียน (ค่าล่าสุดจากฐานข้อมูลเสมอ)
   const edit = (uid, id, fn) => locked(String(id), async () => {
     const it = await getIt(uid, id); if (!it) { const e = new Error('ไม่พบเรื่องนี้ (บันทึกลงโฟลเดอร์ก่อน)'); e.status = 404; throw e; }

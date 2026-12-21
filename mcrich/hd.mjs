@@ -47,3 +47,65 @@ export function registerHd(app, { base, auth, admin, comfy, itemF, getItem, save
     } catch (e) { it.hd = { ...it.hd, status: 'error', err: clean(e.message, 200) }; saveItem(it); log(`${kind} mux`, it.id, e.message); }
   });
 }
+
+// ===== ⬆️ HD ของ "ไฟล์ผลงานสรุป" ในหน้าต่างๆ (ฉากย่อยละคร · เล่าเรื่องสั้น · รีวิวอวตาร) =====
+// แต่ละโมดูลลงทะเบียนแหล่งไฟล์ด้วย addHdSource(kind, async (uid, id, key) => ({ file, label }) | null)
+// สถานะเก็บข้างไฟล์: <ไฟล์>.hd.json · ผล: <ชื่อเดิม>_hd.mp4 (ภาพ SeedVR2 + เสียงเดิม) · ไฟล์เดิมเปลี่ยน (ทำใหม่) = HD เดิมใช้ไม่ได้
+const HD_SRC = {};
+export const addHdSource = (kind, fn) => { HD_SRC[kind] = fn; };
+export const hdOutOf = (file) => file.replace(/\.mp4$/i, '') + '_hd.mp4';
+const hdStateF = (file) => `${file}.hd.json`;
+export const fileVer = (file) => { try { const s = fs.statSync(file); return `${Math.round(s.mtimeMs)}|${s.size}`; } catch { return ''; } };
+// สถานะ HD ของไฟล์ (stale = ไฟล์ต้นฉบับถูกทำใหม่หลังสั่ง HD)
+// ver = เวอร์ชันเนื้อหาของต้นฉบับ (โมดูลส่งมาเองได้ เช่นฉากย่อยใช้ ver ของแผนต่อคลิป · ไม่ส่ง = เวลาแก้ไฟล์+ขนาด)
+export function hdState(file, ver = fileVer(file)) {
+  const s = readJ(hdStateF(file)); if (!s) return null;
+  const stale = s.ver && s.ver !== ver;
+  return { status: stale && s.status === 'done' ? 'stale' : s.status, err: s.err || '', at: s.at, done: s.done || 0 };
+}
+// ไฟล์ HD ที่ยังตรงกับต้นฉบับปัจจุบัน (ไม่มี = null) · ใช้ตอนต่อ EP
+export function hdFileFor(file, ver) { const s = hdState(file, ver); const o = hdOutOf(file); return s?.status === 'done' && fs.existsSync(o) ? o : null; }
+
+export function registerFileHd(app, { auth, admin, comfy, log = () => {}, notify = null }) {
+  const BUSY = ['waiting', 'queued', 'running'];
+  const src = async (uid, kind, id, key) => { const fn = HD_SRC[kind]; if (!fn) return null; try { return await fn(uid, String(id || ''), String(key || '')); } catch { return null; } };
+  const submit = async (uid, kind, id, key) => {
+    const S = await src(uid, kind, id, key); if (!S?.file || !fs.existsSync(S.file)) throw Object.assign(new Error('ยังไม่มีไฟล์ (ต่อคลิปก่อน)'), { status: 404 });
+    const V = S.ver || fileVer(S.file); const cur = hdState(S.file, V); if (BUSY.includes(cur?.status) || cur?.status === 'done') return cur;
+    const j = await comfy.hdSubmit({ file: S.file, uid, label: `⬆️ 1080p · ${clean(S.label, 50)}`, ref: { kind: 'file-hd', k: kind, id: String(id), key: String(key), uid: Number(uid) } });
+    const st = { status: j.status === 'waiting' ? 'waiting' : 'queued', job: j.id, at: Date.now(), ver: V };
+    fs.writeFileSync(hdStateF(S.file), JSON.stringify(st)); return hdState(S.file, V);
+  };
+  // สั่ง HD: { kind, id, key } หรือหลายไฟล์ { kind, id, keys: [...] }
+  app.post('/api/filehd', auth, admin(async (req, res) => {
+    const b = req.body || {}; const keys = Array.isArray(b.keys) ? b.keys.slice(0, 60) : [b.key];
+    const out = {}; let err = '';
+    for (const k of keys) { try { out[k] = await submit(req.uid, b.kind, b.id, k); } catch (e) { err = e.message; if (keys.length === 1) return res.status(e.status || 502).json({ error: clean(e.message, 200) }); } }
+    res.json({ hd: out, error: err ? clean(err, 200) : '' });
+  }));
+  app.get('/api/filehd', auth, admin(async (req, res) => {
+    const keys = String(req.query.keys ?? req.query.key ?? '').split(',').filter(Boolean).slice(0, 200); const out = {};
+    for (const k of keys) { const S = await src(req.uid, req.query.kind, req.query.id, k); if (S?.file && fs.existsSync(S.file)) out[k] = hdState(S.file, S.ver || undefined); }
+    res.json({ hd: out });
+  }));
+  app.get('/api/filehd/file', auth, admin(async (req, res) => {
+    const S = await src(req.uid, req.query.kind, req.query.id, req.query.key); const f = S?.file && hdFileFor(S.file, S.ver || undefined);
+    if (!f) return res.status(404).json({ error: 'ยังไม่มีไฟล์ HD' });
+    if (req.query.dl) res.setHeader('content-disposition', `attachment; filename="${encodeURIComponent(path.basename(f))}"`);
+    res.sendFile(f);
+  }));
+  comfy.onDone(async (j) => {
+    if (j.ref?.kind !== 'file-hd') return;
+    const S = await src(j.ref.uid, j.ref.k, j.ref.id, j.ref.key); if (!S?.file) return;
+    const sf = hdStateF(S.file); const st = readJ(sf); if (!st || st.job !== j.id) return;
+    const save = (v) => fs.writeFileSync(sf, JSON.stringify({ ...st, ...v }));
+    if (j.status === 'error') return save({ status: 'error', err: clean(j.error, 200) || 'งานบน pod ไม่สำเร็จ' });
+    const o = (j.outputs || []).find((x) => x.kind === 'video'); if (!o) return save({ status: 'error', err: 'pod ไม่ได้ส่งวิดีโอกลับมา' });
+    const out = hdOutOf(S.file);
+    try {
+      await ff(['-i', comfy.outFile(j, o.f), '-i', S.file, '-map', '0:v', '-map', '1:a?', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-shortest', '-movflags', '+faststart', `${out}.tmp.mp4`]);
+      fs.renameSync(`${out}.tmp.mp4`, out); save({ status: 'done', done: Date.now() });
+      notify?.(j.ref.uid, `⬆️ HD 1080p พร้อมแล้ว: ${clean(S.label, 60)}`).catch(() => {});
+    } catch (e) { save({ status: 'error', err: clean(e.message, 200) }); log('file-hd', j.ref.k, e.message); }
+  });
+}

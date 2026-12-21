@@ -893,7 +893,8 @@ function stWearHtml(D, S) {
       const kept = o?.en && (wr.some((w) => w.en === o.en) || o.en === pf.outfitEn);
       return `<div class="wr-row"><div class="bd-row"><b>${esc(c?.name || slug)}</b>${o?.en ? (o.by === 'me' ? '<span class="bd-tag">พี่แก้เอง</span>' : '<span class="bd-tag ok">AI เลือก</span>') : '<span class="muted" style="font-size:12px">ยังไม่ตั้ง</span>'}${o?.th ? `<span class="muted" style="font-size:12px">${esc(o.th)}</span>` : ''}</div>
         ${chips.length ? `<div class="chips">${chips.map((w) => `<button type="button" class="chip" data-wrpick="${S.id}|${cid}|${w.id}" aria-pressed="${!!o?.en && o.en === w.en}">${esc(w.th || w.en.slice(0, 32))}</button>`).join('')}</div>` : ''}
-        <label class="f"><span style="font-size:12px">พรอมต์ชุด EN · ส่งตรงไป ComfyUI</span><textarea rows="2" class="wr-en${o?.by === 'me' ? ' me' : ''}" data-wren="${S.id}|${cid}" placeholder="เช่น white short-sleeved shirt, black slacks, sneakers">${esc(o?.en || '')}</textarea></label>
+        <div class="row" style="gap:6px;align-items:flex-end"><label class="f" style="flex:1;min-width:0"><span style="font-size:12px">พิมพ์ชุดภาษาไทย → AI แปลเป็นพรอมต์ EN ให้ครั้งเดียว</span><input type="text" maxlength="200" data-wrth="${S.id}|${cid}" value="${esc(o?.th || '')}" placeholder="เช่น เสื้อเชิ้ตขาวแขนสั้น กางเกงสแล็คดำ รองเท้าผ้าใบ"></label><button type="button" class="btn sm" data-wrtr="${S.id}|${cid}">แปล → EN</button></div>
+        <label class="f"><span style="font-size:12px">พรอมต์ชุด EN · ส่งตรงไป ComfyUI (แก้เองได้ ไม่ผ่าน AI อีก)</span><textarea rows="2" class="wr-en${o?.by === 'me' ? ' me' : ''}" data-wren="${S.id}|${cid}" placeholder="เช่น white short-sleeved shirt, black slacks, sneakers">${esc(o?.en || '')}</textarea></label>
         ${o?.en ? `<div class="bd-acts">${kept ? '<span class="muted" style="font-size:12px">อยู่ในตู้เสื้อผ้าแล้ว</span>' : `<button type="button" class="btn ghost sm" data-wrkeep="${S.id}|${cid}">เก็บเข้าตู้เสื้อผ้า</button>`}<button type="button" class="btn ghost sm" data-wrclr="${S.id}|${cid}">ล้าง</button></div>` : ''}</div>`; }).join('')}
   </details>`;
 }
@@ -1479,7 +1480,13 @@ function stDramaBind(keep = () => {}) {
     try { await saveWear({ [sid]: { [cid]: { en: w.en, th: w.th || '', wid: w.id || '', by: 'me' } } }); toast('เปลี่ยนชุดแล้ว · พรอมต์ภาพช็อตของฉากนี้อัปเดตตาม'); } catch (e) { toast(e.message); } redraw(); });
   app.querySelectorAll('[data-wren]').forEach((t) => t.onchange = async () => { const [sid, cid] = t.dataset.wren.split('|'); const en = t.value.trim(); const S = sceneById(sid); const o = S?.outfits?.[cid];
     if ((o?.en || '') === en) return;
-    try { await saveWear({ [sid]: { [cid]: en ? { en, th: o?.en === en ? o.th : '', wid: '', by: 'me' } : null } }); toast(en ? 'บันทึกชุดแล้ว (ส่งตรงตามที่พิมพ์)' : 'ล้างชุดแล้ว'); } catch (e) { toast(e.message); } redraw(); });
+    try { await saveWear({ [sid]: { [cid]: en ? { en, th: o?.th || '', wid: '', by: 'me' } : null } }); toast(en ? 'บันทึกชุดแล้ว (ส่งตรงตามที่พิมพ์)' : 'ล้างชุดแล้ว'); } catch (e) { toast(e.message); } redraw(); });
+  // ไทย → EN: แปลครั้งเดียวตอนกดปุ่ม แล้วบันทึกเป็น 'พี่แก้เอง' · หลังจากนี้ EN ที่พี่แก้ส่งตรง ไม่มี AI แตะอีก
+  app.querySelectorAll('[data-wrtr]').forEach((b) => b.onclick = async () => { const [sid, cid] = b.dataset.wrtr.split('|'); const th = app.querySelector(`[data-wrth="${sid}|${cid}"]`)?.value.trim();
+    if (!th) return toast('พิมพ์ชุดภาษาไทยก่อน'); b.disabled = true; b.textContent = 'กำลังแปล…';
+    try { const en = (await api('api/prompts/outfit-en', { method: 'POST', body: { text: th } })).text; await saveWear({ [sid]: { [cid]: { en, th, wid: '', by: 'me' } } }); toast('แปลแล้ว · แก้พรอมต์ EN ต่อเองได้ (ส่งตรง)'); } catch (e) { toast(e.message); }
+    redraw(); });
+  app.querySelectorAll('[data-wrth]').forEach((t) => t.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); app.querySelector(`[data-wrtr="${t.dataset.wrth}"]`)?.click(); } });
   app.querySelectorAll('[data-wrclr]').forEach((b) => b.onclick = async () => { const [sid, cid] = b.dataset.wrclr.split('|');
     try { await saveWear({ [sid]: { [cid]: null } }); } catch (e) { toast(e.message); } redraw(); });
   app.querySelectorAll('[data-wrkeep]').forEach((b) => b.onclick = async () => { const [sid, cid] = b.dataset.wrkeep.split('|'); const o = sceneById(sid)?.outfits?.[cid]; const slug = dmCast(D, cid); if (!o?.en) return;

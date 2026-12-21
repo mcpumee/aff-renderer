@@ -3344,7 +3344,10 @@ function drawTrend(keep = false) {
     try { const r = await api(`api/trend/${id}/plan`, { method: 'POST', body }); const it = TR.items.find((x) => x.id === id); it.planned = { series: body.series, ep: it.title }; toast(`เพิ่มเข้าแผนโพสต์ ${r.n} รายการ`); re(); } catch (e) { toast(e.message); } });
 }
 // ===== 🛍️ ตัวละครขายของ: ตัวละคร 1–2 ตัว (เรื่องไหนก็ได้) + สินค้าจากคลัง + ฉาก → คลิปพร้อมโพสต์ · สั่งหลายสินค้าทิ้งไว้ได้ (pod ปิด = รอคิว) =====
-let PM = { setup: null, items: [], props: [], mode: 'talk', chars: [], picks: [], loc: '', len: 30, tone: 'fun', note: '', voices: {}, src: null, start: 0, end: 0, busy: false, pf: '', poll: 0 };
+// ✨ บทพูดคลิปขายของ: เวลาโดยประมาณ (~11 ตัวอักษร/วินาที เท่ากับที่ AI ใช้) · แปลงข้อความเป็นบรรทัดบท (ชื่อ: ข้อความ)
+const pmEst = (t) => { const n = String(t || '').split('\n').map((l) => l.replace(/^[^:：\n]{1,20}[:：]\s*/, '').trim()).join('').length; return n ? `~${Math.round(n / 11)} วิ (${n} ตัวอักษร)` : 'ยังไม่ได้พิมพ์ · AI เขียนให้ทั้งหมดได้'; };
+const pmParse = (t, names) => { let w = 0; return String(t || '').split('\n').map((l) => l.trim()).filter(Boolean).map((l) => { const m = l.match(/^([^:：]{1,20})\s*[:：]\s*(.+)$/); if (m) { const i = names.findIndex((n) => n && n.trim() === m[1].trim()); if (i >= 0) { w = i; return { who: i, text: m[2].trim() }; } } return { who: w, text: l }; }).slice(0, 24); };
+let PM = { asis: false, added: [], setup: null, items: [], props: [], mode: 'talk', chars: [], picks: [], loc: '', len: 30, tone: 'fun', note: '', voices: {}, src: null, start: 0, end: 0, busy: false, pf: '', poll: 0 };
 const PM_ST = { writing: 'เขียนบท/ทำเสียง', keys: 'ทำภาพหลัก', clips: 'ทำคลิป', making: 'ประกอบคลิป', done: 'พร้อมโพสต์', error: 'ไม่สำเร็จ' };
 const PM_HINT = { talk: 'AI เขียนบทรีวิวจากข้อมูลสินค้า → เสียงประจำตัวละคร → ภาพตัวละครถือสินค้าในฉาก → คลิปพูดหน้ากล้อง · 2 ตัว = คุยกัน ตัดสลับคนพูด', dance: 'ภาพตัวละครเต็มตัวถือสินค้าในฉาก + คลิปเต้นต้นแบบ → ตัวละครเต้นตามพร้อมสินค้า · 2 ตัว = ซ้าย-ขวา', replace: 'ภาพตัวละครถือสินค้า + คลิปต้นแบบ (คลิปรีวิวที่ถ่ายเอง/คลิปเทรนด์) → เปลี่ยนคนในคลิปเป็นตัวละคร ฉากหลังเดิม · ทีละ 1 ตัว' };
 async function promoView() {
@@ -3388,7 +3391,13 @@ function drawPromo(keep = false) {
     ${talk ? `<section class="card" style="gap:10px"><b>5) บทพูด</b>
       <div class="chips">${[15, 30, 45].map((n) => `<button type="button" class="chip" data-pmlen="${n}" aria-pressed="${PM.len === n}">${n} วิ</button>`).join('')}</div>
       <div class="chips">${Object.entries(S.tones).map(([k, l]) => `<button type="button" class="chip" data-pmt="${k}" aria-pressed="${PM.tone === k}">${esc(l)}</button>`).join('')}</div>
-      <label class="f">อยากให้พูด/เน้นอะไร (ไม่บังคับ)<input type="text" id="pmnote" maxlength="300" value="${esc(PM.note)}" placeholder="เช่น เน้นว่าทนมือ ใช้ได้ทุกวัน"></label></section>`
+      <label class="f">บทพูด · พิมพ์คร่าวๆ ได้ หรือแค่สิ่งที่อยากเน้น (ไม่บังคับ)<textarea id="pmnote" rows="5" maxlength="3000" placeholder="เช่น สวัสดีค่ะพี่ๆ วันนี้มีของดีมาป้ายยา… หรือแค่ เน้นว่าทนมือ ใช้ได้ทุกวัน">${esc(PM.note)}</textarea></label>
+      <div class="row between" style="gap:8px;flex-wrap:wrap"><span class="muted" style="font-size:12px" id="pmest">${pmEst(PM.note)}</span>
+        <button type="button" class="btn dark sm" id="pmpol" ${PM.busy ? 'disabled' : ''}>${PM.busy === 'pol' ? 'AI กำลังเกลาบท…' : `✨ AI เกลาบทให้พอดี ${PM.len} วิ`}</button></div>
+      ${PM.added?.length ? `<span class="muted" style="font-size:12px">AI เติมให้: ${PM.added.map(esc).join(' · ')}</span>` : ''}
+      <label class="row" style="gap:8px;font-size:14px;align-items:center"><input type="checkbox" id="pmasis" ${PM.asis ? 'checked' : ''}> ใช้บทนี้ตรงตามที่เขียน (1 บรรทัด = 1 ประโยค · ไม่ให้ AI แก้อีก)</label>
+      ${PM.asis && PM.chars.length === 2 ? `<span class="muted" style="font-size:12px">2 ตัวละคร: ขึ้นต้นบรรทัดด้วยชื่อ เช่น "${esc(S.chars.find((c) => c.slug === PM.chars[1])?.name || 'B')}: ..." บรรทัดที่ไม่มีชื่อ = คนเดิมพูดต่อ</span>` : ''}
+      ${PM.asis && PM.picks.length > 1 ? '<span class="cal-warn" style="font-size:12px">บทนี้จะใช้กับทุกสินค้าที่เลือก</span>' : ''}</section>`
     : `<section class="card" style="gap:10px"><b>5) คลิปต้นแบบ</b>
       ${src ? `<div class="row" style="gap:10px;align-items:flex-start"><img src="${src.thumb}" alt="" style="width:84px;border-radius:10px"><div style="display:flex;flex-direction:column;gap:4px;font-size:14px"><span>ยาว ${sec(src.dur)}${src.audio ? ' · มีเสียง' : ''}</span><button type="button" class="linkbtn" id="pmsclr">เปลี่ยนคลิป</button></div></div>
         <div class="grid2"><label class="f">เริ่มวินาทีที่<input type="number" inputmode="decimal" step="0.1" min="0" id="pms" value="${PM.start}"></label><label class="f">ถึงวินาทีที่<input type="number" inputmode="decimal" step="0.1" min="0" id="pme" value="${PM.end || src.dur}"></label></div>`
@@ -3426,13 +3435,22 @@ function drawPromo(keep = false) {
   app.querySelectorAll('[data-pmlg]').forEach((b) => b.onclick = () => { sv(); PM.lg = b.dataset.pmlg; re(); });
   app.querySelectorAll('[data-pmlen]').forEach((b) => b.onclick = () => { sv(); PM.len = Number(b.dataset.pmlen); re(); });
   app.querySelectorAll('[data-pmt]').forEach((b) => b.onclick = () => { sv(); PM.tone = b.dataset.pmt; re(); });
+  const nt = $('#pmnote'); if (nt) nt.oninput = () => { PM.note = nt.value; const e = $('#pmest'); if (e) e.textContent = pmEst(nt.value); };
+  const ai0 = $('#pmasis'); if (ai0) ai0.onchange = () => { sv(); PM.asis = ai0.checked; re(); };
+  const pol = $('#pmpol'); if (pol) pol.onclick = async () => { sv();
+    if (!PM.chars.length) return toast('เลือกตัวละครก่อน'); if (!PM.picks.length) return toast('เลือกสินค้าก่อน (AI เกลาบทตามสินค้าตัวแรก)');
+    PM.busy = 'pol'; re();
+    try { const x = await api('api/promo/polish', { method: 'POST', body: { chars: PM.chars, prop: PM.picks[0], len: PM.len, tone: PM.tone, draft: PM.note } });
+      PM.note = x.lines.map((l) => (PM.chars.length === 2 ? `${x.names[l.who] || ''}: ${l.text}` : l.text)).join('\n'); PM.added = x.added || []; PM.asis = true; toast('เกลาบทแล้ว · แก้ต่อได้เลย');
+    } catch (e) { toast(e.message); }
+    PM.busy = false; re(); };
   const got = (s) => { PM.src = s; PM.start = 0; PM.end = Math.min(s.dur, PM.setup.roles[PM.mode]?.cap || 10); PM.busy = false; re(); };
   const fi = $('#pmfile'); if (fi) fi.onchange = async () => { const f = fi.files[0]; if (!f) return; PM.busy = 'up'; re(); const fd = new FormData(); fd.append('file', f); try { got(await api('api/trend/source', { method: 'POST', body: fd })); } catch (e) { PM.busy = false; toast(e.message); re(); } };
   const lk = $('#pmlink'); if (lk) lk.onclick = async () => { const u = $('#pmurl').value.trim(); if (!u) return toast('วางลิงก์ก่อน'); PM.busy = 'link'; re(); try { got(await api('api/trend/source', { method: 'POST', body: { url: u } })); } catch (e) { PM.busy = false; toast(e.message); re(); } };
   const sc = $('#pmsclr'); if (sc) sc.onclick = () => { PM.src = null; re(); };
   const go1 = $('#pmgo'); if (go1) go1.onclick = async () => { sv(); PM.busy = 'go'; re(); let ok = 0; const errs = [];
     for (const slug of PM.picks) {
-      try { const x = await api('api/promo', { method: 'POST', body: { mode: PM.mode, chars: PM.chars, prop: slug, loc: PM.loc, len: PM.len, tone: PM.tone, note: PM.note, voices: PM.voices, srcId: PM.src?.id, start: PM.start, end: PM.end } }); PM.items = [x.item, ...PM.items]; ok++; }
+      try { const x = await api('api/promo', { method: 'POST', body: { mode: PM.mode, chars: PM.chars, prop: slug, loc: PM.loc, len: PM.len, tone: PM.tone, note: PM.asis ? '' : PM.note.slice(0, 300), script: PM.asis && PM.mode === 'talk' ? pmParse(PM.note, PM.chars.map((c) => S.chars.find((x) => x.slug === c)?.name || c)) : [], voices: PM.voices, srcId: PM.src?.id, start: PM.start, end: PM.end } }); PM.items = [x.item, ...PM.items]; ok++; }
       catch (e) { errs.push(`${(PM.props.find((p) => p.slug === slug)?.title || slug).slice(0, 24)}: ${e.message}`); }
     }
     PM.busy = false; if (ok) PM.picks = [];

@@ -108,6 +108,36 @@ export function registerPromo(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
     res.json({ modes: MODES, roles, chars, locs, tones: TONES, image: true, el: !!process.env.ELEVENLABS_API_KEY });
   }));
 
+  // บทที่พี่เกลา/แก้เองแล้ว → ใช้ตรงตามนั้น ไม่ผ่าน AI อีก (who 0 = ตัวแรก, 1 = ตัวที่สอง)
+  const scriptIn = (x, n) => (Array.isArray(x) ? x : []).map((l) => ({ who: n === 2 && Number(l?.who) === 1 ? 1 : 0, text: clean(String(l?.text || ''), 200) })).filter((l) => l.text).slice(0, 24);
+  const PROMO_RULES = 'ห้ามอ้างรักษาโรค ห้ามคำเกินจริง (100%, ดีที่สุดในโลก, เห็นผลทันที) ห้ามพูดถึงเครื่องดื่มแอลกอฮอล์หรือยี่ห้อเหล้าเบียร์ ห้ามใส่ URL ห้ามอีโมจิ';
+
+  // ---- ✨ AI เกลาบท: จากที่พิมพ์คร่าวๆ → บทพูดพอดีเวลา เติมส่วนที่ขาด (ฮุค จุดเด่น ราคา ชวนกดลิงก์) ----
+  app.post('/api/promo/polish', auth, admin(async (req, res) => {
+    const b = req.body || {};
+    const slugs = [...new Set((Array.isArray(b.chars) ? b.chars : []).map((x) => clean(x, 20)).filter(Boolean))].slice(0, 2);
+    if (!slugs.length) return res.status(400).json({ error: 'เลือกตัวละครก่อน' });
+    const chars = slugs.map((s) => charOf(req.uid, s, 'talk')); if (chars.some((x) => !x)) return res.status(400).json({ error: 'ตัวละครที่เลือกยังไม่มีภาพในคลัง' });
+    const prop = await propOf(req.uid, clean(b.prop, 40)); if (!prop) return res.status(400).json({ error: 'เลือกสินค้าก่อน (เกลาบทตามสินค้าตัวแรกที่เลือก)' });
+    const len = [15, 30, 45].includes(Number(b.len)) ? Number(b.len) : 30; const tone = TONES[b.tone] ? b.tone : 'fun';
+    const draft = String(b.draft || '').slice(0, 3000).trim(); const duo = chars.length === 2;
+    const who = chars.map((c, i) => `${i ? 'B' : 'A'} = ${c.name}${c.traits ? ` (นิสัย: ${c.traits})` : ''}${c.speech ? ` (วิธีพูด: ${c.speech})` : ''}`).join('\n');
+    try {
+      const o = await geminiJson(`คุณคือครีเอเตอร์ TikTok ไทยที่ทำคลิปรีวิวสินค้า Affiliate ยอดขายดี ช่วยเกลาบทพูดหน้ากล้องให้ยาวพอดีประมาณ ${len} วินาที (รวมประมาณ ${Math.round(len * 11)} ตัวอักษร พูดเร็วปกติ)
+${duo ? `ตัวละคร 2 คนคุยสลับกัน:\n${who}` : `ตัวละครคนเดียวพูดกับคนดู:\n${who}`}
+สินค้า: ${prop.title}\nจุดขาย: ${prop.pitch || '-'}\nราคา: ${prop.price ? baht(prop.price) : '-'}
+โทน: ${TONES[tone]}
+บทที่ผู้ใช้พิมพ์มา (อาจคร่าวๆ หรือยาว/สั้นเกิน):\n"""${draft || '(ไม่ได้พิมพ์ ให้เขียนใหม่ทั้งหมด)'}"""
+วิธีเกลา: เก็บใจความ มุก และสำนวนของผู้ใช้ไว้ให้มากที่สุด ตัด/ย่อให้พอดีเวลา · ส่วนไหนที่บทยังขาดให้เติมเอง: ฮุคแรงใน 2 วินาทีแรก → จุดเด่นที่เห็นภาพ → ราคา/ความคุ้ม → ชวนกดลิงก์ในตะกร้า
+กฎ: ภาษาพูดไทยธรรมชาติ ประโยคสั้น 1 ประโยคต่อบรรทัด · ${PROMO_RULES}
+ตอบเป็น JSON เท่านั้น: {"lines":[{"who":"A","text":"..."}],"added":["ส่วนที่เติมให้ เช่น ฮุค, ราคา, ชวนกดลิงก์"]}`);
+      const isB = (w) => { w = String(w || '').trim().toLowerCase(); return w === 'b' || w === String(chars[1]?.name || '').toLowerCase() || /^(b|2)\b/.test(w); };
+      const lines = (Array.isArray(o.lines) ? o.lines : []).map((l) => ({ who: duo && isB(l?.who) ? 1 : 0, text: clean(String(l?.text || '').replace(/[\u{1F000}-\u{1FFFF}☀-➿*#"[\]{}()]/gu, '').replace(/https?:\/\/\S+/g, ''), 200) })).filter((l) => l.text).slice(0, 24);
+      if (!lines.length) return res.status(502).json({ error: 'AI เกลาบทไม่สำเร็จ ลองใหม่' });
+      res.json({ lines, added: (Array.isArray(o.added) ? o.added : []).map((x) => clean(x, 40)).filter(Boolean).slice(0, 6), names: chars.map((c) => c.name) });
+    } catch (e) { res.status(502).json({ error: `AI เกลาบทไม่สำเร็จ: ${clean(e.message, 120)}` }); }
+  }));
+
   // ---- สั่งงาน ----
   app.post('/api/promo', auth, admin(async (req, res) => {
     const b = req.body || {}; const mode = MODES[b.mode] ? b.mode : '';
@@ -137,6 +167,7 @@ export function registerPromo(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
     const it = { id, uid: Number(req.uid), at: Date.now(), mode, status: 'writing', len: [15, 30, 45].includes(Number(b.len)) ? Number(b.len) : 30, tone: TONES[b.tone] ? b.tone : 'fun', note: clean(b.note, 300),
       chars: chars.map((c) => ({ slug: c.slug, name: c.name, voice: c.voice || '' })), prop: { slug: prop.slug, title: prop.title, link: prop.link, price: prop.price, rate: prop.rate },
       loc: loc ? clean(b.loc, 40) : '', src: src ? { id: src.id, start, end, dur, audio: !!src.audio } : null, dur,
+      script: mode === 'talk' ? scriptIn(b.script, chars.length) : [],
       title: clean(b.title, 80) || `${chars.map((c) => c.name).join(' & ')} · ${prop.title.slice(0, 30)}`, keys: [], parts: [], segs: [], lines: [], caption: '', tags: [] };
     saveItem(it);
     res.json({ item: view(it) });
@@ -154,7 +185,11 @@ export function registerPromo(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
     const rules = 'ห้ามอ้างรักษาโรค ห้ามคำเกินจริง (100%, ดีที่สุดในโลก, เห็นผลทันที) ห้ามพูดถึงเครื่องดื่มแอลกอฮอล์หรือยี่ห้อเหล้าเบียร์ ห้ามใส่ URL ห้ามอีโมจิ';
     if (it.mode === 'talk') {
       const chars0 = Math.round(it.len * 11);
-      const o = await geminiJson(`คุณคือครีเอเตอร์ TikTok ไทยที่ทำคลิปรีวิวสินค้า Affiliate ยอดขายดี เขียนบทให้ตัวละครพูดหน้ากล้อง ยาวประมาณ ${it.len} วินาที (รวมประมาณ ${chars0} ตัวอักษร)
+      const fixed = Array.isArray(it.script) && it.script.length ? it.script : null; // บทที่เกลา/แก้เองแล้ว: ใช้ตรงตามนั้น AI ทำแค่แคปชั่น/ฉาก/ท่าถือ
+      const o = await geminiJson(fixed ? `คุณคือครีเอเตอร์ TikTok ไทยที่ทำคลิปรีวิวสินค้า Affiliate บทพูดหน้ากล้องเขียนเสร็จแล้ว (ห้ามแก้บท):
+${fixed.map((l) => `${chars[l.who]?.name || ''}: ${l.text}`).join('\n')}
+${facts}
+ตอบเป็น JSON เท่านั้น: {"caption":"แคปชั่นโพสต์ 1–3 บรรทัด ปิดท้ายด้วย {LINK}","hashtags":["5-7 แท็กภาษาไทย/อังกฤษ ขึ้นต้นด้วย #"],"scene":"ถ้าไม่มีฉาก: บรรยายฉากที่เข้ากับสินค้า เป็นภาษาอังกฤษ 1 ประโยค","hold":"ท่าถือ/ใช้สินค้าตอนรีวิว ภาษาอังกฤษ 1 ประโยค"} · ${rules}` : `คุณคือครีเอเตอร์ TikTok ไทยที่ทำคลิปรีวิวสินค้า Affiliate ยอดขายดี เขียนบทให้ตัวละครพูดหน้ากล้อง ยาวประมาณ ${it.len} วินาที (รวมประมาณ ${chars0} ตัวอักษร)
 ${duo ? `ตัวละคร 2 คนคุยกันสลับกัน (คนละ 1–2 ประโยคต่อครั้ง) เปิดด้วยฮุคจาก A:\n${who}` : `ตัวละครคนเดียวพูดกับคนดู:\n${who}`}
 ${facts}
 โทน: ${TONES[it.tone]}
@@ -162,7 +197,7 @@ ${facts}
 กฎ: ภาษาพูดไทยธรรมชาติ ประโยคสั้น พูดเป็นตัวละครตามนิสัย · ${rules}
 ตอบเป็น JSON เท่านั้น: {"lines":[{"who":"A","text":"..."}],"caption":"แคปชั่นโพสต์ 1–3 บรรทัด ปิดท้ายด้วย {LINK}","hashtags":["5-7 แท็กภาษาไทย/อังกฤษ ขึ้นต้นด้วย #"],"scene":"ถ้าไม่มีฉาก: บรรยายฉากที่เข้ากับสินค้า เป็นภาษาอังกฤษ 1 ประโยค","hold":"ท่าถือ/ใช้สินค้าตอนรีวิว ภาษาอังกฤษ 1 ประโยค"}`);
       const isB = (w) => { w = String(w || '').trim().toLowerCase(); return w === 'b' || w === String(chars[1]?.name || '').toLowerCase() || w === String(chars[1]?.slug || '').toLowerCase() || /^(b|2)\b/.test(w); };
-      let lines = (Array.isArray(o.lines) ? o.lines : []).map((l) => ({ who: duo && isB(l?.who) ? 1 : 0, text: clean(String(l?.text || '').replace(/[\u{1F000}-\u{1FFFF}☀-➿*#"[\]{}()]/gu, '').replace(/https?:\/\/\S+/g, ''), 200) })).filter((l) => l.text).slice(0, 24);
+      let lines = fixed ? fixed.map((l) => ({ who: duo ? l.who : 0, text: l.text })) : (Array.isArray(o.lines) ? o.lines : []).map((l) => ({ who: duo && isB(l?.who) ? 1 : 0, text: clean(String(l?.text || '').replace(/[\u{1F000}-\u{1FFFF}☀-➿*#"[\]{}()]/gu, '').replace(/https?:\/\/\S+/g, ''), 200) })).filter((l) => l.text).slice(0, 24);
       if (!lines.length) throw new Error('AI เขียนบทไม่สำเร็จ ลองใหม่');
       if (duo && new Set(lines.map((l) => l.who)).size < 2) lines = lines.map((l, i) => ({ ...l, who: i % 2 })); // AI ระบุคนพูดไม่ได้ → สลับกันพูด
       // เสียงทีละประโยค (ElevenLabs เสียงประจำตัว) → ได้เวลาแต่ละประโยค ใช้ทำซับ

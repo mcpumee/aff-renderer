@@ -142,11 +142,13 @@ export function registerTrend(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
   }));
 
   // ภาพตัวละคร: เต้น/เพลง ใช้ภาพเต็มตัว (frame=full) ก่อน · ลิปซิงก์ใช้ภาพครึ่งตัว/หน้าตรง
-  const charImg = (uid, slug, mode) => {
+  // frame: 'full'|'half'|'close' = ให้ภาพตัวละครกรอบเดียวกับคนในคลิปต้นฉบับ (คลิปถ่ายใกล้ครึ่งตัว + ภาพเต็มตัว → ตัวละครเล็ก ลอย ไม่แทนที่จริง)
+  const charImg = (uid, slug, mode, frame = '') => {
     const m = (drama?.charList?.(uid) || []).find((x) => x.slug === slug); if (!m) return null;
     const P = (m.poses || []).filter((p) => p.frame !== 'sheet'); const full = P.find((p) => p.frame === 'full' && p.view === 'front') || P.find((p) => p.frame === 'full');
-    const pick = mode === 'lipsync' ? (P.find((p) => p.id === m.main) || P.find((p) => p.view === 'front') || P[0]) : (full || P.find((p) => p.id === m.main) || P[0]);
-    const f = pick && drama.poseFor(uid, slug, pick.id, { anim: true }); return f ? { ...f, full: pick.frame === 'full', name0: m.name || slug } : null;
+    const want = ['full', 'half', 'close'].includes(frame) ? (P.find((p) => p.frame === frame && p.view === 'front') || P.find((p) => p.frame === frame)) : null;
+    const pick = want || (mode === 'lipsync' ? (P.find((p) => p.id === m.main) || P.find((p) => p.view === 'front') || P[0]) : (full || P.find((p) => p.id === m.main) || P[0]));
+    const f = pick && drama.poseFor(uid, slug, pick.id, { anim: true }); return f ? { ...f, full: pick.frame === 'full', frame: pick.frame, missFrame: !!frame && !want, name0: m.name || slug } : null;
   };
   app.get('/api/trend/setup', auth, admin(async (req, res) => {
     const roles = Object.fromEntries(Object.entries(ROLE).map(([m, r]) => { const w = comfy.role(r); return [m, w ? { name: w.name, cap: ['replace', 'dance'].includes(m) && chainInfoOf(w.api) ? CHAIN_MAX : capOf(m, w), chain: ['replace', 'dance'].includes(m) && !!chainInfoOf(w.api) } : null]; }));
@@ -169,7 +171,8 @@ export function registerTrend(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
     const slugs = [...new Set((Array.isArray(b.chars) ? b.chars : []).map((x) => clean(x, 20)).filter(Boolean))].slice(0, 2);
     if (!slugs.length) return res.status(400).json({ error: 'เลือกตัวละครอย่างน้อย 1 ตัว' });
     if (mode === 'replace' && slugs.length > 1) return res.status(400).json({ error: 'แบบ "แทนคนในคลิป" ทำได้ทีละ 1 ตัว · คู่ใช้แบบ "เต้นตาม"' });
-    const imgs = slugs.map((s) => charImg(req.uid, s, mode)); if (imgs.some((x) => !x)) return res.status(400).json({ error: 'ตัวละครที่เลือกยังไม่มีภาพในคลัง' });
+    const frame = ['full', 'half', 'close'].includes(b.frame) ? b.frame : '';
+    const imgs = slugs.map((s) => charImg(req.uid, s, mode, frame)); if (imgs.some((x) => !x)) return res.status(400).json({ error: 'ตัวละครที่เลือกยังไม่มีภาพในคลัง' });
     // ต่อช่วงได้: แทนคน (SCAIL-2) และเต้นตาม (Wan Animate 2) แบบตัวเดียว · เต้นคู่ยังทำได้ช่วงเดียว
     const chainAll = ['replace', 'dance'].includes(mode) ? chainInfoOf(w.api) : null;
     const chainInfo = chainAll && slugs.length === 1 ? chainAll : null;
@@ -219,14 +222,14 @@ export function registerTrend(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
       it.chain = { wf: w.id, N, P: chainInfo.P, img: imgs[0], values: { ...values, ...(seedIn ? { [seedIn.key]: Math.floor(Math.random() * 2 ** 48) } : {}) } };
       try { await sendChunk(it, 1, null); } catch (e) { it.status = 'error'; it.err = clean(e.message, 300); }
       saveItem(it);
-      return res.json({ item: view(it), cap, warn: [`คลิปยาว ${dur} วิ · ทำต่อกัน ${N} ช่วง (ช่วงละ ~5 วิ) ใช้เวลานานขึ้นตามจำนวนช่วง`, ...(!imgs[0].full ? [`${imgs[0].name0} ยังไม่มีภาพเต็มตัว`] : [])] });
+      return res.json({ item: view(it), cap, warn: [`คลิปยาว ${dur} วิ · ทำต่อกัน ${N} ช่วง (ช่วงละ ~5 วิ) ใช้เวลานานขึ้นตามจำนวนช่วง`, ...(imgs[0].missFrame ? [`${imgs[0].name0} ยังไม่มีภาพกรอบที่เลือก · ใช้ภาพ${imgs[0].frame === 'full' ? 'เต็มตัว' : 'ที่มี'}แทน (สร้างภาพกรอบนั้นในคลังก่อนจะเนียนกว่า)`] : !frame && !imgs[0].full ? [`${imgs[0].name0} ยังไม่มีภาพเต็มตัว`] : [])] });
     }
     try {
       if (duoSing) { const pts = [0, ...cuts, dur]; for (let k = 0; k < pts.length - 1; k++) await send(imgs[k % 2], [pts[k], pts[k + 1]], { many: true }); }
       else for (const [k, img] of imgs.entries()) await send(img, [0, dur], { side: imgs.length > 1 ? (k ? 'right' : 'left') : '', many: imgs.length > 1 });
     } catch (e) { it.status = 'error'; it.err = clean(e.message, 300); }
     saveItem(it);
-    res.json({ item: view(it), cap, warn: [...(!duoSing && (Number(b.end) || sm.dur) - start > cap + 0.05 ? [`workflow นี้ทำได้ยาวสุด ${cap} วิ · ตัดเหลือ ${dur} วิ`] : []), ...imgs.filter((x) => ['dance', 'music', 'replace'].includes(mode) && !x.full).map((x) => `${x.name0} ยังไม่มีภาพเต็มตัว (ใช้ภาพที่มีแทน ท่าเต้นอาจไม่ครบ)`)] });
+    res.json({ item: view(it), cap, warn: [...(!duoSing && (Number(b.end) || sm.dur) - start > cap + 0.05 ? [`workflow นี้ทำได้ยาวสุด ${cap} วิ · ตัดเหลือ ${dur} วิ`] : []), ...imgs.filter((x) => x.missFrame).map((x) => `${x.name0} ยังไม่มีภาพกรอบที่เลือก · ใช้ภาพที่มีแทน`), ...imgs.filter((x) => !frame && ['dance', 'music', 'replace'].includes(mode) && !x.full).map((x) => `${x.name0} ยังไม่มีภาพเต็มตัว (ใช้ภาพที่มีแทน ท่าเต้นอาจไม่ครบ)`)] });
   }));
 
   // ส่งช่วงที่ k ของคลิปแทนคนแบบยาว (prev = ไฟล์วิดีโอช่วงก่อนหน้า)

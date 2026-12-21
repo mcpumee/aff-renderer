@@ -112,6 +112,35 @@ export function registerPromo(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
   const scriptIn = (x, n) => (Array.isArray(x) ? x : []).map((l) => ({ who: n === 2 && Number(l?.who) === 1 ? 1 : 0, text: clean(String(l?.text || ''), 200) })).filter((l) => l.text).slice(0, 24);
   const PROMO_RULES = 'ห้ามอ้างรักษาโรค ห้ามคำเกินจริง (100%, ดีที่สุดในโลก, เห็นผลทันที) ห้ามพูดถึงเครื่องดื่มแอลกอฮอล์หรือยี่ห้อเหล้าเบียร์ ห้ามใส่ URL ห้ามอีโมจิ';
 
+  // 🎬 กำกับภาพหลัก (look) + ท่าทางตอนพูด (move): ไทยที่พี่เขียน/เกลาแล้ว + อังกฤษที่ส่ง ComfyUI · อังกฤษว่าง = แปลจากไทยตอนทำงาน (แปลอย่างเดียว ไม่เติม)
+  const dirIn = (x) => ({ th: clean(x?.th, 400), en: clean(x?.en, 700) });
+  async function dirEn(d) {
+    if (!d?.th || d.en) return d?.en || '';
+    try { const o = await geminiJson(`Translate this Thai video director's note into concise English for an AI image/video prompt. Keep every detail; add nothing. JSON only: {"en":"..."}\n${d.th}`); return clean(o.en, 700); } catch { return ''; }
+  }
+  // ---- 🎬 AI ช่วยเกลาการกำกับ: จากที่พิมพ์คร่าวๆ (หรือว่าง) → ท่าภาพหลัก + ท่าทางตอนพูดที่มีชีวิต ไม่แข็ง ----
+  app.post('/api/promo/direct', auth, admin(async (req, res) => {
+    const b = req.body || {};
+    const prop = await propOf(req.uid, clean(b.prop, 40)); if (!prop) return res.status(400).json({ error: 'เลือกสินค้าก่อน' });
+    const slugs = [...new Set((Array.isArray(b.chars) ? b.chars : []).map((x) => clean(x, 20)).filter(Boolean))].slice(0, 2);
+    const chars = slugs.map((s) => charOf(req.uid, s, 'talk')).filter(Boolean);
+    const talk = b.mode !== 'dance' && b.mode !== 'replace';
+    try {
+      const o = await geminiJson(`คุณคือผู้กำกับคลิปรีวิวสินค้า TikTok ที่ทำให้ตัวละคร AI ดูมีชีวิต ไม่แข็ง
+สินค้า: ${prop.title}\nจุดขาย: ${prop.pitch || '-'}
+ตัวละคร: ${chars.map((c) => `${c.name}${c.traits ? ` (นิสัย: ${c.traits})` : ''}`).join(', ') || '-'}
+โทน: ${TONES[b.tone] || TONES.fun}
+${talk ? `บทพูด: ${String(b.script || '').slice(0, 1500) || '-'}` : ''}
+ผู้ใช้กำกับมา (อาจว่างหรือคร่าวๆ):\nภาพหลัก: ${clean(b.look, 400) || '-'}${talk ? `\nท่าทางตอนพูด: ${clean(b.move, 400) || '-'}` : ''}
+งาน: เก็บไอเดียผู้ใช้ไว้ทั้งหมด แล้วเติมส่วนที่ขาดให้ครบและเป็นธรรมชาติ
+- ภาพหลัก = ภาพนิ่ง 1 ภาพก่อนเริ่มพูด: ท่ายืน/นั่ง ท่าถือสินค้า (มือไหน ระดับไหน เอียงโชว์) สีหน้า มุมกล้อง ไม่ยืนตรงแข็ง เช่น เอียงตัว ทิ้งน้ำหนักขาข้างหนึ่ง
+${talk ? '- ท่าทางตอนพูด = การเคลื่อนไหวตลอดคลิป: ยกสินค้าขึ้นโชว์ หมุนให้ดู ชี้ ทำมือประกอบคำพูด พยักหน้า เอียงหัว ขยับไหล่ ยิ้ม/ทำหน้าตามอารมณ์บท โน้มตัวเข้าหากล้อง เปลี่ยนท่าให้หลากหลาย สินค้าอยู่ในมือตลอด' : ''}
+ห้ามเกี่ยวกับปาก/ลิปซิงก์ ห้ามเปลี่ยนชุดหรือหน้าตา
+ตอบ JSON เท่านั้น: {"look_th":"ไทย 1-2 ประโยค","look_en":"English for image prompt"${talk ? ',"move_th":"ไทย 1-3 ประโยค","move_en":"English for image-to-video prompt, present tense, concrete motions"' : ''}}`);
+      res.json({ look: { th: clean(o.look_th, 400), en: clean(o.look_en, 700) }, move: talk ? { th: clean(o.move_th, 400), en: clean(o.move_en, 700) } : null });
+    } catch (e) { res.status(502).json({ error: `AI เกลาการกำกับไม่สำเร็จ: ${clean(e.message, 120)}` }); }
+  }));
+
   // ---- ✨ AI เกลาบท: จากที่พิมพ์คร่าวๆ → บทพูดพอดีเวลา เติมส่วนที่ขาด (ฮุค จุดเด่น ราคา ชวนกดลิงก์) ----
   app.post('/api/promo/polish', auth, admin(async (req, res) => {
     const b = req.body || {};
@@ -167,7 +196,7 @@ ${duo ? `ตัวละคร 2 คนคุยสลับกัน:\n${who}` 
     const it = { id, uid: Number(req.uid), at: Date.now(), mode, status: 'writing', len: [15, 30, 45].includes(Number(b.len)) ? Number(b.len) : 30, tone: TONES[b.tone] ? b.tone : 'fun', note: clean(b.note, 300),
       chars: chars.map((c) => ({ slug: c.slug, name: c.name, voice: c.voice || '' })), prop: { slug: prop.slug, title: prop.title, link: prop.link, price: prop.price, rate: prop.rate },
       loc: loc ? clean(b.loc, 40) : '', src: src ? { id: src.id, start, end, dur, audio: !!src.audio } : null, dur,
-      script: mode === 'talk' ? scriptIn(b.script, chars.length) : [],
+      script: mode === 'talk' ? scriptIn(b.script, chars.length) : [], look: dirIn(b.look), move: mode === 'talk' ? dirIn(b.move) : { th: '', en: '' },
       title: clean(b.title, 80) || `${chars.map((c) => c.name).join(' & ')} · ${prop.title.slice(0, 30)}`, keys: [], parts: [], segs: [], lines: [], caption: '', tags: [] };
     saveItem(it);
     res.json({ item: view(it) });
@@ -235,6 +264,7 @@ ${facts}
   async function sendKeys(it, chars, prop) {
     const loc = it.loc ? drama?.locFor?.(it.uid, it.loc, '') : null;
     const day = new Date().toISOString().slice(2, 10).replace(/-/g, '');
+    const lookEn = await dirEn(it.look); if (it.look?.th && lookEn && !it.look.en) it.look.en = lookEn; // 🎬 กำกับภาพหลัก
     it.keys = []; it.status = 'keys';
     for (const [k, c] of chars.entries()) {
       const pImg = { path: prop.img.file, as: prop.img.name, sub: prop.img.sub };
@@ -245,7 +275,7 @@ ${facts}
       const text = [
         `The person from image1 (${c.name}): exact same face, hairstyle, body and outfit from image1${c.outfit ? ` (${c.outfit})` : ''}.`,
         `The product from image2: keep its exact shape, colors, materials, labels and real-life size.`,
-        talk ? `${it.hold || 'Holding the product up near the chest with one hand, presenting it to the camera'}, looking straight into the camera with a friendly confident smile, mouth closed, like a TikTok product review.`
+        lookEn ? `${lookEn}${talk ? ' Mouth closed.' : ' Full body visible from head to feet, arms free.'}` : talk ? `${it.hold || 'Holding the product up near the chest with one hand, presenting it to the camera'}, looking straight into the camera with a friendly confident smile, mouth closed, like a TikTok product review.`
           : `${it.hold || 'Holding the product naturally in one hand'}, standing, full body visible from head to feet, arms relaxed and free, facing the camera.`,
         lImg ? `Inside the location from image3: keep its decor, materials and lighting.` : `Background: ${it.scene || 'a clean bright modern setting that suits the product'}.`,
         `${talk ? 'Medium shot from the waist up, the product clearly visible in frame.' : 'Full body shot, plenty of space around the person.'} Exactly 1 person, no other people. Photorealistic, natural light, vertical 9:16, no text, no logos, no watermark.`,
@@ -268,7 +298,9 @@ ${facts}
     const key = (k) => ({ path: it.keys[k].file, name: `key${path.extname(it.keys[k].file)}`, as: `promo_${it.id}_k${k}${path.extname(it.keys[k].file)}`, sub: 'mcrich/promo' });
     if (it.mode === 'talk') {
       if (!aIn) throw new Error('workflow คลิปพูดไม่มีช่อง Load Audio');
-      const prompt = 'Static camera, medium shot. The person talks directly to the camera like a friendly TikTok product reviewer, holding the product and showing it: small natural hand and arm gestures, the product stays in the hand and keeps its shape, head nods and tilts with the words, natural breathing and blinking, expressive face. Photorealistic, realistic lighting.';
+      const moveEn = await dirEn(it.move); if (it.move?.th && moveEn && !it.move.en) it.move.en = moveEn; // 🎬 กำกับท่าทางตอนพูด
+      const prompt = moveEn ? `Static camera, medium shot. The person talks directly to the camera like a lively TikTok product reviewer. ${moveEn} The product stays in the hand and keeps its shape, natural breathing and blinking, expressive face. Photorealistic, realistic lighting.`
+        : 'Static camera, medium shot. The person talks directly to the camera like a friendly TikTok product reviewer, holding the product and showing it: small natural hand and arm gestures, the product stays in the hand and keeps its shape, head nods and tilts with the words, natural breathing and blinking, expressive face. Photorealistic, realistic lighting.';
       for (const [i, s] of it.segs.entries()) {
         const j = await comfy.submitOrWait({ w, values: txt ? { [txt.key]: prompt } : {}, talkSecs: s.d, files: { [iIn.key]: key(s.who), [aIn.key]: { path: path.join(d, s.f), name: 'line.wav', as: `promo_${it.id}_s${i}.wav`, sub: 'mcrich/promo' } },
           ref: { kind: 'promo', id: it.id, step: 'part', part: i }, label: `🛍️ ${it.chars[s.who].name} พูด ${i + 1}/${it.segs.length} · ${it.prop.title.slice(0, 20)}`, uid: it.uid, prefix: `mcrich/promo/${it.id}_${i}` });
@@ -339,9 +371,9 @@ ${facts}
   }
 
   // ---- ดู/จัดการ ----
-  const view = (it) => ({ id: it.id, at: it.at, mode: it.mode, modeLabel: MODES[it.mode], title: it.title, chars: it.chars.map((c) => ({ slug: c.slug, name: c.name })), prop: it.prop, loc: it.loc, dur: it.dur, len: it.len,
+  const view = (it) => ({ id: it.id, at: it.at, mode: it.mode, modeLabel: MODES[it.mode], title: it.title, tone: it.tone, chars: it.chars.map((c) => ({ slug: c.slug, name: c.name })), prop: it.prop, loc: it.loc, dur: it.dur, len: it.len,
     status: it.status, err: it.err || '', keys: (it.keys || []).map((k, i) => ({ char: k.char, status: k.status, img: k.file ? `api/promo/${it.id}/key/${i}` : '' })), parts: (it.parts || []).map((p) => ({ char: p.char, status: p.status })),
-    lines: (it.lines || []).map((l) => ({ who: it.chars[l.who]?.name || '', text: l.text })), out: it.out || null, caption: it.status === 'done' ? it.caption : '', tags: it.tags || [], planned: it.planned || null,
+    lines: (it.lines || []).map((l) => ({ who: it.chars[l.who]?.name || '', text: l.text })), look: it.look || null, move: it.move || null, out: it.out || null, caption: it.status === 'done' ? it.caption : '', tags: it.tags || [], planned: it.planned || null,
     thumb: it.status === 'done' ? `api/promo/${it.id}/file/thumb.jpg` : (it.keys?.[0]?.file ? `api/promo/${it.id}/key/0` : '') });
   app.get('/api/promo', auth, admin(async (req, res) => {
     const items = fs.readdirSync(ITEMS).filter((f) => f.endsWith('.json')).map((f) => readJ(path.join(ITEMS, f))).filter((it) => it && it.uid === Number(req.uid)).sort((a, b) => b.at - a.at).slice(0, 60);
@@ -368,6 +400,7 @@ ${facts}
     const it = getItem(req.uid, req.params.id); if (!it) return res.status(404).json({ error: 'ไม่พบ' });
     if (['writing', 'making'].includes(it.status)) return res.status(409).json({ error: 'กำลังทำอยู่ รอสักครู่' });
     it.err = ''; it.out = null; it.planned = null;
+    if (req.body?.look) it.look = dirIn(req.body.look); if (req.body?.move && it.mode === 'talk') it.move = dirIn(req.body.move); // 🎬 กำกับใหม่ก่อนทำซ้ำ
     if (it.mode === 'talk' && !it.segs?.length) { it.status = 'writing'; saveItem(it); res.json({ item: view(it) }); return build(it.id).catch((e) => { const x = readJ(itemF(it.id)); if (x) fail(x, e.message); }); }
     if (it.mode !== 'talk' && !fs.existsSync(path.join(dirOf(it), 'cut.mp4'))) { it.status = 'writing'; saveItem(it); res.json({ item: view(it) }); return build(it.id).catch((e) => { const x = readJ(itemF(it.id)); if (x) fail(x, e.message); }); }
     const chars = it.chars.map((c) => ({ ...charOf(it.uid, c.slug, it.mode), voice: c.voice })); const prop = await propOf(it.uid, it.prop.slug);

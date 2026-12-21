@@ -3367,7 +3367,7 @@ function drawTrend(keep = false) {
 // ✨ บทพูดคลิปขายของ: เวลาโดยประมาณ (~11 ตัวอักษร/วินาที เท่ากับที่ AI ใช้) · แปลงข้อความเป็นบรรทัดบท (ชื่อ: ข้อความ)
 const pmEst = (t) => { const n = String(t || '').split('\n').map((l) => l.replace(/^[^:：\n]{1,20}[:：]\s*/, '').trim()).join('').length; return n ? `~${Math.round(n / 11)} วิ (${n} ตัวอักษร)` : 'ยังไม่ได้พิมพ์ · AI เขียนให้ทั้งหมดได้'; };
 const pmParse = (t, names) => { let w = 0; return String(t || '').split('\n').map((l) => l.trim()).filter(Boolean).map((l) => { const m = l.match(/^([^:：]{1,20})\s*[:：]\s*(.+)$/); if (m) { const i = names.findIndex((n) => n && n.trim() === m[1].trim()); if (i >= 0) { w = i; return { who: i, text: m[2].trim() }; } } return { who: w, text: l }; }).slice(0, 24); };
-let PM = { asis: false, added: [], setup: null, items: [], props: [], mode: 'talk', chars: [], picks: [], loc: '', len: 30, tone: 'fun', note: '', voices: {}, src: null, start: 0, end: 0, busy: false, pf: '', poll: 0 };
+let PM = { look: { th: '', en: '' }, move: { th: '', en: '' }, asis: false, added: [], setup: null, items: [], props: [], mode: 'talk', chars: [], picks: [], loc: '', len: 30, tone: 'fun', note: '', voices: {}, src: null, start: 0, end: 0, busy: false, pf: '', poll: 0 };
 const PM_ST = { writing: 'เขียนบท/ทำเสียง', keys: 'ทำภาพหลัก', clips: 'ทำคลิป', making: 'ประกอบคลิป', done: 'พร้อมโพสต์', error: 'ไม่สำเร็จ' };
 const PM_HINT = { talk: 'AI เขียนบทรีวิวจากข้อมูลสินค้า → เสียงประจำตัวละคร → ภาพตัวละครถือสินค้าในฉาก → คลิปพูดหน้ากล้อง · 2 ตัว = คุยกัน ตัดสลับคนพูด', dance: 'ภาพตัวละครเต็มตัวถือสินค้าในฉาก + คลิปเต้นต้นแบบ → ตัวละครเต้นตามพร้อมสินค้า · 2 ตัว = ซ้าย-ขวา', replace: 'ภาพตัวละครถือสินค้า + คลิปต้นแบบ (คลิปรีวิวที่ถ่ายเอง/คลิปเทรนด์) → เปลี่ยนคนในคลิปเป็นตัวละคร ฉากหลังเดิม · ทีละ 1 ตัว' };
 async function promoView() {
@@ -3427,6 +3427,11 @@ function drawPromo(keep = false) {
       : `<label class="f">วางลิงก์ TikTok / IG / FB / YouTube<input type="url" id="pmurl" placeholder="https://www.tiktok.com/@.../video/..."></label>
         <button type="button" class="btn dark sm" id="pmlink" ${PM.busy ? 'disabled' : ''}>${PM.busy === 'link' ? 'กำลังดึงคลิป…' : 'ดึงคลิปจากลิงก์'}</button>
         <label class="btn sm" style="text-align:center">${PM.busy === 'up' ? 'กำลังอัป…' : '📁 อัปไฟล์คลิป'}<input type="file" id="pmfile" accept="video/*" hidden></label>`}</section>`}
+    <section class="card" style="gap:10px"><b>6) 🎬 กำกับภาพและท่าทาง <span class="muted" style="font-weight:400;font-size:13px">ไม่บังคับ · พิมพ์คร่าวๆ หรือพิมพ์ด้วยเสียงได้</span></b>
+      <label class="f">ภาพหลัก (ท่ายืน ท่าถือสินค้า สีหน้า)<textarea id="pmlook" rows="2" maxlength="400" placeholder="เช่น ยืนเอียงตัว ยกแก้วขึ้นข้างแก้ม ยิ้มขี้เล่น">${esc(PM.look.th)}</textarea></label>
+      ${talk ? `<label class="f">ท่าทางตอนพูด (ขยับยังไงตลอดคลิป)<textarea id="pmmove" rows="2" maxlength="400" placeholder="เช่น หมุนแก้วโชว์ ชี้ที่แก้ว พยักหน้า โน้มตัวเข้าหากล้องตอนบอกราคา">${esc(PM.move.th)}</textarea></label>` : ''}
+      <button type="button" class="btn dark sm" id="pmdir" style="align-self:flex-end" ${PM.busy ? 'disabled' : ''}>${PM.busy === 'dir' ? 'AI กำลังเกลา…' : '✨ AI ช่วยเกลาการกำกับ'}</button>
+      <span class="muted" style="font-size:12px">AI เก็บไอเดียพี่ไว้ แล้วเติมท่าให้มีชีวิต ไม่แข็ง · แก้ต่อได้ ส่งตามที่เห็นในช่อง</span></section>
     <section class="card" style="gap:8px"><button type="button" class="btn" id="pmgo" ${ready ? '' : 'disabled'}>${PM.busy === 'go' ? 'กำลังสั่งงาน…' : `🚀 สั่งทำ ${PM.picks.length > 1 ? `${PM.picks.length} คลิป` : 'คลิป'}`}</button>
       <span class="muted" style="font-size:12px">pod ปิดอยู่ก็สั่งได้ งานจะรอคิว พอเปิด pod ระบบทำต่อเองจนเสร็จ แล้วแจ้ง LINE · ได้คลิป 9:16 พร้อมซับ ป้ายราคา ป้าย "สร้างด้วย AI" และแคปชั่นที่มีลิงก์ Affiliate</span></section>`;
   const badge = (it) => `<span class="badge ${it.status === 'done' ? 'b-ok' : it.status === 'error' ? 'b-warn' : 'b-lime'}" style="align-self:flex-start">${PM_ST[it.status] || it.status}${it.status === 'keys' ? ` ${it.keys.filter((k) => k.status === 'done').length}/${it.keys.length}` : it.status === 'clips' ? ` ${it.parts.filter((p) => p.status === 'done').length}/${it.parts.length}` : ''}${[...it.keys, ...it.parts].some((x) => x.status === 'waiting') ? ' · รอเปิด pod' : ''}</span>`;
@@ -3442,6 +3447,10 @@ function drawPromo(keep = false) {
           <div class="chips" data-pmpl="${it.id}">${[['tiktok', 'TikTok'], ['shopee', 'Shopee Video'], ['ig', 'IG Reels'], ['fb', 'FB Reels'], ['fbgroup', 'FB กลุ่ม'], ['thaimart', 'Thaimart']].map(([k, l]) => `<button type="button" class="chip" data-p="${k}" aria-pressed="${['tiktok', 'shopee'].includes(k)}">${l}</button>`).join('')}</div>
           <div class="grid2"><label class="f">วัน<input type="date" data-pmd="${it.id}" value="${ppToday()}"></label><label class="f">เวลา<input type="time" data-pmtm="${it.id}" value="19:00"></label></div>
           <button type="button" class="btn sm" data-pmplan="${it.id}">เพิ่มเข้าแผน</button></details>`}` : ''}
+      ${['done', 'error'].includes(it.status) ? `<details class="card" data-pmrd="${it.id}" style="padding:10px;background:var(--s2)"${PM.rdOpen?.[it.id] ? ' open' : ''}><summary><b>🎬 กำกับใหม่แล้วทำใหม่ (บทเดิม)</b></summary>
+        <label class="f">ภาพหลัก<textarea rows="2" maxlength="400" data-pmrl="${it.id}" placeholder="ท่ายืน ท่าถือสินค้า สีหน้า">${esc(PM.rd?.[it.id]?.look?.th ?? it.look?.th ?? '')}</textarea></label>
+        ${it.mode === 'talk' ? `<label class="f">ท่าทางตอนพูด<textarea rows="2" maxlength="400" data-pmrm="${it.id}" placeholder="ขยับยังไงตลอดคลิป">${esc(PM.rd?.[it.id]?.move?.th ?? it.move?.th ?? '')}</textarea></label>` : ''}
+        <div class="row" style="gap:6px;flex-wrap:wrap"><button type="button" class="btn dark sm" data-pmrai="${it.id}">✨ AI ช่วยเกลา</button><button type="button" class="btn sm" data-pmrgo="${it.id}">🎬 ทำภาพหลักและคลิปใหม่ตามนี้</button></div></details>` : ''}
       ${['done', 'error'].includes(it.status) ? `<button type="button" class="linkbtn" data-pmredo="${it.id}" style="align-self:flex-start">🔄 ทำภาพหลักและคลิปใหม่ (บทเดิม)</button>` : ''}</article>`).join('') : '<p class="muted">ยังไม่มีงาน</p>';
   const y = keep ? window.scrollY : 0;
   // หน้าวาดใหม่ทุก 10 วิ (อัปเดตสถานะงาน) → จำช่องที่กำลังพิมพ์ + ตำแหน่งเคอร์เซอร์ แล้วคืนให้ ไม่งั้นพิมพ์อยู่แล้วเด้งออก
@@ -3461,6 +3470,13 @@ function drawPromo(keep = false) {
   app.querySelectorAll('[data-pmlg]').forEach((b) => b.onclick = () => { sv(); PM.lg = b.dataset.pmlg; re(); });
   app.querySelectorAll('[data-pmlen]').forEach((b) => b.onclick = () => { sv(); PM.len = Number(b.dataset.pmlen); re(); });
   app.querySelectorAll('[data-pmt]').forEach((b) => b.onclick = () => { sv(); PM.tone = b.dataset.pmt; re(); });
+  // 🎬 แก้ไทยเอง = ล้างอังกฤษเดิม (เซิร์ฟเวอร์แปลจากไทยใหม่ แปลอย่างเดียว)
+  const lk0 = $('#pmlook'); if (lk0) lk0.oninput = () => { PM.look = { th: lk0.value, en: '' }; };
+  const mv0 = $('#pmmove'); if (mv0) mv0.oninput = () => { PM.move = { th: mv0.value, en: '' }; };
+  const dr = $('#pmdir'); if (dr) dr.onclick = async () => { sv(); if (!PM.picks.length) return toast('เลือกสินค้าก่อน'); PM.busy = 'dir'; re();
+    try { const x = await api('api/promo/direct', { method: 'POST', body: { mode: PM.mode, chars: PM.chars, prop: PM.picks[0], tone: PM.tone, script: PM.note, look: PM.look.th, move: PM.move.th } });
+      PM.look = x.look; if (x.move) PM.move = x.move; toast('เกลาการกำกับแล้ว · แก้ต่อได้'); } catch (e) { toast(e.message); }
+    PM.busy = false; re(); };
   const nt = $('#pmnote'); if (nt) nt.oninput = () => { PM.note = nt.value; const e = $('#pmest'); if (e) e.textContent = pmEst(nt.value); };
   app.querySelectorAll('main input, main textarea, main select').forEach((x) => x.addEventListener('blur', () => setTimeout(() => { if (!PM.dirty) return; const fa = document.activeElement; if (fa && app.contains(fa) && /^(INPUT|TEXTAREA|SELECT)$/.test(fa.tagName)) return; PM.dirty = false; sv(); re(); }, 300)));
   const ai0 = $('#pmasis'); if (ai0) ai0.onchange = () => { sv(); PM.asis = ai0.checked; re(); };
@@ -3477,12 +3493,22 @@ function drawPromo(keep = false) {
   const sc = $('#pmsclr'); if (sc) sc.onclick = () => { PM.src = null; re(); };
   const go1 = $('#pmgo'); if (go1) go1.onclick = async () => { sv(); PM.busy = 'go'; re(); let ok = 0; const errs = [];
     for (const slug of PM.picks) {
-      try { const x = await api('api/promo', { method: 'POST', body: { mode: PM.mode, chars: PM.chars, prop: slug, loc: PM.loc, len: PM.len, tone: PM.tone, note: PM.asis ? '' : PM.note.slice(0, 300), script: PM.asis && PM.mode === 'talk' ? pmParse(PM.note, PM.chars.map((c) => S.chars.find((x) => x.slug === c)?.name || c)) : [], voices: PM.voices, srcId: PM.src?.id, start: PM.start, end: PM.end } }); PM.items = [x.item, ...PM.items]; ok++; }
+      try { const x = await api('api/promo', { method: 'POST', body: { mode: PM.mode, chars: PM.chars, prop: slug, loc: PM.loc, len: PM.len, tone: PM.tone, note: PM.asis ? '' : PM.note.slice(0, 300), look: PM.look, move: PM.move, script: PM.asis && PM.mode === 'talk' ? pmParse(PM.note, PM.chars.map((c) => S.chars.find((x) => x.slug === c)?.name || c)) : [], voices: PM.voices, srcId: PM.src?.id, start: PM.start, end: PM.end } }); PM.items = [x.item, ...PM.items]; ok++; }
       catch (e) { errs.push(`${(PM.props.find((p) => p.slug === slug)?.title || slug).slice(0, 24)}: ${e.message}`); }
     }
     PM.busy = false; if (ok) PM.picks = [];
     toast(errs.length ? `สั่งได้ ${ok} · ไม่สำเร็จ ${errs.length}: ${errs[0]}` : `สั่งแล้ว ${ok} คลิป · เสร็จแล้วแจ้ง LINE`); re(); promoPoll(); };
   app.querySelectorAll('[data-pmdel]').forEach((b) => b.onclick = async () => { if (!confirm('ลบงานนี้?')) return; try { await api(`api/promo/${b.dataset.pmdel}`, { method: 'DELETE' }); PM.items = PM.items.filter((x) => x.id !== b.dataset.pmdel); re(); } catch (e) { toast(e.message); } });
+  app.querySelectorAll('[data-pmrd]').forEach((d) => d.ontoggle = () => { PM.rdOpen = { ...(PM.rdOpen || {}), [d.dataset.pmrd]: d.open }; });
+  const rdOf = (id) => { const it = PM.items.find((x) => x.id === id) || {}; PM.rd = PM.rd || {}; return (PM.rd[id] = PM.rd[id] || { look: { ...(it.look || { th: '', en: '' }) }, move: { ...(it.move || { th: '', en: '' }) } }); };
+  app.querySelectorAll('[data-pmrl]').forEach((t) => t.oninput = () => { rdOf(t.dataset.pmrl).look = { th: t.value, en: '' }; });
+  app.querySelectorAll('[data-pmrm]').forEach((t) => t.oninput = () => { rdOf(t.dataset.pmrm).move = { th: t.value, en: '' }; });
+  app.querySelectorAll('[data-pmrai]').forEach((b) => b.onclick = async () => { const id = b.dataset.pmrai; const it = PM.items.find((x) => x.id === id); const r = rdOf(id); b.disabled = true; b.textContent = 'AI กำลังเกลา…';
+    try { const x = await api('api/promo/direct', { method: 'POST', body: { mode: it.mode, chars: it.chars.map((c) => c.slug), prop: it.prop?.slug || '', tone: it.tone, script: (it.lines || []).map((l) => l.text).join('\n'), look: r.look.th, move: r.move.th } }); r.look = x.look; if (x.move) r.move = x.move; toast('เกลาแล้ว · แก้ต่อได้'); } catch (e) { toast(e.message); }
+    re(); });
+  app.querySelectorAll('[data-pmrgo]').forEach((b) => b.onclick = async () => { const id = b.dataset.pmrgo; const r = rdOf(id); b.disabled = true;
+    try { const x = await api(`api/promo/${id}/redo`, { method: 'POST', body: { look: r.look, move: r.move } }); PM.items = PM.items.map((i) => (i.id === id ? x.item : i)); delete PM.rd[id]; toast('สั่งทำใหม่ตามที่กำกับแล้ว'); promoPoll(); } catch (e) { toast(e.message); }
+    re(); });
   app.querySelectorAll('[data-pmredo]').forEach((b) => b.onclick = async () => { try { const x = await api(`api/promo/${b.dataset.pmredo}/redo`, { method: 'POST', body: {} }); PM.items = PM.items.map((i) => (i.id === x.item.id ? x.item : i)); toast('สั่งทำใหม่แล้ว'); re(); promoPoll(); } catch (e) { toast(e.message); } });
   app.querySelectorAll('[data-pmcp]').forEach((b) => b.onclick = () => { const it = PM.items.find((x) => x.id === b.dataset.pmcp); copyTxt(`${it.caption}\n${it.tags.join(' ')}`); });
   app.querySelectorAll('[data-pmpl] [data-p]').forEach((b) => b.onclick = () => b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') === 'true' ? 'false' : 'true'));

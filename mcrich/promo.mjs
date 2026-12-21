@@ -307,12 +307,13 @@ ${facts}
   }
 
   // ขั้น 3: ภาพหลักครบ → คลิป (พูดทีละช่วง / เต้น / แทนคน)
-  async function sendParts(it) {
+  // only = Set ของลำดับช่วงที่จะส่งใหม่ (🔁 ทำเฉพาะช่วงที่พัง) · ไม่ระบุ = ส่งทุกช่วง
+  async function sendParts(it, only = null) {
     const w = comfy.role(ROLE[it.mode]); if (!w) throw new Error(`ยังไม่ได้ตั้ง workflow "${it.mode === 'talk' ? 'คลิปพูด' : MODES[it.mode]}"`);
     const iIn = w.inputs.find((x) => x.kind === 'image'); const aIn = w.inputs.find((x) => x.kind === 'audio'); const vIn = w.inputs.find((x) => x.kind === 'video' || x.kind === 'file');
     const txt = w.inputs.find((x) => x.kind === 'text' && !/neg/i.test(`${x.input} ${x.title}`));
     if (!iIn) throw new Error('workflow ไม่มีช่อง Load Image');
-    const d = dirOf(it); it.parts = []; it.status = 'clips';
+    const d = dirOf(it); if (!only) it.parts = []; it.status = 'clips';
     const key = (k) => ({ path: it.keys[k].file, name: `key${path.extname(it.keys[k].file)}`, as: `promo_${it.id}_k${k}${path.extname(it.keys[k].file)}`, sub: 'mcrich/promo' });
     if (it.mode === 'talk') {
       if (!aIn) throw new Error('workflow คลิปพูดไม่มีช่อง Load Audio');
@@ -320,23 +321,42 @@ ${facts}
       const prompt = moveEn ? `Static camera, medium shot. The person talks directly to the camera like a lively TikTok product reviewer. ${moveEn} The product stays in the hand and keeps its shape, natural breathing and blinking, expressive face. Photorealistic, realistic lighting.`
         : 'Static camera, medium shot. The person talks directly to the camera like a friendly TikTok product reviewer, holding the product and showing it: small natural hand and arm gestures, the product stays in the hand and keeps its shape, head nods and tilts with the words, natural breathing and blinking, expressive face. Photorealistic, realistic lighting.';
       for (const [i, s] of it.segs.entries()) {
+        if (only && !only.has(i)) continue;
         const md = it.cust?.[it.chars[s.who]?.slug]?.mood?.en; const pr = md ? `${prompt} Facial expression: ${md}.` : prompt; // 🎨 อารมณ์ที่ตั้งไว้
         const j = await comfy.submitOrWait({ w, values: txt ? { [txt.key]: pr } : {}, talkSecs: s.d, files: { [iIn.key]: key(s.who), [aIn.key]: { path: path.join(d, s.f), name: 'line.wav', as: `promo_${it.id}_s${i}.wav`, sub: 'mcrich/promo' } },
           ref: { kind: 'promo', id: it.id, step: 'part', part: i }, label: `🛍️ ${it.chars[s.who].name} พูด ${i + 1}/${it.segs.length} · ${it.prop.title.slice(0, 20)}`, uid: it.uid, prefix: `mcrich/promo/${it.id}_${i}` });
-        it.parts.push({ job: j.id, char: it.chars[s.who].name, status: j.status === 'waiting' ? 'waiting' : 'queued' });
+        it.parts[i] = { job: j.id, char: it.chars[s.who].name, status: j.status === 'waiting' ? 'waiting' : 'queued' };
       }
     } else {
       if (!vIn) throw new Error('workflow ไม่มีช่อง Load Video');
       const prompt = it.mode === 'dance' ? `The person from the reference image dances with the same moves as the video while holding the product, same outfit, same background. ${it.scene || ''}`.trim() : 'The person from the reference image replaces the person in the video, holding the product, same outfit, natural movement.';
       for (const [k] of it.keys.entries()) {
+        if (only && !only.has(k)) continue;
         const ww = { ...w, api: fitLen(JSON.parse(JSON.stringify(w.api)), it.src.dur) };
         const j = await comfy.submitOrWait({ w: ww, values: txt ? { [txt.key]: prompt } : {}, files: { [iIn.key]: key(k), [vIn.key]: { path: path.join(d, 'cut.mp4'), name: 'drive.mp4', as: `promo_${it.id}.mp4`, sub: 'mcrich/promo' } },
           ref: { kind: 'promo', id: it.id, step: 'part', part: k }, label: `🛍️ ${it.chars[k].name} ${MODES[it.mode]} · ${it.prop.title.slice(0, 20)}`, uid: it.uid, prefix: `mcrich/promo/${it.id}_${k}` });
-        it.parts.push({ job: j.id, char: it.chars[k].name, side: it.keys.length > 1 ? (k ? 'right' : 'left') : '', status: j.status === 'waiting' ? 'waiting' : 'queued' });
+        it.parts[k] = { job: j.id, char: it.chars[k].name, side: it.keys.length > 1 ? (k ? 'right' : 'left') : '', status: j.status === 'waiting' ? 'waiting' : 'queued' };
       }
     }
     saveItem(it);
   }
+
+  // 🔁 ทำเฉพาะช่วงที่พัง: ช่วงที่เสร็จบน pod แล้วเก็บผลเลย · ช่วงที่ยังรันอยู่รอ · ช่วงที่พัง/หายส่งใหม่ช่วงเดียว (ไม่ทำภาพหลัก/บทใหม่)
+  app.post('/api/promo/:id/retry', auth, admin(async (req, res) => {
+    const it = getItem(req.uid, req.params.id); if (!it) return res.status(404).json({ error: 'ไม่พบงาน' });
+    if (it.status !== 'error') return res.status(409).json({ error: 'งานนี้ไม่ได้ติดข้อผิดพลาด' });
+    if (!(it.keys || []).length || !it.keys.every((k) => k.status === 'done' && k.file) || !(it.parts || []).length) return res.status(409).json({ error: 'ภาพหลักยังไม่ครบ · ใช้ 🔄 ทำภาพ+คลิปใหม่' });
+    const redo = new Set();
+    for (const [i, p] of it.parts.entries()) {
+      const j = p?.job && comfy.jobGet(p.job); const o = j?.status === 'done' && (j.outputs || []).find((x) => x.kind === 'video');
+      if (o) { p.status = 'done'; p.file = comfy.outFile(j, o.f); } else if (j && ['waiting', 'queued', 'running'].includes(j.status)) p.status = j.status; else redo.add(i);
+    }
+    it.err = ''; it.status = 'clips'; saveItem(it);
+    try {
+      if (redo.size) await sendParts(it, redo); else if (it.parts.every((x) => x.status === 'done' && x.file)) { saveItem(it); await finish(it.id); return res.json({ item: view(readJ(itemF(it.id))), redo: 0 }); }
+      saveItem(it); res.json({ item: view(it), redo: redo.size });
+    } catch (e) { fail(it, e.message); res.status(502).json({ error: clean(e.message, 200) }); }
+  }));
 
   comfy.onDone(async (j) => {
     if (j.ref?.kind !== 'promo') return;

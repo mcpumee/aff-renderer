@@ -3603,6 +3603,7 @@ function drawPromo(keep = false) {
         <label class="f">ภาพหลัก<textarea rows="2" maxlength="400" data-pmrl="${it.id}" placeholder="ท่ายืน ท่าถือสินค้า สีหน้า">${esc(PM.rd?.[it.id]?.look?.th ?? it.look?.th ?? '')}</textarea></label>
         ${it.mode === 'talk' ? `<label class="f">ท่าทางตอนพูด<textarea rows="2" maxlength="400" data-pmrm="${it.id}" placeholder="ขยับยังไงตลอดคลิป">${esc(PM.rd?.[it.id]?.move?.th ?? it.move?.th ?? '')}</textarea></label>` : ''}
         <div class="row" style="gap:6px;flex-wrap:wrap"><button type="button" class="btn dark sm" data-pmrai="${it.id}">✨ AI ช่วยเกลา</button><button type="button" class="btn sm" data-pmrgo="${it.id}">🎬 ทำภาพหลักและคลิปใหม่ตามนี้</button></div></details>` : ''}
+      ${it.status === 'error' && it.parts?.length ? `<button type="button" class="btn sm" data-pmretry="${it.id}" style="align-self:flex-start">🔁 ทำเฉพาะช่วงที่พัง (ใช้ภาพหลักเดิม)</button>` : ''}
       ${['done', 'error'].includes(it.status) ? `<button type="button" class="linkbtn" data-pmredo="${it.id}" style="align-self:flex-start">🔄 ทำภาพหลักและคลิปใหม่ (บทเดิม)</button>` : ''}</article>`).join('') : '<p class="muted">ยังไม่มีงาน</p>';
   const y = keep ? window.scrollY : 0;
   // หน้าวาดใหม่ทุก 10 วิ (อัปเดตสถานะงาน) → จำช่องที่กำลังพิมพ์ + ตำแหน่งเคอร์เซอร์ แล้วคืนให้ ไม่งั้นพิมพ์อยู่แล้วเด้งออก
@@ -3675,6 +3676,7 @@ function drawPromo(keep = false) {
     try { const x = await api(`api/promo/${id}/redo`, { method: 'POST', body: { look: r.look, move: r.move } }); PM.items = PM.items.map((i) => (i.id === id ? x.item : i)); delete PM.rd[id]; toast('สั่งทำใหม่ตามที่กำกับแล้ว'); promoPoll(); } catch (e) { toast(e.message); }
     re(); });
   hdBind(() => PM.items, re, promoPoll);
+  app.querySelectorAll('[data-pmretry]').forEach((b) => b.onclick = async () => { b.disabled = true; try { const x = await api(`api/promo/${b.dataset.pmretry}/retry`, { method: 'POST', body: {} }); PM.items = PM.items.map((i) => (i.id === x.item.id ? x.item : i)); toast(x.redo ? `ส่งทำใหม่ ${x.redo} ช่วง · ช่วงที่เสร็จแล้วใช้ของเดิม` : 'ช่วงครบแล้ว · กำลังประกอบคลิป'); re(); promoPoll(); } catch (e) { b.disabled = false; toast(e.message); } });
   app.querySelectorAll('[data-pmredo]').forEach((b) => b.onclick = async () => { try { const x = await api(`api/promo/${b.dataset.pmredo}/redo`, { method: 'POST', body: {} }); PM.items = PM.items.map((i) => (i.id === x.item.id ? x.item : i)); toast('สั่งทำใหม่แล้ว'); re(); promoPoll(); } catch (e) { toast(e.message); } });
   app.querySelectorAll('[data-pmcp]').forEach((b) => b.onclick = () => { const it = PM.items.find((x) => x.id === b.dataset.pmcp); copyTxt(`${it.caption}\n${it.tags.join(' ')}`); });
   app.querySelectorAll('[data-pmpl] [data-p]').forEach((b) => b.onclick = () => b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') === 'true' ? 'false' : 'true'));

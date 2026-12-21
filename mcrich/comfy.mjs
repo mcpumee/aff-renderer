@@ -777,7 +777,12 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
   }));
   async function cancelJob(id) {
     const j = jobGet(id); if (!j) return;
-    if (j.status === 'queued' || j.status === 'running') { try { await cf('/queue', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ delete: [j.pid] }) }); await cf('/interrupt', { method: 'POST' }); } catch {} }
+    // ⚠️ บั๊กเดิม (แก้ 21 ธ.ค.): ยกเลิกงานที่ยังรอคิวก็สั่ง /interrupt → งานอื่นที่กำลังรันอยู่ถูกฆ่าไปด้วย
+    // ตอนนี้: รอคิว = ลบออกจากคิวอย่างเดียว · กำลังรัน = หยุดเฉพาะงานนี้ (prompt_id) และต้องเป็นงานที่รันอยู่จริง
+    if (j.status === 'queued' || j.status === 'running') {
+      try { await cf('/queue', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ delete: [j.pid] }) }); } catch {}
+      try { const qq = await (await cf('/queue', { timeout: 15000 })).json(); if ((qq?.queue_running || []).some((x) => x[1] === j.pid)) await cf('/interrupt', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ prompt_id: j.pid }) }); } catch {}
+    }
     fs.rmSync(path.join(OUT, j.id), { recursive: true, force: true }); fs.rmSync(path.join(PEND, j.id), { recursive: true, force: true }); fs.rmSync(path.join(JOBS, `${j.id}.json`), { force: true });
   }
   app.delete('/api/comfy/jobs/:id', auth, admin(async (req, res) => { await cancelJob(req.params.id); res.json({ ok: true }); }));

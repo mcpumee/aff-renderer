@@ -1698,6 +1698,20 @@ Reply JSON only: {"scenes":[{"key":"","outfits":[{"cast":"<character key>","wid"
     } catch (e) { log('outfit-en fail', String(e.message).slice(0, 160)); res.status(502).json({ error: sysAiErr(e) || 'AI ตอบไม่สำเร็จ ลองใหม่อีกครั้ง' }); }
   }));
 
+  // 🎬 กำกับภาพช็อต: พี่พิมพ์ไทยว่าตัวละครต้องเป็นยังไงในภาพนี้ (เช่น นอนตายไร้วิญญาณ) → อังกฤษสำหรับพรอมต์ภาพ · แปลอย่างเดียว ไม่เติม
+  app.post('/api/prompts/direct-en', auth, wrap(async (req, res) => {
+    if (!KEY()) return res.status(503).json({ error: 'ระบบ AI กำลังตั้งค่า' });
+    const t = clean(req.body?.text, 300); if (!t) return res.status(400).json({ error: 'พิมพ์สิ่งที่อยากกำกับก่อน' });
+    const who = (Array.isArray(req.body?.who) ? req.body.who : []).slice(0, 3).map((w) => [clean(w?.name, 40), clean(w?.as, 60)]).filter(([n, a]) => n && a);
+    const prompt = `Translate this Thai film director's note about how a character must look or act in ONE still image into concise English for an image-generation prompt. Keep every detail (pose, body state, expression, eyes, position, props); add nothing new.${who.length ? ` Refer to these characters this way: ${who.map(([n, a]) => `"${n}" = ${a}`).join('; ')}.` : ''} Reply with the English only, no quotes.\n${t}`;
+    try {
+      const j = await gpost(`${API()}/v1beta/models/${TEXT_MODEL}:generateContent`, { contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0.2, maxOutputTokens: 500 } }, 30000);
+      const en = String(findText(j.candidates?.[0]?.content || j) || '').split('\n').map((x) => x.trim()).filter(Boolean).join(' ').replace(/^["'“”]+|["'“”]+$/g, '').slice(0, 500);
+      if (!en) return res.status(502).json({ error: 'AI ตอบว่างเปล่า ลองใหม่อีกครั้ง' });
+      res.json({ text: en });
+    } catch (e) { log('direct-en fail', String(e.message).slice(0, 160)); res.status(502).json({ error: sysAiErr(e) || 'AI ตอบไม่สำเร็จ ลองใหม่อีกครั้ง' }); }
+  }));
+
   // ---------- บทละคร: พล็อต → Storyboard (EP/ฉาก/ภาพ/บทพูด) ให้ตรวจก่อนอนุมัติ ----------
   const PLAN_USE = new Map();
   app.post('/api/prompts/script-plan', auth, wrap(async (req, res) => {

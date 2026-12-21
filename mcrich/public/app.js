@@ -959,6 +959,9 @@ function stDress(D, B, L, text, N = stPair(B, L)) {
   ls.splice(Math.min(at, ls.length), 0, ...add);
   return ls.join('\n');
 }
+// 🎬 คำกำกับของพี่ (แปลอังกฤษแล้ว) ใส่เป็นบรรทัดแรกของพรอมต์ช็อต ให้ AI ทำตามก่อนอย่างอื่น · กดใหม่ = แทนบรรทัดเดิม
+const ST_DIR = 'DIRECTOR NOTE (most important, follow exactly): ';
+const stDirApply = (txt, en) => { const rest = String(txt || '').split('\n').filter((x) => !x.startsWith(ST_DIR)).join('\n'); return en ? `${ST_DIR}${en}\n${rest}` : rest; };
 function stShotPrompt(D, B, L, action) {
   const refs = stShotRefs(D, B, L); const hasLoc = refs.some((r) => r.t === 'loc');
   if (stIsNar(L)) {
@@ -1184,6 +1187,8 @@ function stRevHtml(D, B, r) {
           : `<span class="rv-wait">${act(j) ? (j.status === 'running' ? 'กำลังทำ…' : 'รอคิว') : j.status === 'error' ? 'ไม่สำเร็จ' : '…'}</span>`; }).join('')}</div>
       <div class="rv-acts"><a href="api/comfy/out/${pick?.id || ''}/${(pick?.outputs || []).find((x) => x.kind === 'image')?.f || ''}" target="_blank" rel="noopener" class="btn ghost sm" ${pick ? '' : 'hidden'}>ดูภาพใหญ่</a>
         <button type="button" class="btn ghost sm" data-rvredo="${B.id}|${L.id}" ${mine.some(act) ? 'disabled' : ''}>🔁 ทำภาพใหม่</button>
+        <div class="rv-dir" style="display:flex;gap:6px;width:100%;flex-wrap:wrap"><input type="text" maxlength="300" data-rvdir="${B.id}|${L.id}" value="${esc(ST.dirDraft?.[`${B.id}|${L.id}`] ?? B.shots?.dir?.[L.id]?.th ?? '')}" placeholder="🎬 กำกับภาพนี้ (ไทย) เช่น แนนนอนตายไร้วิญญาณ ตาเหลือก ตัวซีด" style="flex:1;min-width:200px">
+          <button type="button" class="btn sm" data-rvdirgo="${B.id}|${L.id}" ${mine.some(act) ? 'disabled' : ''}>🎬 ทำภาพใหม่ตามที่กำกับ</button></div>
         ${sent && !pick ? `<button type="button" class="btn ghost sm" data-rvclip="${L.id}|${sent.id}">${ST_ARM === `rvclip:${L.id}` ? 'กดอีกครั้ง: ทำคลิปใหม่' : '🎙️ ทำคลิปใหม่ด้วยภาพเดิม (หลังแก้เสียง)'}</button>` : ''}</div></div>` };
   });
   const ready = rows.filter((x) => x.pick); const wait = js.some((j) => act(j)); const left = rows.filter((x) => !x.pick && !x.sent).length;
@@ -1268,7 +1273,7 @@ function stDramaBind(keep = () => {}) {
   const who = (cid) => (cid === '_nar' ? 'บรรยาย' : D.cast?.find((c) => c.id === cid)?.name || '');
   const put = async (body) => api(`api/plib/items/${ST.drama.id}/plans`, { method: 'PUT', body });
   const save = async (plans) => { await put({ plans }); for (const [id, p] of Object.entries(plans)) { const x = find(id); if (x) { if (p) x.B.plan = p; else delete x.B.plan; } } };
-  const saveShots = async (id, v) => { await put({ shots: { [id]: v } }); const x = find(id); if (x) { if (v) x.B.shots = { ...v, at: Date.now() }; else delete x.B.shots; } };
+  const saveShots = async (id, v) => { await put({ shots: { [id]: v } }); const x = find(id); if (x) { if (v) { const dir = v.dir || x.B.shots?.dir; x.B.shots = { ...v, ...(dir && Object.keys(dir).length ? { dir } : {}), at: Date.now() }; } else delete x.B.shots; } };
   const planBody = (list) => ({ title: ST.drama.title, cast: dmCastAI(D),
     subs: list.map(({ S, B }) => ({ key: B.id, title: B.title, scene: S.title, loc: stLocImg(B)?.m.name || B.loc?.slug || '', props: stSubProps(B).map(stPropName), lines: (B.lines || []).map((L) => ({ who: who(L.c), text: L.text })) })) });
   const gen = async (list) => {
@@ -1299,6 +1304,7 @@ function stDramaBind(keep = () => {}) {
       const lines = Object.fromEntries(talk.map((L) => [L.id, stShotPrompt(D, B, L, act[L.id])]));
       // 🎭 คู่เข้าเฟรมรวม: เก็บพรอมต์เดี่ยวไว้ แล้วใช้พรอมต์ภาพ 2 คน (ท่าทางจาก AI ของทั้งสองบรรทัด)
       for (const L of talk) { const N = stPair(B, L); if (!N) continue; lines[`${L.id}#solo`] = lines[L.id]; B.shots = { ...(B.shots || {}), lines }; lines[L.id] = stTwoPrompt(D, B, L, N); }
+      for (const [k, d] of Object.entries(B.shots?.dir || {})) if (lines[k] && d?.en) lines[k] = stDirApply(lines[k], d.en); // คำกำกับของพี่ไม่หายเมื่อเขียนพรอมต์ใหม่
       await saveShots(B.id, { ok, lines });
       return { n: talk.length, left: r.left };
   };
@@ -1426,6 +1432,20 @@ function stDramaBind(keep = () => {}) {
     const id = b.dataset.strev; const k = `rev:${id}`; if (ST_ARM !== k) { ST_ARM = k; redraw(); setTimeout(() => { if (ST_ARM === k) { ST_ARM = ''; if (onBoard()) redraw(); } }, 6000); return; }
     ST_ARM = ''; b.disabled = true; try { await runRev(id); } catch (e) { toast(e.message); } redraw(); stPoll();
   });
+  app.querySelectorAll('[data-rvdir]').forEach((t) => t.oninput = () => { ST.dirDraft = { ...(ST.dirDraft || {}), [t.dataset.rvdir]: t.value }; });
+  // 🎬 กำกับ: ไทย → อังกฤษ (แปลอย่างเดียว) → ใส่บรรทัดแรกของพรอมต์ช็อต → ทำภาพใหม่ · ช่องว่าง = ลบคำกำกับ
+  app.querySelectorAll('[data-rvdirgo]').forEach((b) => b.onclick = async () => { const [sid, lid] = b.dataset.rvdirgo.split('|'); const x = find(sid); if (!x?.B.shots) return toast('ยังไม่มีพรอมต์ช็อต');
+    const th = (app.querySelector(`[data-rvdir="${sid}|${lid}"]`)?.value || '').trim(); const L = (x.B.lines || []).find((l) => l.id === lid); b.disabled = true; b.textContent = th ? 'กำลังแปล…' : 'กำลังลบคำกำกับ…';
+    try {
+      const N = L && stPair(x.B, L); const nm = (l) => D.cast?.find((c) => c.id === l?.c)?.name || '';
+      const en = th ? (await api('api/prompts/direct-en', { method: 'POST', body: { text: th, who: L && !stIsNar(L) ? (N ? [{ name: nm(L), as: 'the person on the left' }, { name: nm(N), as: 'the person on the right' }] : [{ name: nm(L), as: 'the person' }]) : [] } })).text : '';
+      const dir = { ...(x.B.shots.dir || {}) }; if (th) dir[lid] = { th, en }; else delete dir[lid];
+      const lines = { ...x.B.shots.lines, [lid]: stDirApply(x.B.shots.lines?.[lid], en) };
+      if (lines[`${lid}#solo`]) lines[`${lid}#solo`] = stDirApply(lines[`${lid}#solo`], en);
+      await saveShots(sid, { ok: x.B.shots.ok, lines, dir }); if (ST.dirDraft) delete ST.dirDraft[`${sid}|${lid}`];
+      if (x.B.shots.ok) { await runRev(sid, [lid]); } else toast('ใส่คำกำกับในพรอมต์ช็อตแล้ว · อนุมัติพรอมต์ก่อนแล้วกดทำภาพ');
+    } catch (e) { toast(e.message); }
+    redraw(); stPoll(); });
   app.querySelectorAll('[data-rvredo]').forEach((b) => b.onclick = async () => { const [sid, lid] = b.dataset.rvredo.split('|'); b.disabled = true;
     try { await runRev(sid, [lid]); } catch (e) { toast(e.message); } redraw(); stPoll(); });
   // ทำคลิปพูดบรรทัดเดียวใหม่จากภาพที่ใช้ไปแล้ว (เช่น แก้เสียงพากย์แล้ว) · ไม่ต้องทำภาพใหม่

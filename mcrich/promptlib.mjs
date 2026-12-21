@@ -177,7 +177,11 @@ export function registerPromptLib(app, { q, auth, wrap, onScript }) {
       if (Object.prototype.hasOwnProperty.call(shots, B.id)) {
         const x = shots[B.id]; n++;
         if (!x || typeof x !== 'object') delete B.shots;
-        else B.shots = { ok: !!x.ok, at: Date.now(), lines: Object.fromEntries(Object.entries(x.lines && typeof x.lines === 'object' ? x.lines : {}).slice(0, 80).map(([k, v]) => [clean(k, 40), String(v ?? '').slice(0, 4000)])) };
+        else {
+          // dir = 🎬 คำกำกับของพี่ต่อบรรทัด {th, en} · ไม่ส่งมา = เก็บของเดิมไว้ (บันทึกพรอมต์ช็อตแบบอื่นไม่ลบคำกำกับ)
+          const dir = x.dir && typeof x.dir === 'object' ? Object.fromEntries(Object.entries(x.dir).slice(0, 80).map(([k, v]) => [clean(k, 40), { th: clean(v?.th, 300), en: clean(v?.en, 500) }]).filter(([, v]) => v.th || v.en)) : (B.shots?.dir || {});
+          B.shots = { ok: !!x.ok, at: Date.now(), lines: Object.fromEntries(Object.entries(x.lines && typeof x.lines === 'object' ? x.lines : {}).slice(0, 80).map(([k, v]) => [clean(k, 40), String(v ?? '').slice(0, 4000)])), ...(Object.keys(dir).length ? { dir } : {}) };
+        }
       }
       if (!Object.prototype.hasOwnProperty.call(plans, B.id)) continue;
       const p = plans[B.id]; n++;

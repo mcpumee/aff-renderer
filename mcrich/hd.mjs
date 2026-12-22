@@ -17,15 +17,19 @@ export function registerHd(app, { base, auth, admin, comfy, itemF, getItem, save
   app.post(`/api/${base}/:id/hd`, auth, admin(async (req, res) => {
     const it = getItem(req.uid, req.params.id); if (!it) return res.status(404).json({ error: 'ไม่พบ' });
     if (it.status !== 'done') return res.status(409).json({ error: 'ขยายได้เฉพาะคลิปที่เสร็จแล้ว' });
-    if (['waiting', 'queued', 'running'].includes(it.hd?.status)) return res.status(409).json({ error: 'กำลังขยายอยู่แล้ว' });
+    if (['waiting', 'queued', 'running', 'held'].includes(it.hd?.status)) return res.status(409).json({ error: it.hd.status === 'held' ? 'อยู่ในคิว HD แล้ว (รอเริ่มรอบ HD)' : 'กำลังขยายอยู่แล้ว' });
     const d = dirOf(it); const main = ['final.mp4', 'silent.mp4'].map((n) => path.join(d, n)).find((f) => fs.existsSync(f));
     if (!main) return res.status(404).json({ error: 'ไม่พบไฟล์คลิป' });
     try {
       const j = await comfy.hdSubmit({ file: main, uid: req.uid, label: `⬆️ 1080p · ${clean(it.title, 50)}`, ref: { kind, id: it.id } });
-      it.hd = { status: j.status === 'waiting' ? 'waiting' : 'queued', job: j.id, at: Date.now() }; saveItem(it);
+      it.hd = { status: comfy.hdSt ? comfy.hdSt(j) : j.status === 'waiting' ? 'waiting' : 'queued', job: j.id, at: Date.now() }; saveItem(it);
       res.json({ hd: it.hd });
     } catch (e) { res.status(502).json({ error: clean(e.message, 200) }); }
   }));
+  comfy.onState?.(async (j) => { // พัก/ส่งต่อ → ป้าย HD ของคลิปเปลี่ยนตาม
+    if (j.ref?.kind !== kind) return; const f = itemF(j.ref.id); const it = f && readJ(f); if (!it || it.hd?.job !== j.id) return;
+    it.hd = { ...it.hd, status: comfy.hdSt(j) }; saveItem(it);
+  });
   comfy.onDone(async (j) => {
     if (j.ref?.kind !== kind) return;
     const f = itemF(j.ref.id); const it = f && readJ(f); if (!it || it.hd?.job !== j.id) return;
@@ -67,13 +71,13 @@ export function hdState(file, ver = fileVer(file)) {
 export function hdFileFor(file, ver) { const s = hdState(file, ver); const o = hdOutOf(file); return s?.status === 'done' && fs.existsSync(o) ? o : null; }
 
 export function registerFileHd(app, { auth, admin, comfy, log = () => {}, notify = null }) {
-  const BUSY = ['waiting', 'queued', 'running'];
+  const BUSY = ['waiting', 'queued', 'running', 'held'];
   const src = async (uid, kind, id, key) => { const fn = HD_SRC[kind]; if (!fn) return null; try { return await fn(uid, String(id || ''), String(key || '')); } catch { return null; } };
   const submit = async (uid, kind, id, key) => {
     const S = await src(uid, kind, id, key); if (!S?.file || !fs.existsSync(S.file)) throw Object.assign(new Error('ยังไม่มีไฟล์ (ต่อคลิปก่อน)'), { status: 404 });
     const V = S.ver || fileVer(S.file); const cur = hdState(S.file, V); if (BUSY.includes(cur?.status) || cur?.status === 'done') return cur;
     const j = await comfy.hdSubmit({ file: S.file, uid, label: `⬆️ 1080p · ${clean(S.label, 50)}`, ref: { kind: 'file-hd', k: kind, id: String(id), key: String(key), uid: Number(uid) } });
-    const st = { status: j.status === 'waiting' ? 'waiting' : 'queued', job: j.id, at: Date.now(), ver: V };
+    const st = { status: comfy.hdSt ? comfy.hdSt(j) : j.status === 'waiting' ? 'waiting' : 'queued', job: j.id, at: Date.now(), ver: V };
     fs.writeFileSync(hdStateF(S.file), JSON.stringify(st)); return hdState(S.file, V);
   };
   // สั่ง HD: { kind, id, key } หรือหลายไฟล์ { kind, id, keys: [...] }
@@ -94,6 +98,10 @@ export function registerFileHd(app, { auth, admin, comfy, log = () => {}, notify
     if (req.query.dl) res.setHeader('content-disposition', `attachment; filename="${encodeURIComponent(path.basename(f))}"`);
     res.sendFile(f);
   }));
+  comfy.onState?.(async (j) => { // พัก/ส่งต่อ → ป้าย HD ของไฟล์เปลี่ยนตาม
+    if (j.ref?.kind !== 'file-hd') return; const S = await src(j.ref.uid, j.ref.k, j.ref.id, j.ref.key); if (!S?.file) return;
+    const sf = hdStateF(S.file); const st = readJ(sf); if (!st || st.job !== j.id) return; fs.writeFileSync(sf, JSON.stringify({ ...st, status: comfy.hdSt(j) }));
+  });
   comfy.onDone(async (j) => {
     if (j.ref?.kind !== 'file-hd') return;
     const S = await src(j.ref.uid, j.ref.k, j.ref.id, j.ref.key); if (!S?.file) return;

@@ -876,9 +876,9 @@ async function boardView() {
 }
 function boardPodHtml() {
   const js = Object.values(ST_JOBS); if (!ST.drama || !js.length) return '';
-  const n = (st) => js.filter((j) => j.status === st).length; const w = n('waiting'), qd = n('queued'), run = n('running'), err = n('error');
-  if (!w && !qd && !run && !err) return '';
-  return `<a class="bd-pod" href="#prompts?tab=comfy">${run ? `<span>กำลังสร้าง ${run}</span>` : ''}${qd ? `<span>รอคิว ${qd}</span>` : ''}${w ? `<span class="bd-w">รอเปิด pod ${w}</span>` : ''}${err ? `<span class="bd-e">ไม่สำเร็จ ${err}</span>` : ''}<b>ComfyUI</b></a>`;
+  const n = (st) => js.filter((j) => j.status === st).length; const w = n('waiting'), qd = n('queued'), run = n('running'), err = n('error'), hl = n('held');
+  if (!w && !qd && !run && !err && !hl) return '';
+  return `<a class="bd-pod" href="#prompts?tab=comfy">${run ? `<span>กำลังสร้าง ${run}</span>` : ''}${qd ? `<span>รอคิว ${qd}</span>` : ''}${w ? `<span class="bd-w">รอเปิด pod ${w}</span>` : ''}${hl ? `<span>พักไว้ ${hl}</span>` : ''}${err ? `<span class="bd-e">ไม่สำเร็จ ${err}</span>` : ''}<b>ComfyUI</b></a>`;
 }
 function boardDraw() {
   if (!onBoard()) return;
@@ -1095,7 +1095,7 @@ function stDramaHtml() {
       ${toRun.length ? `<button type="button" class="btn" id="strunep">${ST_ARM === `run:${E.id}` ? `กดอีกครั้งเพื่อยืนยัน · ${toRun.length} ฉากย่อย · ${nLines} ภาพ + ${nLines} คลิป` : `ส่งผลิตทุกฉากย่อยที่พร้อม (${toRun.length})`}</button>` : ''}
       ${(() => { const nP = subs.filter((x) => x.B.pass).length; const eo = ST_ASM.eps?.[`${E.id}-ok`]; return `<div class="bd-row" style="flex-wrap:wrap;gap:6px"><b>✅ ผ่านแล้ว ${nP}/${all} ฉากย่อย</b>${nP === all && all ? '<span class="bd-tag ok">ครบทั้ง EP · กด "ต่อคลิปทั้ง EP" ได้เลย</span>' : ''}</div>
       <div class="bd-row" style="flex-wrap:wrap;gap:6px"><button type="button" class="btn sm" id="stasmok" ${!nP || eo?.pending ? 'disabled' : ''}>🎞️ ต่อเฉพาะฉากที่ผ่าน (${nP})</button>${stAsmLine(eo, `ep-${E.id}-ok`, `${code}-e${p2c(ST.dEp + 1)}-passed`) || ''}</div>
-      ${(() => { const ps = subs.filter((x) => x.B.pass && ST_ASM.subs?.[x.B.id]?.status === 'done'); const hs = (x) => (FHD[`sub|${ST.drama.id}|${x.B.id}`] || ST_ASM.subs?.[x.B.id]?.hd)?.status; const need = ps.filter((x) => !['done', 'waiting', 'queued', 'running'].includes(hs(x))); const nHd = ps.filter((x) => hs(x) === 'done').length;
+      ${(() => { const ps = subs.filter((x) => x.B.pass && ST_ASM.subs?.[x.B.id]?.status === 'done'); const hs = (x) => (FHD[`sub|${ST.drama.id}|${x.B.id}`] || ST_ASM.subs?.[x.B.id]?.hd)?.status; const need = ps.filter((x) => !['done', 'waiting', 'queued', 'running', 'held'].includes(hs(x))); const nHd = ps.filter((x) => hs(x) === 'done').length;
         return ps.length ? `<div class="bd-row" style="flex-wrap:wrap;gap:6px"><b>⬆️ HD ${nHd}/${ps.length} ฉากที่ผ่าน</b>${need.length ? `<button type="button" class="btn ghost sm" data-fhdall="sub|${ST.drama.id}|${need.map((x) => x.B.id).join(',')}">⬆️ ทำ HD ฉากที่ผ่านแล้ว (${need.length})</button>` : ''}<span class="bd-hint">ทุกฉากที่ต่อเป็น HD ครบ → กด "ต่อเฉพาะฉากที่ผ่าน" อีกครั้ง จะได้คลิป EP 1080p</span></div>` : ''; })()}`; })()}
       <div class="bd-acts"><button type="button" class="btn ghost sm" id="stasmep" ${em?.pending ? 'disabled' : ''}>${ST_ARM === `ep:${E.id}` ? `ยังไม่พร้อม ${notReady} ฉากย่อย · กดอีกครั้งเพื่อต่อแบบร่าง` : 'ต่อคลิปทั้ง EP'}</button>
         <button type="button" class="btn ghost sm" id="stplanall" ${ST.planBusy || !nNoPlan ? 'disabled' : ''}>${ST.planBusy ? 'AI กำลังสรุป…' : 'สรุปเหตุการณ์ทั้ง EP'}</button>
@@ -2466,6 +2466,7 @@ const jhdBusy = (j) => Object.values(j?.hd || {}).some((h) => JHD_BUSY.includes(
 function jhdHtml(j, o) {
   if (j.status !== 'done' || j.wf === 'hd' || o.hdOf || !['image', 'video'].includes(o.kind) || /\.gif$/i.test(o.f)) return o.hdOf ? '<span class="bd-tag" style="align-self:flex-start">⬆️ HD</span>' : '';
   const h = j.hd?.[o.f]; const vid = o.kind === 'video';
+  if (h?.status === 'held') return `<span class="muted" style="font-size:12px">⏸️ อยู่ในคิว HD · กด ▶️ เริ่มรอบ HD ที่หน้า ComfyUI</span>`;
   if (h && JHD_BUSY.includes(h.status)) return `<span class="muted" style="font-size:12px">⬆️ กำลังทำ HD${h.status === 'waiting' ? ' (รอ pod เปิด)' : '…'}${vid ? ' · วิดีโอใช้เวลา ~40 เท่าของความยาวคลิป' : ''}</span>`;
   if (h?.status === 'done') return `<span class="muted" style="font-size:12px">✅ มีไฟล์ HD แล้ว (${esc(h.f || '')})</span>`;
   return `${h?.status === 'error' ? `<span style="font-size:12px;color:#c33">HD ไม่สำเร็จ: ${esc(h.err || '')}</span>` : ''}<button type="button" class="btn ghost sm" data-jhd="${j.id}|${esc(o.f)}">⬆️ ทำ HD ${vid ? '(1080p)' : '(ขยาย 2 เท่า)'}</button>`;
@@ -2476,17 +2477,18 @@ document.addEventListener('click', async (e) => {
   try {
     const x = await api(`api/comfy/jobs/${id}/hd`, { method: 'POST', body: { f } });
     for (const L of [CF.jobs, IG.jobs]) { const j = (L || []).find((y) => y.id === id); if (j) j.hd = x.hd; }
-    toast('ส่งทำ HD แล้ว · ไฟล์ HD จะขึ้นในงานเดิมเมื่อเสร็จ');
+    toast(x.hd?.[f]?.status === 'held' ? 'เข้าคิว HD แล้ว · กด ▶️ เริ่มรอบ HD ที่หน้า ComfyUI เมื่อพร้อม' : 'ส่งทำ HD แล้ว · ไฟล์ HD จะขึ้นในงานเดิมเมื่อเสร็จ');
     if ($('#cfjobs')) { cfRenderJobs(); cfPoll(); } else if ($('#igjobs')) { $('#igjobs').innerHTML = igJobsHtml(); igBindJobs(); igPoll(); } else b.textContent = '⬆️ ส่งแล้ว';
   } catch (x) { b.disabled = false; b.textContent = '⬆️ ทำ HD'; toast(x.message); }
 });
-const cfStatus = (j) => ({ waiting: '🕒 รอ pod เปิด (ส่งเองอัตโนมัติ)', queued: `⏳ รอคิว${j.queue ? ` (ลำดับ ${j.queue})` : ''}`, running: '⚙️ กำลังรัน', done: '✅ เสร็จ', error: '❌ ไม่สำเร็จ' }[j.status] || j.status);
+const cfStatus = (j) => ({ held: `⏸️ พักไว้${j.why ? ` · ${esc(j.why)}` : ''}`, waiting: '🕒 รอ pod เปิด (ส่งเองอัตโนมัติ)', queued: `⏳ รอคิว${j.queue ? ` (ลำดับ ${j.queue})` : ''}`, running: '⚙️ กำลังรัน', done: '✅ เสร็จ', error: '❌ ไม่สำเร็จ' }[j.status] || j.status);
 // ⬆️ HD ไฟล์ผลงานสรุป (ฉากย่อยละคร · เล่าเรื่องสั้น · รีวิวอวตาร): ใส่ fhdBox() ไว้ในหน้า แล้วระบบเติมสถานะ/ปุ่มให้เอง
 const FHD = {}; const FHD_BUSY = ['waiting', 'queued', 'running'];
 const fhdBox = (kind, id, key = '-') => `<span class="fhd" data-fhdbox="${kind}|${id}|${esc(key)}" style="display:inline-flex;gap:6px;flex-wrap:wrap;align-items:center"></span>`;
 const fhdUrl = (kind, id, key, dl) => `api/filehd/file?kind=${kind}&id=${encodeURIComponent(id)}&key=${encodeURIComponent(key)}${dl ? '&dl=1' : ''}`;
 function fhdInner(kind, id, key) {
   const h = FHD[`${kind}|${id}|${key}`];
+  if (h?.status === 'held') return `<span class="muted" style="font-size:12px">⏸️ อยู่ในคิว HD · กด ▶️ เริ่มรอบ HD ที่หน้า ComfyUI</span>`;
   if (h && FHD_BUSY.includes(h.status)) return `<span class="muted" style="font-size:12px">⬆️ กำลังทำ HD 1080p${h.status === 'waiting' ? ' (รอ pod เปิด)' : '…'}</span>`;
   if (h?.status === 'done') return `<span class="bd-tag ok">⬆️ HD 1080p</span><a class="btn ghost sm" href="${fhdUrl(kind, id, key)}" target="_blank" rel="noopener">▶️ ดู HD</a><a class="btn ghost sm" href="${fhdUrl(kind, id, key, 1)}">⬇️ โหลด HD</a>`;
   const note = h?.status === 'error' ? `<span style="font-size:12px;color:#c33">HD ไม่สำเร็จ: ${esc(h.err || '')}</span>` : h?.status === 'stale' ? '<span class="muted" style="font-size:12px">คลิปถูกต่อใหม่ HD เดิมใช้ไม่ได้แล้ว</span>' : '';
@@ -2506,12 +2508,12 @@ setInterval(() => { if ([...document.querySelectorAll('[data-fhdbox]')].some((b)
 document.addEventListener('click', async (e) => {
   const b = e.target.closest?.('[data-fhd],[data-fhdall]'); if (!b) return;
   const all = b.dataset.fhdall; const [kind, id, k] = (all || b.dataset.fhd).split('|'); const keys = all ? k.split(',').filter(Boolean) : [k];
-  if (all && b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = `กดอีกครั้ง: ส่งทำ HD ${keys.length} ฉากย่อย (ใช้ pod ~40 เท่าของความยาวคลิป)`; return; }
+  if (all && b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = `กดอีกครั้ง: ใส่คิว HD ${keys.length} ฉากย่อย (ใช้ pod ~40 เท่าของความยาวคลิป)`; return; }
   b.disabled = true; b.textContent = 'กำลังส่ง…';
   try {
     const x = await api('api/filehd', { method: 'POST', body: all ? { kind, id, keys } : { kind, id, key: k } });
     for (const [key, h] of Object.entries(x.hd || {})) FHD[`${kind}|${id}|${key}`] = h;
-    toast(x.error ? `ส่งแล้วบางส่วน · ${x.error}` : 'ส่งทำ HD แล้ว · เสร็จแล้วปุ่มจะเปลี่ยนเป็น "ดู HD"');
+    toast(x.error ? `ส่งแล้วบางส่วน · ${x.error}` : Object.values(x.hd || {}).some((h) => h?.status === 'held') ? 'เข้าคิว HD แล้ว · กด ▶️ เริ่มรอบ HD ที่หน้า ComfyUI เมื่อพร้อม' : 'ส่งทำ HD แล้ว · เสร็จแล้วปุ่มจะเปลี่ยนเป็น "ดู HD"');
     fhdFill(true); if (all) { b.textContent = `⬆️ ส่งทำ HD แล้ว ${Object.keys(x.hd || {}).length} ฉาก`; }
   } catch (x) { b.disabled = false; b.textContent = '⬆️ ทำ HD 1080p'; toast(x.message); }
 });
@@ -2529,11 +2531,17 @@ function drawComfy() {
   const c = CF.cfg, W = CF.wfs.find((x) => x.id === CF.sel);
   app.innerHTML = `${topbar('Studio', 'home')}<main>${PS_TABS('comfy')}
     ${(() => { const n = CF.jobs.filter((j) => j.status === 'waiting').length; return n ? `<section class="card" style="gap:4px;padding:12px;border:1px solid #c80"><b>🕒 มี ${n} งานรอ pod เปิด</b><span class="muted" style="font-size:13px">เปิด pod + รัน ComfyUI แล้วระบบส่งงานให้เองตามลำดับภายใน ~15 วิ (กด "ทดสอบการเชื่อมต่อ" เพื่อส่งทันที) · ปิดแอปได้ งานไม่หาย</span></section>` : ''; })()}
+    <div id="cfhdround"></div>
     <details class="cf-fold"${c.base ? '' : ' open'}><summary><b>เชื่อมต่อ pod</b><span>${c.base ? esc(c.base).slice(0, 24) : 'ยังไม่ได้ตั้ง'}</span></summary><section class="card" style="gap:8px">
       <div style="display:flex;gap:6px"><input id="cfbase" type="text" maxlength="200" value="${esc(c.base)}" placeholder="Pod ID เช่น abc123xyz หรือ URL เต็ม" style="flex:1;min-width:0"><button type="button" class="btn sm" id="cfsave">บันทึก</button></div>
       <span class="muted" style="font-size:12px">${c.url ? `ที่อยู่: ${esc(c.url)}` : 'ใส่ Pod ID จากหน้า My Pods (เปลี่ยนเครื่องก็แก้ตรงนี้)'} · รหัสผ่าน: ${c.hasPass ? 'ตั้งไว้แล้ว' : 'ไม่มี'}</span>
       <button type="button" class="btn dark sm" id="cftest">ทดสอบการเชื่อมต่อ</button>
       <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><label for="cftail" style="font-size:13px;flex:1;min-width:180px">⏱ ช่วงค้างท้ายคลิปพูด (วินาที)<br><span class="muted" style="font-size:12px">เติมความเงียบหลังพูดจบ ตัวละครนิ่งค้างก่อนตัด · 0–1.5</span></label><input id="cftail" type="number" min="0" max="1.5" step="0.1" value="${c.tail ?? 0.6}" style="width:80px"><button type="button" class="btn ghost sm" id="cftails">บันทึก</button></div>
+      <div class="card" style="gap:6px;padding:10px;background:var(--s2)"><b style="font-size:13px">⬆️ ตั้งค่า HD (SeedVR2)</b>
+        <label style="font-size:13px;display:flex;gap:6px;align-items:center"><input type="checkbox" id="cfhdhold"${c.hdHold !== false ? ' checked' : ''}> กด HD แล้วเก็บไว้ในคิว HD ก่อน (ทำรวดเดียวเป็นรอบ) · ไม่ติ๊ก = ส่งเข้าคิว pod ทันที</label>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:13px"><label>ขนาดชิ้นถอดภาพ <select id="cfhdtile">${[1024, 1536, 2048].map((v) => `<option value="${v}"${Number(c.hdTile || 1024) === v ? ' selected' : ''}>${v}${v === 1024 ? ' (ทดสอบแล้ว)' : ' (ทดลอง · เร็วกว่า ใช้ VRAM มากกว่า)'}</option>`).join('')}</select></label>
+        <label>วิ/วิดีโอ 1 วิ <input type="number" id="cfhdrate" min="5" max="300" step="1" value="${c.hdRate || 43}" style="width:70px"></label><label>ค่า pod $/ชม. <input type="number" id="cfpodrate" min="0.1" max="20" step="0.01" value="${c.podRate || 1.41}" style="width:80px"></label><button type="button" class="btn ghost sm" id="cfhdsave">บันทึก</button></div>
+        <span class="muted" style="font-size:12px">ใช้ประมาณเวลา/ค่าใช้จ่ายของรอบ HD · วัดจริงแล้วแก้ตัวเลขได้ (22 ธ.ค. การ์ดครึ่งใบ ~43 วิ ต่อวิดีโอ 1 วิ)</span></div>
       <label class="f" for="cftwo" style="font-size:13px">🎭 ปรับคลิปพูด 2 คน (ทดสอบก่อนใช้จริง)<select id="cftwo"><option value=""${!c.two ? ' selected' : ''}>แบบเดิม</option><option value="face"${c.two === 'face' ? ' selected' : ''}>B: หน้ากากเฉพาะหัว-ไหล่ (ลดปากคนฟังขยับ)</option><option value="face_more"${c.two === 'face_more' ? ' selected' : ''}>C: B + ขยับท่าทางมากขึ้น (ช้ากว่า)</option></select></label>
       ${CF.test ? `<span style="font-size:13px;${CF.test.ok ? '' : 'color:#c33'}">${CF.test.ok ? `✅ ต่อได้ · ${esc(CF.test.gpu || 'GPU')}${CF.test.vram ? ` ${CF.test.vram}GB (ว่าง ${CF.test.vramFree}GB)` : ''} · ComfyUI ${esc(CF.test.version || '')}${CF.test.queue ? ` · คิว: รัน ${CF.test.queue.running} รอ ${CF.test.queue.pending}` : ''}` : `❌ ${esc(CF.test.error)}`}</span>` : ''}
     </section></details>
@@ -2556,28 +2564,50 @@ function drawComfy() {
       <button type="button" class="btn" id="cfrun">ส่งงานเข้า ComfyUI</button></section></details>` : ''}
     <section class="card" style="gap:8px" id="cfjobs">${cfJobsHtml()}</section>
   </main>${nav('profile')}`;
-  cfBindJobs();
+  cfBindJobs(); cfHdRound();
   const sure = (b, m) => { if (b.dataset.sure === '1') return true; b.dataset.sure = '1'; b.textContent = m; return false; };
   $('#cfsave').onclick = async () => { try { const x = await api('api/comfy/config', { method: 'PUT', body: { base: $('#cfbase').value } }); CF.cfg.base = $('#cfbase').value.trim(); CF.cfg.url = x.url; toast('บันทึกแล้ว'); CF.test = null; drawComfy(); } catch (e) { toast(e.message); } };
   CF_REST(W, c, sure);
+}
+// ⬆️ รอบ HD + งานที่พักไว้: สรุปเวลา/ค่า pod แล้วกดส่งทีเดียว
+async function cfHdRound() {
+  const box = $('#cfhdround'); if (!box) return;
+  const held = CF.jobs.filter((j) => j.status === 'held'); const other = held.filter((j) => j.wf !== 'hd').length;
+  let r = null; try { r = await api('api/comfy/hdround'); } catch {}
+  if (!held.length && !r?.n) { box.innerHTML = ''; return; }
+  const hm = (m) => (m >= 60 ? `${Math.floor(m / 60)} ชม. ${m % 60} นาที` : `${m} นาที`);
+  box.innerHTML = `<section class="card" style="gap:6px;padding:12px;border:1px solid var(--accent, #c8f031)">
+    ${r?.n ? `<b>⬆️ คิว HD: ${r.n} งาน</b><span class="muted" style="font-size:13px">วิดีโอรวม ${Math.round(r.videoSecs / 60 * 10) / 10} นาที${r.unknown ? ` (+${r.unknown} คลิปไม่รู้ความยาว คิด 30 วิ)` : ''}${r.images ? ` · ภาพ ${r.images}` : ''} · ประมาณ <b>${hm(r.estMin)}</b> · ค่า pod ~<b>$${r.estCost}</b> (คิดที่ ${r.rate} วิ ต่อวิดีโอ 1 วิ · $${r.podRate}/ชม.)</span>
+    <span class="muted" style="font-size:12px">💡 แนะนำทำรวดเดียวเป็นรอบ HD: เปิด pod ตั้งค่าเสร็จแล้วกดเริ่ม · เสร็จแล้วปิด pod ทันที · ถ้าวัดแล้วการ์ดแรงกว่าคุ้มกว่า ให้เปิดการ์ดนั้นสำหรับรอบ HD</span>
+    <button type="button" class="btn sm" data-cfround="hd" style="align-self:flex-start">▶️ เริ่มรอบ HD (${r.n} งาน)</button>` : ''}
+    ${other ? `<b style="margin-top:4px">⏸️ งานอื่นที่พักไว้: ${other} งาน</b><button type="button" class="btn ghost sm" data-cfround="other" style="align-self:flex-start">▶️ ส่งต่องานที่พักทั้งหมด (${other})</button>` : ''}</section>`;
+  box.querySelectorAll('[data-cfround]').forEach((b) => b.onclick = async () => {
+    if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'แตะอีกครั้งเพื่อยืนยัน (ส่งเข้า pod ทันทีถ้าเปิดอยู่)'; return; }
+    b.disabled = true; const hd = b.dataset.cfround === 'hd';
+    try { const ids = hd ? null : held.filter((j) => j.wf !== 'hd').map((j) => j.id); const x = await api('api/comfy/resume', { method: 'POST', body: hd ? { hd: true } : { ids } }); toast(`ส่งต่อแล้ว ${x.resumed.length} งาน · ระบบส่งเข้า pod เองเมื่อออนไลน์`); cfPoll(true); } catch (e) { b.disabled = false; toast(e.message); }
+  });
 }
 function cfJobsHtml() {
   return `<div class="row between"><b>📦 งานล่าสุด</b><button type="button" class="btn ghost sm" id="cfref">รีเฟรช</button></div>
       ${CF.jobs.length ? CF.jobs.map((j) => `<div class="card" style="padding:10px;gap:6px;background:var(--s2)"><div class="row between" style="gap:6px;flex-wrap:wrap"><b style="font-size:14px">${esc(j.label || j.wfName)}</b><span style="font-size:12px">${cfStatus(j)}</span></div>
         <span class="muted" style="font-size:12px">${esc(j.wfName)} · ${new Date(j.at).toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' })}${j.done ? ` · ใช้ ${Math.max(1, Math.round((j.done - j.at) / 1000))} วิ` : ''}</span>
         ${j.error ? `<span style="font-size:12px;color:#c33">${esc(j.error)}</span>` : ''}${cfMedia(j, true)}
-        <button type="button" class="btn ghost sm" data-cfjdel="${j.id}" style="align-self:flex-end">${['waiting', 'queued', 'running'].includes(j.status) ? 'ยกเลิก' : 'ลบ'}</button></div>`).join('') : '<span class="muted" style="font-size:13px">ยังไม่มีงาน</span>'}`;
+        <div class="row" style="gap:6px;justify-content:flex-end;flex-wrap:wrap">${['waiting', 'queued'].includes(j.status) ? `<button type="button" class="btn ghost sm" data-cfhold="${j.id}" title="ถอนออกจากคิว เก็บไว้ส่งรอบหน้า (ไม่กระทบงานที่กำลังรัน)">⏸️ พักไว้รอบหน้า</button>` : ''}${j.status === 'held' ? `<button type="button" class="btn sm" data-cfresume="${j.id}">▶️ ส่งต่อ</button>` : ''}<button type="button" class="btn ghost sm" data-cfjdel="${j.id}">${['waiting', 'queued', 'running', 'held'].includes(j.status) ? 'ยกเลิก' : 'ลบ'}</button></div></div>`).join('') : '<span class="muted" style="font-size:13px">ยังไม่มีงาน</span>'}`;
 }
 function cfBindJobs() {
   const sure = (b, m) => { if (b.dataset.sure === '1') return true; b.dataset.sure = '1'; b.textContent = m; return false; };
   $('#cfref').onclick = () => cfPoll(true);
   app.querySelectorAll('[data-cfpose]').forEach((b) => b.onclick = () => { const [job, f] = b.dataset.cfpose.split('|'); DM.add = dmNew(`job:${job}|${f}`, '', { askSlug: true, src: { job, f }, preview: `api/comfy/out/${job}/${f}` }); cfRenderJobs(); });
   dmBindForm(cfRenderJobs);
+  app.querySelectorAll('[data-cfhold],[data-cfresume]').forEach((b) => b.onclick = async () => { const hold = !!b.dataset.cfhold; const id = b.dataset.cfhold || b.dataset.cfresume; b.disabled = true;
+    try { const x = await api(`api/comfy/jobs/${id}/${hold ? 'hold' : 'resume'}`, { method: 'POST', body: {} }); const i = CF.jobs.findIndex((j) => j.id === id); if (i >= 0) CF.jobs[i] = x.job; toast(hold ? 'พักไว้แล้ว · กด ▶️ ส่งต่อ เมื่อพร้อม' : 'ส่งต่อแล้ว · ระบบส่งเข้า pod เองเมื่อออนไลน์'); cfPoll(true); } catch (e) { b.disabled = false; toast(e.message); } });
   app.querySelectorAll('[data-cfjdel]').forEach((b) => b.onclick = async () => { if (!sure(b, 'แตะอีกครั้ง')) return; try { await api(`api/comfy/jobs/${b.dataset.cfjdel}`, { method: 'DELETE' }); CF.jobs = CF.jobs.filter((j) => j.id !== b.dataset.cfjdel); cfRenderJobs(); } catch (e) { toast(e.message); } });
   clearTimeout(CF.t); if (CF.jobs.some((j) => ['waiting', 'queued', 'running'].includes(j.status) || jhdBusy(j))) CF.t = setTimeout(() => cfPoll(), 5000);
 }
 function cfRenderJobs() { const el = $('#cfjobs'); if (!el) return; el.innerHTML = cfJobsHtml(); cfBindJobs(); }
 function CF_REST(W, c, sure) {
+  const hds = $('#cfhdsave'); if (hds) hds.onclick = async () => { const body = { hdHold: $('#cfhdhold').checked, hdTile: Number($('#cfhdtile').value), hdRate: Number($('#cfhdrate').value), podRate: Number($('#cfpodrate').value) }; try { await api('api/comfy/config', { method: 'PUT', body }); Object.assign(CF.cfg, body); toast('บันทึกตั้งค่า HD แล้ว'); cfHdRound(); } catch (e) { toast(e.message); } };
+  const hdh = $('#cfhdhold'); if (hdh) hdh.onchange = async () => { try { await api('api/comfy/config', { method: 'PUT', body: { hdHold: hdh.checked } }); CF.cfg.hdHold = hdh.checked; toast(hdh.checked ? 'กด HD = เก็บในคิว HD ก่อน' : 'กด HD = ส่งเข้าคิว pod ทันที'); } catch (e) { toast(e.message); } };
   const ctw = $('#cftwo'); if (ctw) ctw.onchange = async () => { try { await api('api/comfy/config', { method: 'PUT', body: { two: ctw.value } }); CF.cfg.two = ctw.value; toast('ตั้งแล้ว · ใช้กับคลิป 🎭 ที่สั่งต่อจากนี้'); } catch (e) { toast(e.message); } };
   $('#cftails').onclick = async () => { try { const v = Number($('#cftail').value); await api('api/comfy/config', { method: 'PUT', body: { tail: v } }); CF.cfg.tail = Math.max(0, Math.min(1.5, Math.round(v * 10) / 10)); toast(`ช่วงค้างท้ายคลิป ${CF.cfg.tail} วิ · ใช้กับคลิปที่ทำต่อจากนี้`); drawComfy(); } catch (e) { toast(e.message); } };
   $('#cftest').onclick = async (e) => { e.currentTarget.disabled = true; e.currentTarget.textContent = 'กำลังทดสอบ…'; try { CF.test = await api('api/comfy/test'); } catch (x) { CF.test = { ok: false, error: x.message }; } drawComfy(); };
@@ -2601,7 +2631,7 @@ async function cfPoll(force) {
   if (!location.hash.startsWith('#prompts?tab=comfy')) return;
   if (!force && [...document.querySelectorAll('#cfjobs video, #cfjobs audio')].some((m) => !m.paused)) { CF.t = setTimeout(() => cfPoll(), 5000); return; }
   try { CF.jobs = (await api('api/comfy/jobs')).items; } catch {}
-  cfRenderJobs();
+  cfRenderJobs(); cfHdRound();
 }
 async function plibView(q) {
   const fid = q.get('f'); const kind = PLIB_K.some(([k, , on]) => k === q.get('k') && on) ? q.get('k') : 'scene';
@@ -3411,11 +3441,11 @@ async function trendView() {
 }
 // ⬆️ ขยาย 1080p (SeedVR2 บน pod) · base = 'trend' | 'promo' · เสร็จแล้วมีปุ่มดาวน์โหลดไฟล์ _hd
 const HD_LBL = { final: 'คลิป', silent: 'ไม่มีเพลง', audio: 'มีเสียงต้นฉบับ' };
-const hdHtml = (base, it) => { const h = it.hd || {}; const act = ['waiting', 'queued', 'running'].includes(h.status);
+const hdHtml = (base, it) => { const h = it.hd || {}; const act = ['waiting', 'queued', 'running', 'held'].includes(h.status);
   return `<div class="row" style="gap:6px;flex-wrap:wrap;align-items:center">${h.status === 'done' ? (h.files || []).map((n) => `<a class="btn sm" href="api/${base}/${it.id}/file/${n}_hd.mp4?dl=1">⬇️ 1080p ${HD_LBL[n] || n}</a>`).join('')
-    : `<button type="button" class="btn ghost sm" data-hd="${base}|${it.id}" ${act ? 'disabled' : ''}>${act ? (h.status === 'waiting' ? '⬆️ รอเปิด pod…' : '⬆️ กำลังขยาย 1080p…') : '⬆️ ขยาย 1080p (SeedVR2)'}</button>${h.status === 'error' ? `<span class="cal-warn" style="font-size:12px">ขยายไม่สำเร็จ: ${esc(h.err || '')}</span>` : '<span class="muted" style="font-size:12px">คลิป 30 วิ ≈ 20 นาทีบน pod</span>'}`}</div>`; };
+    : `<button type="button" class="btn ghost sm" data-hd="${base}|${it.id}" ${act ? 'disabled' : ''}>${act ? (h.status === 'held' ? '⏸️ อยู่ในคิว HD (รอเริ่มรอบ HD)' : h.status === 'waiting' ? '⬆️ รอเปิด pod…' : '⬆️ กำลังขยาย 1080p…') : '⬆️ ขยาย 1080p (SeedVR2)'}</button>${h.status === 'error' ? `<span class="cal-warn" style="font-size:12px">ขยายไม่สำเร็จ: ${esc(h.err || '')}</span>` : '<span class="muted" style="font-size:12px">คลิป 30 วิ ≈ 20 นาทีบน pod</span>'}`}</div>`; };
 const hdBind = (list, redraw, poll) => app.querySelectorAll('[data-hd]').forEach((b) => b.onclick = async () => { const [base, id] = b.dataset.hd.split('|'); b.disabled = true;
-  try { const r = await api(`api/${base}/${id}/hd`, { method: 'POST', body: {} }); const it = list().find((x) => x.id === id); if (it) it.hd = r.hd; toast(r.hd.status === 'waiting' ? 'เข้าคิวแล้ว · จะขยายเองเมื่อเปิด pod' : 'กำลังขยาย 1080p · เสร็จแล้วแจ้ง LINE'); } catch (e) { toast(e.message); }
+  try { const r = await api(`api/${base}/${id}/hd`, { method: 'POST', body: {} }); const it = list().find((x) => x.id === id); if (it) it.hd = r.hd; toast(r.hd.status === 'held' ? 'เข้าคิว HD แล้ว · กด ▶️ เริ่มรอบ HD ที่หน้า ComfyUI เมื่อพร้อม' : r.hd.status === 'waiting' ? 'เข้าคิวแล้ว · จะขยายเองเมื่อเปิด pod' : 'กำลังขยาย 1080p · เสร็จแล้วแจ้ง LINE'); } catch (e) { toast(e.message); }
   redraw(); poll(); });
 const hdAct = (it) => ['waiting', 'queued', 'running'].includes(it.hd?.status);
 function trendPoll() {

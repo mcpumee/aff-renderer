@@ -155,6 +155,9 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
   const readJ = (f, d = null) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
   const writeJ = (f, o) => { fs.writeFileSync(`${f}.tmp`, JSON.stringify(o)); fs.renameSync(`${f}.tmp`, f); };
   const cfg = () => readJ(CFG, {}) || {};
+  // ⬆️ ประมาณเวลา/ค่าใช้จ่ายรอบ HD: วินาทีที่ pod ใช้ต่อวิดีโอ 1 วิ (วัดจริง 22 ธ.ค. PRO 6000 ครึ่งการ์ด ~43) · ค่า pod $/ชม.
+  const hdRate = () => Number(cfg().hdRate) || 43;
+  const podRate = () => Number(cfg().podRate) || 1.41;
   const base = () => {
     const c = cfg(); const v = String(c.base || process.env.COMFYUI_URL || '').trim();
     if (!v) return '';
@@ -200,11 +203,11 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
   const wfList = () => fs.readdirSync(WF).filter((f) => f.endsWith('.json')).map((f) => readJ(path.join(WF, f))).filter(Boolean).sort((a, b) => b.at - a.at);
   const wfGet = (id) => (/^[\w-]{4,40}$/.test(id || '') ? readJ(path.join(WF, `${id}.json`)) : null);
   const jobGet = (id) => (/^[\w-]{4,40}$/.test(id || '') ? readJ(path.join(JOBS, `${id}.json`)) : null);
-  const jobView = (j) => j && ({ hd: j.hd || null, kept: j.kept || 0, chained: j.chained || '', chainErr: j.chainErr || '', id: j.id, wf: j.wf, wfName: j.wfName, status: j.status, error: j.error, at: j.at, done: j.done, outputs: j.outputs || [], ref: j.ref || null, queue: j.queue ?? null, label: j.label || '', code: j.code || '', why: j.status === 'waiting' ? j.why || '' : '', made: j.made || j.at });
+  const jobView = (j) => j && ({ hd: j.hd || null, kept: j.kept || 0, chained: j.chained || '', chainErr: j.chainErr || '', id: j.id, wf: j.wf, wfName: j.wfName, status: j.status, error: j.error, at: j.at, done: j.done, outputs: j.outputs || [], ref: j.ref || null, queue: j.queue ?? null, label: j.label || '', code: j.code || '', why: ['waiting', 'held'].includes(j.status) ? j.why || '' : '', made: j.made || j.at });
 
   // ---- ตั้งค่า / ทดสอบ ----
   app.get('/api/comfy/config', auth, admin(async (_req, res) => {
-    const c = cfg(); res.json({ base: c.base || '', url: base(), user: c.user || '', hasPass: !!process.env.COMFYUI_PASSWORD, two: c.two || '', autoStop: !!c.autoStop, hasRunpodKey: !!process.env.RUNPOD_API_KEY, idleMin: STOP_IDLE_MIN, stopped: c.stopped || null, lipsync: c.lipsync || '', lipsync2: c.lipsync2 || '', motion: c.motion || '', sfx: c.sfx || '', tdance: c.tdance || '', treplace: c.treplace || '', tmusic: c.tmusic || '', tail: c.tail === undefined ? TAIL_DEF : tailSec(c.tail) });
+    const c = cfg(); res.json({ base: c.base || '', url: base(), user: c.user || '', hasPass: !!process.env.COMFYUI_PASSWORD, two: c.two || '', autoStop: !!c.autoStop, hasRunpodKey: !!process.env.RUNPOD_API_KEY, idleMin: STOP_IDLE_MIN, stopped: c.stopped || null, lipsync: c.lipsync || '', lipsync2: c.lipsync2 || '', motion: c.motion || '', sfx: c.sfx || '', tdance: c.tdance || '', treplace: c.treplace || '', tmusic: c.tmusic || '', tail: c.tail === undefined ? TAIL_DEF : tailSec(c.tail), hdTile: c.hdTile || 1024, hdHold: c.hdHold !== false, hdRate: hdRate(), podRate: podRate() });
   }));
   app.put('/api/comfy/config', auth, admin(async (req, res) => {
     const b = req.body || {}; const c = cfg();
@@ -218,6 +221,9 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
     if (b.sfx !== undefined) c.sfx = wfGet(b.sfx) ? b.sfx : '';               // เสียงเฉพาะจุดจากวิดีโอ (MMAudio: วิดีโอ + ข้อความ)
     if (b.tail !== undefined) c.tail = tailSec(b.tail);
     if (b.autoStop !== undefined) c.autoStop = !!b.autoStop;
+    if (b.hdHold !== undefined) c.hdHold = !!b.hdHold;   // ⬆️ กด HD = พักไว้ใน "คิว HD" ก่อน (ค่าเริ่ม) · ปิด = ส่งเข้าคิว pod ทันทีแบบเดิม
+    if (b.hdRate !== undefined) { const v = Number(b.hdRate); if (v >= 5 && v <= 300) c.hdRate = v; }   // วินาทีที่ pod ใช้ต่อวิดีโอ 1 วินาที (วัดจริงแล้วแก้)
+    if (b.podRate !== undefined) { const v = Number(b.podRate); if (v > 0 && v <= 20) c.podRate = v; }   // ค่า pod $/ชม.
     if (b.two !== undefined) c.two = ['', 'face', 'face_more'].includes(b.two) ? b.two : '';   // 🎭 ปรับคลิป 2 คน: face = หน้ากากเฉพาะหัว-ไหล่ (ลดปากคนฟังขยับ) · face_more = + ขยับมากขึ้น                    // ⏹️ ปิด pod อัตโนมัติเมื่อคิวหมด (ต้องมี RUNPOD_API_KEY)
     writeJ(CFG, c); res.json({ ok: true, url: base() });
   }));
@@ -330,7 +336,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
     try { const r = await cf('/system_stats', { timeout: 10000 }); if (!r.ok) return; } catch { return; } // pod ยังไม่เปิด
     log('comfy queue', `pod ออนไลน์ · ส่งงานที่รอ ${list.length} งาน`);
     for (const j of list) {
-      try { await submit({ ...j.spec, jobId: j.id }); fs.rmSync(path.join(PEND, j.id), { recursive: true, force: true }); }
+      try { const nj = await submit({ ...j.spec, jobId: j.id }); fs.rmSync(path.join(PEND, j.id), { recursive: true, force: true }); await emitState(nj); }
       catch (e) {
         if (e.offline) { log('comfy queue', 'pod หลุดระหว่างส่ง · รอรอบถัดไป'); return; }
         const cur = jobGet(j.id) || j; cur.status = 'error'; cur.error = clean(e.message, 300); delete cur.spec; writeJ(path.join(JOBS, `${j.id}.json`), cur);
@@ -771,11 +777,11 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
     const all = ids.length ? ids.map(jobGet).filter(Boolean) : fs.readdirSync(JOBS).filter((f) => f.endsWith('.json')).map((f) => readJ(path.join(JOBS, f))).filter(Boolean).sort((a, b) => b.at - a.at);
     // งานที่รอคิว pod ต้องเห็นครบทุกงาน (ไม่ถูกตัด) · งานอื่นแสดง 40 งานล่าสุด
     // งานที่ยังไม่จบ (รอคิว/อยู่ในคิว pod/กำลังรัน) แสดงครบทุกงาน · งานที่จบแล้วแสดง 40 งานที่เสร็จล่าสุด
-    const open = (j) => ['waiting', 'queued', 'running'].includes(j.status);
+    const open = (j) => ['waiting', 'queued', 'running', 'held'].includes(j.status);
     const fin = (j) => j.done || j.at || 0;
     const list = ids.length ? all : [...all.filter(open), ...all.filter((j) => !open(j)).sort((a, b) => fin(b) - fin(a)).slice(0, 40)];
     const n = (st) => all.filter((j) => j.status === st).length;
-    res.json({ items: list.map(jobView), ...(ids.length ? {} : { waiting: n('waiting'), queued: n('queued') + n('running') }) });
+    res.json({ items: list.map(jobView), ...(ids.length ? {} : { waiting: n('waiting'), queued: n('queued') + n('running'), held: n('held') }) });
   }));
   async function cancelJob(id) {
     const j = jobGet(id); if (!j) return;
@@ -788,6 +794,64 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
     fs.rmSync(path.join(OUT, j.id), { recursive: true, force: true }); fs.rmSync(path.join(PEND, j.id), { recursive: true, force: true }); fs.rmSync(path.join(JOBS, `${j.id}.json`), { force: true });
   }
   app.delete('/api/comfy/jobs/:id', auth, admin(async (req, res) => { await cancelJob(req.params.id); res.json({ ok: true }); }));
+
+  // ---- ⏸️ พักงาน / ▶️ ส่งต่อ (ทุกประเภทงาน) ----
+  // พัก: งานรอ pod เปิด → เก็บไว้ (ไม่ส่งเอง) · งานรอคิวบน pod (ยังไม่เริ่มรัน) → ดึงกราฟงานจากคิว ComfyUI เก็บไว้ แล้วถอนออกจากคิว
+  //      งานที่กำลังรันพักไม่ได้ (ไม่แตะงานที่รันอยู่เด็ดขาด) · ไฟล์ input อยู่บน volume ของ pod (relink) เลยส่งต่อรอบหน้าได้
+  // ส่งต่อ: กลับเป็น "รอ pod" → ระบบส่งเองตามลำดับทันทีที่ pod ออนไลน์ (ใช้คิวรอเดิม)
+  const STATE = []; // แจ้งโมดูลอื่นเมื่อสถานะเปลี่ยน (พัก/ส่งต่อ) เช่น ป้าย HD ของงานต้นทาง
+  const emitState = async (j) => { for (const fn of STATE) { try { await fn(j); } catch (e) { log('comfy state', j.id, String(e.message).slice(0, 120)); } } };
+  const hdSt = (j) => (j?.status === 'held' ? 'held' : j?.status === 'waiting' ? 'waiting' : 'queued');
+  async function holdJob(id, why = 'พักไว้รอบหน้า') {
+    const j = jobGet(id); if (!j) throw Object.assign(new Error('ไม่พบงาน'), { status: 404 });
+    if (j.status === 'held') return j;
+    if (j.status === 'waiting') { j.status = 'held'; j.why = why; writeJ(path.join(JOBS, `${j.id}.json`), j); await emitState(j); return j; }
+    if (j.status !== 'queued' && j.status !== 'running') throw Object.assign(new Error('พักได้เฉพาะงานที่ยังไม่เริ่ม'), { status: 409 });
+    let qq; try { qq = await (await cf('/queue', { timeout: 15000 })).json(); } catch { throw Object.assign(new Error('ต่อ pod ไม่ได้ · ลองใหม่'), { status: 502 }); }
+    if ((qq.queue_running || []).some((x) => x[1] === j.pid)) throw Object.assign(new Error('งานนี้กำลังรันอยู่ พักไม่ได้ (ไม่หยุดงานที่รันอยู่)'), { status: 409 });
+    const it = (qq.queue_pending || []).find((x) => x[1] === j.pid);
+    if (!it?.[2]) throw Object.assign(new Error('ไม่พบงานนี้ในคิว pod (อาจเพิ่งเสร็จ)'), { status: 409 });
+    await cf('/queue', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ delete: [j.pid] }) });
+    const cur = jobGet(id) || j;
+    cur.spec = { w: { id: cur.wf, name: cur.wfName, api: it[2], inputs: [] }, ref: cur.ref || null, label: cur.label || '', uid: cur.uid || 0, code: cur.code || '' };
+    cur.status = 'held'; cur.why = why; cur.queue = null; cur.oldPid = cur.pid; delete cur.pid; delete cur.runAt;
+    writeJ(path.join(JOBS, `${cur.id}.json`), cur); await emitState(cur); return cur;
+  }
+  async function resumeJob(id) {
+    const j = jobGet(id); if (!j) throw Object.assign(new Error('ไม่พบงาน'), { status: 404 });
+    if (j.status !== 'held') return j;
+    if (!j.spec) throw Object.assign(new Error('งานนี้ไม่มีข้อมูลให้ส่งต่อ'), { status: 409 });
+    if (j.wf === 'hd') for (const n of Object.values(j.spec.w?.api || {})) if (n?.class_type === 'SeedVR2LoadVAEModel') { n.inputs.encode_tile_size = hdTileNow(); n.inputs.decode_tile_size = hdTileNow(); } // ใช้ขนาดชิ้นล่าสุดตอนเริ่มรอบ HD
+    j.status = 'waiting'; j.why = 'ส่งต่อจากที่พักไว้'; j.made = Date.now(); lastCheck = 0; // ต่อท้ายคิวรอ
+    writeJ(path.join(JOBS, `${j.id}.json`), j); await emitState(j); return j;
+  }
+  const heldJobs = () => fs.readdirSync(JOBS).filter((f) => f.endsWith('.json')).map((f) => readJ(path.join(JOBS, f))).filter((j) => j?.status === 'held').sort((a, b) => a.made - b.made);
+  app.post('/api/comfy/jobs/:id/hold', auth, admin(async (req, res) => { try { res.json({ job: jobView(await holdJob(req.params.id)) }); } catch (e) { res.status(e.status || 502).json({ error: clean(e.message, 200) }); } }));
+  app.post('/api/comfy/jobs/:id/resume', auth, admin(async (req, res) => { try { res.json({ job: jobView(await resumeJob(req.params.id)) }); } catch (e) { res.status(e.status || 502).json({ error: clean(e.message, 200) }); } }));
+  // หลายงานทีเดียว { ids } หรือ { hd: true } = เฉพาะงาน HD · ข้ามงานที่ทำไม่ได้ (เช่นกำลังรัน) แล้วรายงานกลับ
+  app.post('/api/comfy/hold', auth, admin(async (req, res) => {
+    const b = req.body || {}; const ids = Array.isArray(b.ids) ? b.ids.slice(0, 200) : fs.readdirSync(JOBS).filter((f) => f.endsWith('.json')).map((f) => readJ(path.join(JOBS, f))).filter((j) => j && ['waiting', 'queued'].includes(j.status) && (!b.hd || j.wf === 'hd')).map((j) => j.id);
+    const done = [], skip = []; for (const id of ids) { try { done.push((await holdJob(id)).id); } catch (e) { skip.push({ id, why: clean(e.message, 100) }); } }
+    res.json({ held: done, skip });
+  }));
+  app.post('/api/comfy/resume', auth, admin(async (req, res) => {
+    const b = req.body || {}; const ids = Array.isArray(b.ids) ? b.ids.slice(0, 200) : heldJobs().filter((j) => !b.hd || j.wf === 'hd').map((j) => j.id);
+    const done = []; for (const id of ids) { try { done.push((await resumeJob(id)).id); } catch {} }
+    res.json({ resumed: done });
+  }));
+  // ⬆️ รอบ HD: สรุปงาน HD ที่พักไว้ (กี่งาน · วิดีโอรวมกี่วินาที · ประมาณเวลา + ค่า pod)
+  const fileSecs = (f) => new Promise((ok) => execFile('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', f], { timeout: 20000 }, (e, out) => ok(e ? 0 : Number(String(out).trim()) || 0)));
+  app.get('/api/comfy/hdround', auth, admin(async (req, res) => {
+    const list = heldJobs().filter((j) => j.wf === 'hd' && (!j.uid || j.uid === Number(req.uid)));
+    let secs = 0, unknown = 0, images = 0;
+    for (const j of list) {
+      if (j.ref?.image || /ภาพ/.test(j.wfName || '')) { images++; continue; }
+      if (!j.secs) { const u = (j.spec?.uploads || []).find((x) => x?.path && fs.existsSync(x.path)); j.secs = u ? Math.round(await fileSecs(u.path)) : 0; if (j.secs) writeJ(path.join(JOBS, `${j.id}.json`), j); }
+      if (j.secs) secs += j.secs; else unknown++;
+    }
+    const estSecs = (secs + unknown * 30) * hdRate() + images * 60; // ไม่รู้ความยาว = คิด 30 วิ · ภาพ ~1 นาที
+    res.json({ n: list.length, videoSecs: secs, unknown, images, estMin: Math.round(estSecs / 60), estCost: Math.round((estSecs / 3600) * podRate() * 100) / 100, rate: hdRate(), podRate: podRate(), items: list.map((j) => ({ id: j.id, label: j.label, secs: j.secs || 0 })) });
+  }));
   app.get('/api/comfy/out/:job/:file', auth, admin(async (req, res) => {
     const j = jobGet(req.params.job); const f = j && /^[\w.\-]{1,120}$/.test(req.params.file) ? path.join(OUT, j.id, req.params.file) : null;
     if (!f || !fs.existsSync(f)) return res.status(404).json({ error: 'ไฟล์หมดอายุหรือถูกลบแล้ว' });
@@ -911,9 +975,13 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
   setTimeout(sweep, 90e3); setInterval(sweep, 6 * 3600e3).unref?.();
   // ⬆️ ส่งงานขยาย 1080p: อัปคลิปขึ้น pod (ไว้ชั้นบนสุดของ input เพราะ LoadVideo ของ ComfyUI ไม่อ่านโฟลเดอร์ย่อย) → SeedVR2 → ผลกลับมาเป็น outputs ของงาน (เสียงเดิมให้โมดูลที่เรียกใส่กลับเอง)
   const hdSubmit = ({ file, uid, label, ref, image = false, resolution = 1080 }) => { const as = `hd_${crypto.randomBytes(5).toString('hex')}${path.extname(file) || (image ? '.png' : '.mp4')}`;
-    return submitOrWait({ w: { id: 'hd', name: image ? '⬆️ ขยายภาพ HD (SeedVR2)' : '⬆️ ขยาย 1080p (SeedVR2)', api: seedvrGraph({ ...(image ? { image: as } : { video: as }), resolution, tile: [1024, 1536, 2048].includes(Number(cfg().hdTile)) ? Number(cfg().hdTile) : 1024, prefix: `mcrich/hd/${ref?.id || 'x'}` }), inputs: [] }, uploads: [{ path: file, as, sub: '' }], ref, label, uid }); };
+    const args = { w: { id: 'hd', name: image ? '⬆️ ขยายภาพ HD (SeedVR2)' : '⬆️ ขยาย 1080p (SeedVR2)', api: seedvrGraph({ ...(image ? { image: as } : { video: as }), resolution, tile: hdTileNow(), prefix: `mcrich/hd/${ref?.id || 'x'}` }), inputs: [] }, uploads: [{ path: file, as, sub: '' }], ref: { ...(ref || {}), ...(image ? { image: true } : {}) }, label, uid };
+    // ค่าเริ่ม: พักไว้ใน "คิว HD" (ไม่ส่งเข้าคิว pod ทันที) → ทำรวดเดียวตอนกดเริ่มรอบ HD · ปิดได้ในตั้งค่า (hdHold=false)
+    if (cfg().hdHold !== false) { const j = park(args, 'รอรอบ HD'); j.status = 'held'; writeJ(path.join(JOBS, `${j.id}.json`), j); return Promise.resolve(j); }
+    return submitOrWait(args); };
+  const hdTileNow = () => ([1024, 1536, 2048].includes(Number(cfg().hdTile)) ? Number(cfg().hdTile) : 1024);
   // ⬆️ ปุ่ม HD ของทุกงานในคิว (ภาพ/วิดีโอ ไม่ว่าจากหน้าไหน) · ผลเก็บในงานเดิมเป็น <ชื่อเดิม>_hd · ไฟล์เดิมไม่ถูกแตะ · วิดีโอใส่เสียงเดิมกลับให้
-  const HD_BUSY = ['waiting', 'queued', 'running'];
+  const HD_BUSY = ['waiting', 'queued', 'running', 'held'];
   app.post('/api/comfy/jobs/:id/hd', auth, admin(async (req, res) => {
     const j = jobGet(req.params.id); const f = String(req.body?.f || '');
     if (!j) return res.status(404).json({ error: 'ไม่พบงาน' });
@@ -926,10 +994,14 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
     if (!resolution) return res.status(409).json({ error: `ชัดพออยู่แล้ว (${w}×${h})` });
     try {
       const x = await hdSubmit({ file, uid: req.uid, image: o.kind === 'image', resolution, label: `⬆️ HD · ${clean(j.label || j.wfName, 50)}`, ref: { kind: 'job-hd', id: j.id, f } });
-      const cur = jobGet(j.id) || j; cur.hd = { ...(cur.hd || {}), [f]: { status: x.status === 'waiting' ? 'waiting' : 'queued', job: x.id, at: Date.now(), res: resolution } };
+      const cur = jobGet(j.id) || j; cur.hd = { ...(cur.hd || {}), [f]: { status: hdSt(x), job: x.id, at: Date.now(), res: resolution } };
       writeJ(path.join(JOBS, `${j.id}.json`), cur); res.json({ hd: cur.hd });
     } catch (e) { res.status(502).json({ error: clean(e.message, 200) }); }
   }));
+  STATE.push(async (hj) => { // พัก/ส่งต่อ → ป้าย HD ของงานต้นทางเปลี่ยนตาม
+    if (hj.ref?.kind !== 'job-hd') return; const j = jobGet(hj.ref.id); const f = hj.ref.f; if (!j || j.hd?.[f]?.job !== hj.id) return;
+    j.hd = { ...j.hd, [f]: { ...j.hd[f], status: hdSt(hj) } }; writeJ(path.join(JOBS, `${j.id}.json`), j);
+  });
   HOOKS.push(async (hj) => {
     if (hj.ref?.kind !== 'job-hd') return;
     const j = jobGet(hj.ref.id); const f = hj.ref.f; if (!j || j.hd?.[f]?.job !== hj.id) return;
@@ -945,5 +1017,5 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
       put({ status: 'done', f: name, done: Date.now(), out: { f: name, kind: src.kind, src: name, type: 'output', dl, hdOf: f } });
     } catch (e) { put({ status: 'error', err: clean(e.message, 200) }); log('job-hd', j.id, e.message); }
   });
-  return { hdSubmit, submitOrWait, jobGet, wfGet, wfList, jobView, outFile: (j, f) => path.join(OUT, j.id, f), onDone: (fn) => HOOKS.push(fn), isAdmin, role: (k) => wfGet(cfg()[k]), qwenGraph, cancelJob };
+  return { hdSt, onState: (fn) => STATE.push(fn), holdJob, resumeJob, hdSubmit, submitOrWait, jobGet, wfGet, wfList, jobView, outFile: (j, f) => path.join(OUT, j.id, f), onDone: (fn) => HOOKS.push(fn), isAdmin, role: (k) => wfGet(cfg()[k]), qwenGraph, cancelJob };
 }

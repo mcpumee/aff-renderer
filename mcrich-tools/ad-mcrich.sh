@@ -16,7 +16,7 @@ VE="-c:v libx264 -preset veryfast -crf 20 -pix_fmt yuv420p -r $FPS"
 # 1–5 คลิปพูด: ขยายเต็มจอ + แฟลชขาวตอนเข้า + ข้อความใหญ่ด้านบน (เด้งเข้า 0.25 วิ)
 for i in 1 2 3 4 5; do
   eval SRC=\$T$i; C=${CAP[$((i-1))]}
-  ffmpeg -v error -y -i "$SRC" -filter_complex "[0:v]scale=$W:$H:force_original_aspect_ratio=increase:flags=lanczos,crop=$W:$H,setsar=1,fps=$FPS,fade=t=in:st=0:d=0.18:color=white,$(txt "$C" 'if(lt(t\,0.25)\,40+t*160\,80)' 'h*0.10')[v];[0:a]aresample=44100,apad=pad_dur=0.1[a]" -map "[v]" -map "[a]" -shortest $VE $AE "$TMP/s$i.mp4"
+  ffmpeg -v error -y -i "$SRC" -filter_complex "[0:v]scale=$W:$H:force_original_aspect_ratio=increase:flags=lanczos,crop=$W:$H,setsar=1,fps=$FPS,fade=t=in:st=0:d=0.18:color=white,$(txt "$C" 'if(lt(t\,0.25)\,34+t*128\,66)' 'h*0.10')[v];[0:a]aresample=44100,apad=pad_dur=0.1[a]" -map "[v]" -map "[a]" -shortest $VE $AE "$TMP/s$i.mp4"
 done
 # 6 เรียงแถว: ภาพฮีโร่ 5 ตัวเป็นแถบตั้ง ค่อยๆ เผยทีละคน (ซ้าย→ขวา) + เสียงทุกคน "แม็คริช!"
 SW=$((W/5)); D6=3.2

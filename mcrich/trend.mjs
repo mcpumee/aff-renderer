@@ -191,16 +191,21 @@ export function registerTrend(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
 
   // ภาพตัวละคร: เต้น/เพลง ใช้ภาพเต็มตัว (frame=full) ก่อน · ลิปซิงก์ใช้ภาพครึ่งตัว/หน้าตรง
   // frame: 'full'|'half'|'close' = ให้ภาพตัวละครกรอบเดียวกับคนในคลิปต้นฉบับ (คลิปถ่ายใกล้ครึ่งตัว + ภาพเต็มตัว → ตัวละครเล็ก ลอย ไม่แทนที่จริง)
-  const charImg = (uid, slug, mode, frame = '') => {
+  // poseId = 👗 ชุดที่เลือกเอง (ภาพเต็มตัวในคลังตัวละคร) · ไม่เลือก = เลือกให้อัตโนมัติตามแบบคลิป
+  const charImg = (uid, slug, mode, frame = '', poseId = '') => {
     const m = (drama?.charList?.(uid) || []).find((x) => x.slug === slug); if (!m) return null;
-    const P = (m.poses || []).filter((p) => p.frame !== 'sheet'); const full = P.find((p) => p.frame === 'full' && p.view === 'front') || P.find((p) => p.frame === 'full');
+    const P = (m.poses || []).filter((p) => p.frame !== 'sheet');
+    const own = poseId && P.find((p) => p.id === poseId && (mode !== 'replace' || p.frame === 'full'));
+    if (own) { const f = drama.poseFor(uid, slug, own.id, { anim: true }); if (f) return { ...f, full: own.frame === 'full', frame: own.frame, missFrame: false, name0: m.name || slug }; }
+    const full = P.find((p) => p.frame === 'full' && p.view === 'front') || P.find((p) => p.frame === 'full');
     const want = ['full', 'half', 'close'].includes(frame) ? (P.find((p) => p.frame === frame && p.view === 'front') || P.find((p) => p.frame === frame)) : null;
     const pick = want || (mode === 'lipsync' ? (P.find((p) => p.id === m.main) || P.find((p) => p.view === 'front') || P[0]) : (full || P.find((p) => p.id === m.main) || P[0]));
     const f = pick && drama.poseFor(uid, slug, pick.id, { anim: true }); return f ? { ...f, full: pick.frame === 'full', frame: pick.frame, missFrame: !!frame && !want, name0: m.name || slug } : null;
   };
   app.get('/api/trend/setup', auth, admin(async (req, res) => {
     const roles = Object.fromEntries(Object.entries(ROLE).map(([m, r]) => { const w = comfy.role(r); return [m, w ? { name: w.name, cap: ['replace', 'dance'].includes(m) && chainInfoOf(w.api) ? CHAIN_MAX : capOf(m, w), chain: ['replace', 'dance'].includes(m) && !!chainInfoOf(w.api) } : null]; }));
-    const chars = (drama?.charList?.(req.uid) || []).map((m) => { const P = m.poses || []; const im = P.find((p) => p.frame === 'full') || P.find((p) => p.id === m.main) || P[0]; return { slug: m.slug, name: m.name || m.slug, full: P.some((p) => p.frame === 'full'), img: im ? `api/drama/chars/${m.slug}/${im.id}` : '' }; }).filter((c) => c.img);
+    const chars = (drama?.charList?.(req.uid) || []).map((m) => { const P = m.poses || []; const im = P.find((p) => p.frame === 'full') || P.find((p) => p.id === m.main) || P[0]; return { slug: m.slug, name: m.name || m.slug, full: P.some((p) => p.frame === 'full'), img: im ? `api/drama/chars/${m.slug}/${im.id}` : '', base: im?.id || '',
+      outfits: P.filter((p) => p.frame === 'full').map((p) => ({ id: p.id, label: [p.act, p.mood].filter(Boolean).join(' · '), img: `api/drama/chars/${m.slug}/${p.id}` })) }; }).filter((c) => c.img);
     res.json({ modes: MODES, roles, chars, sc: !!SC_KEY() });
   }));
 
@@ -221,7 +226,8 @@ export function registerTrend(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
     if (mode === 'replace' && slugs.length > 1) return res.status(400).json({ error: 'แบบ "แทนคนในคลิป" ทำได้ทีละ 1 ตัว · คู่ใช้แบบ "เต้นตาม"' });
     // แทนคน (SCAIL) ต้องใช้ภาพเต็มตัวเสมอ (ทดสอบ 21 ธ.ค.: ภาพครึ่งตัว = หน้าลอยบนพื้นดำ ฉากหาย) · เลือกกรอบได้เฉพาะเต้นตาม
     const frame = mode === 'dance' && ['full', 'half', 'close'].includes(b.frame) ? b.frame : '';
-    const imgs = slugs.map((s) => charImg(req.uid, s, mode, frame)); if (imgs.some((x) => !x)) return res.status(400).json({ error: 'ตัวละครที่เลือกยังไม่มีภาพในคลัง' });
+    const poses = b.poses && typeof b.poses === 'object' ? b.poses : {};
+    const imgs = slugs.map((s) => charImg(req.uid, s, mode, frame, clean(poses[s], 40))); if (imgs.some((x) => !x)) return res.status(400).json({ error: 'ตัวละครที่เลือกยังไม่มีภาพในคลัง' });
     // ต่อช่วงได้: แทนคน (SCAIL-2) และเต้นตาม (Wan Animate 2) แบบตัวเดียว · เต้นคู่ยังทำได้ช่วงเดียว
     const chainAll = ['replace', 'dance'].includes(mode) ? chainInfoOf(w.api) : null;
     const chainInfo = chainAll && slugs.length === 1 ? chainAll : null;

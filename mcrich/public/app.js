@@ -3443,6 +3443,12 @@ function drawTrend(keep = false) {
       ${src && len > (TR.mode === 'lipsync' && duo ? 60 : cap) + 0.05 ? `<span class="cal-warn">ช่วงที่เลือกยาว ${sec(len)} เกินที่ทำได้ · ระบบจะตัดเหลือ ${sec(TR.mode === 'lipsync' && duo ? 60 : cap)}</span>` : ''}</section>
     <section class="card" style="gap:10px"><b>3) ตัวละคร (เลือก 1–2 ตัว)</b>
       ${S.chars.length ? `<div class="tr-chars">${S.chars.map((c) => `<button type="button" class="tr-ch" data-trc="${c.slug}" aria-pressed="${TR.chars.includes(c.slug)}"><img src="${c.img}" alt="" loading="lazy"><span>${esc(c.name)}</span>${c.full ? '' : '<small>ไม่มีภาพเต็มตัว</small>'}</button>`).join('')}</div>` : '<span class="muted">ยังไม่มีตัวละครในคลัง · <a href="#prompts?tab=img">สร้างภาพตัวละคร</a></span>'}
+      ${TR.chars.map((slug) => { const c = S.chars.find((x) => x.slug === slug); if (!c) return ''; const cur = TR.pose?.[slug] || '';
+        return `<div class="f tr-wear"><span>👗 ชุดของ ${esc(c.name)} ในคลิปนี้</span>
+          <div class="tr-chars" style="--n:6">${[{ id: '', label: 'อัตโนมัติ', img: c.img }, ...(c.outfits || [])].map((o) => `<button type="button" class="tr-ch" data-trpose="${slug}|${o.id}" aria-pressed="${cur === o.id}"><img src="${o.img}" alt="" loading="lazy"><span>${esc(o.label || 'ชุดเต็มตัว')}</span></button>`).join('')}</div>
+          <div class="row" style="gap:6px;align-items:flex-end"><label class="f" style="flex:1;min-width:0"><span style="font-size:12px">➕ ชุดใหม่ (พิมพ์ไทย) → AI แปล → สร้างภาพเต็มตัวชุดนี้เก็บเข้าคลังตัวละคร (ใช้ pod ~30 วิ)</span><input type="text" maxlength="200" data-trwear="${slug}" value="${esc(TR.wearDraft?.[slug] || '')}" placeholder="เช่น ชุดกีฬาสีแดง รองเท้าผ้าใบ"></label>
+            <button type="button" class="btn ghost sm" data-trwgo="${slug}">👗 สร้างภาพชุดนี้</button><button type="button" class="btn ghost sm" data-trwre="1" title="โหลดรายการชุดใหม่">🔄</button></div>
+          <span class="muted" style="font-size:12px">ภาพชุดใหม่เสร็จแล้วกด 🔄 แล้วเลือกชุดนั้น · ภาพเต็มตัวพื้นเรียบเหมาะกับเต้นตาม/แทนคนที่สุด</span></div>`; }).join('')}
       ${TR.mode === 'lipsync' && duo ? `<div class="grid2"><label class="f">สลับคนร้องทุก (วิ)<input type="number" inputmode="decimal" step="0.5" min="1.5" id="trevery" value="${TR.every}"></label><label class="f">หรือระบุจุดสลับ (วิ)<input type="text" id="trcuts" value="${esc(TR.cuts)}" placeholder="เช่น 3.2, 6.8, 10"></label></div>
         <span class="muted" style="font-size:12px">ตัวแรกที่เลือกร้องก่อน แล้วสลับกันไปเรื่อยๆ</span>` : ''}</section>
     <section class="card" style="gap:10px"><b>4) รายละเอียด (ไม่บังคับ)</b>
@@ -3481,12 +3487,26 @@ function drawTrend(keep = false) {
   app.querySelectorAll('[data-trfr]').forEach((b) => b.onclick = () => { sv(); TR.frame = b.dataset.trfr; re(); });
   app.querySelectorAll('[data-trtg]').forEach((b) => b.onclick = () => { sv(); TR.target = b.dataset.trtg; re(); });
   app.querySelectorAll('[data-trm]').forEach((b) => b.onclick = () => { sv(); TR.mode = b.dataset.trm; if (TR.mode === 'replace' && TR.chars.length > 1) TR.chars = TR.chars.slice(0, 1); re(); });
+  // 👗 ชุดในคลิปเทรนด์: เลือกภาพเต็มตัวในคลัง หรือสร้างชุดใหม่ (Qwen: หน้า/ผม/ตัวเดิม เปลี่ยนเฉพาะชุด → เก็บเป็นท่าในคลังตัวละคร)
+  app.querySelectorAll('[data-trpose]').forEach((b) => b.onclick = () => { sv(); const [slug, id] = b.dataset.trpose.split('|'); TR.pose = { ...(TR.pose || {}), [slug]: id }; re(); });
+  app.querySelectorAll('[data-trwear]').forEach((t) => t.oninput = () => { TR.wearDraft = { ...(TR.wearDraft || {}), [t.dataset.trwear]: t.value }; });
+  app.querySelectorAll('[data-trwre]').forEach((b) => b.onclick = async () => { sv(); try { TR.setup = await api('api/trend/setup'); re(); } catch (e) { toast(e.message); } });
+  app.querySelectorAll('[data-trwgo]').forEach((b) => b.onclick = async () => { sv(); const slug = b.dataset.trwgo; const c = TR.setup.chars.find((x) => x.slug === slug); const th = String(TR.wearDraft?.[slug] || '').trim();
+    if (!th) return toast('พิมพ์ชุดที่ต้องการก่อน'); if (!c?.base) return toast('ตัวละครนี้ยังไม่มีภาพในคลัง'); b.disabled = true; b.textContent = 'กำลังแปล…';
+    try {
+      const en = (await api('api/prompts/outfit-en', { method: 'POST', body: { text: th } })).text;
+      const text = `The person from image1: exact same face, hairstyle, skin tone and body shape from image1, now wearing ${en}. Standing straight, full body visible from head to feet with space above and below, arms relaxed at the sides, facing the camera, neutral expression. Plain light grey studio background, soft even light. Exactly 1 person, no props. Photorealistic, vertical 9:16, no text, no logos, no watermark.`;
+      const tag = en.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 20).replace(/-+$/, '');
+      const fd = new FormData(); fd.append('data', JSON.stringify({ prompts: [{ text, label: `👗 ${c.name} · ${th}`, hint: 'char' }], ratio: '9:16', count: 1, refs: [{ t: 'pose', slug, id: c.base }], keep: { t: 'char', slug, name: c.name, view: 'front', frame: 'full', act: 'stand', mood: tag } }));
+      await api('api/comfy/imagine', { method: 'POST', body: fd }); TR.wearDraft = { ...(TR.wearDraft || {}), [slug]: '' };
+      toast('ส่งสร้างภาพชุดใหม่แล้ว · เสร็จแล้วเข้าคลังตัวละครเอง กด 🔄 แล้วเลือกชุด (pod ปิด = รอคิว)');
+    } catch (e) { toast(e.message); } re(); });
   app.querySelectorAll('[data-trc]').forEach((b) => b.onclick = () => { sv(); const s = b.dataset.trc; if (TR.chars.includes(s)) TR.chars = TR.chars.filter((x) => x !== s); else { if (TR.chars.length >= (TR.mode === 'replace' ? 1 : 2)) TR.chars.shift(); TR.chars.push(s); } re(); });
   const go1 = $('#trgo'); if (go1) go1.onclick = async () => { sv(); TR.busy = 'go'; re();
     // 👤 คนที่จะแทน: แปลเป็นวลีอังกฤษสั้นสำหรับตัวตามคน (SAM3)
     let who = null; const wt = TR.mode === 'replace' ? String(TR.who || '').trim() : '';
     if (wt) { try { const x = await api('api/prompts/direct-en', { method: 'POST', body: { text: wt, kind: 'track' } }); who = { th: wt, en: x.text }; } catch (e) { toast(`แปลคำบรรยายคนไม่สำเร็จ: ${e.message}`); TR.busy = false; re(); return; } }
-    try { const r = await api('api/trend', { method: 'POST', body: { srcId: TR.src.id, mode: TR.mode, chars: TR.chars, frame: TR.mode === 'dance' ? TR.frame || '' : '', target: TR.mode === 'replace' ? TR.target || '' : '', who, start: TR.start, end: TR.end, title: TR.title, prompt: TR.prompt, every: TR.every, cuts: TR.cuts } });
+    try { const r = await api('api/trend', { method: 'POST', body: { srcId: TR.src.id, mode: TR.mode, chars: TR.chars, frame: TR.mode === 'dance' ? TR.frame || '' : '', target: TR.mode === 'replace' ? TR.target || '' : '', who, poses: Object.fromEntries(TR.chars.map((c) => [c, TR.pose?.[c] || '']).filter(([, v]) => v)), start: TR.start, end: TR.end, title: TR.title, prompt: TR.prompt, every: TR.every, cuts: TR.cuts } });
       TR.items = [r.item, ...TR.items]; TR.title = ''; toast(r.warn?.length ? r.warn.join(' · ') : 'ส่งทำบน pod แล้ว · เสร็จแล้วแจ้ง LINE'); trendPoll(); } catch (e) { toast(e.message); }
     TR.busy = false; re(); };
   app.querySelectorAll('[data-trres]').forEach((b) => b.onclick = async () => {

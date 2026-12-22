@@ -161,7 +161,7 @@ export function registerPromptLib(app, { q, auth, wrap, onScript }) {
           B.amb = { text: t, ...(same && B.amb?.f ? { f: B.amb.f, at: B.amb.at } : {}), lvl: ['low', 'mid', 'high'].includes(x.lvl) ? x.lvl : B.amb?.lvl || 'mid' }; }
       }
       if (Object.prototype.hasOwnProperty.call(passes, B.id)) { n++; if (passes[B.id]) B.pass = { at: Date.now() }; else delete B.pass; }
-      if (resets[B.id]) { n++; for (const L of B.lines || []) { delete L.clip; delete L.shotTry; } if (B.shots) B.shots = { ...B.shots, ok: false, at: Date.now() }; if (B.bridge) { delete B.bridge.shot; delete B.bridge.clip; delete B.bridge.tries; } }
+      if (resets[B.id]) { n++; for (const L of B.lines || []) { delete L.clip; delete L.shotTry; } if (B.shots) B.shots = { ...B.shots, ok: false, at: Date.now(), lat: {} }; if (B.bridge) { delete B.bridge.shot; delete B.bridge.clip; delete B.bridge.tries; } }
       if (Object.prototype.hasOwnProperty.call(bridges, B.id)) {
         const x = bridges[B.id]; n++;
         if (!x || typeof x !== 'object') delete B.bridge;
@@ -180,7 +180,11 @@ export function registerPromptLib(app, { q, auth, wrap, onScript }) {
         else {
           // dir = 🎬 คำกำกับของพี่ต่อบรรทัด {th, en} · ไม่ส่งมา = เก็บของเดิมไว้ (บันทึกพรอมต์ช็อตแบบอื่นไม่ลบคำกำกับ)
           const dir = x.dir && typeof x.dir === 'object' ? Object.fromEntries(Object.entries(x.dir).slice(0, 80).map(([k, v]) => [clean(k, 40), { th: clean(v?.th, 300), en: clean(v?.en, 500) }]).filter(([, v]) => v.th || v.en)) : (B.shots?.dir || {});
-          B.shots = { ok: !!x.ok, at: Date.now(), lines: Object.fromEntries(Object.entries(x.lines && typeof x.lines === 'object' ? x.lines : {}).slice(0, 80).map(([k, v]) => [clean(k, 40), String(v ?? '').slice(0, 4000)])), ...(Object.keys(dir).length ? { dir } : {}) };
+          // รอบภาพรายบรรทัด (lat): ภาพเก่าซ่อนเฉพาะบรรทัดที่พรอมต์เปลี่ยน · บรรทัดอื่นภาพยังอยู่
+          // (บั๊ก 22 ธ.ค.: กำกับบรรทัดเดียว → at ใหม่ทั้งฉาก → ภาพบรรทัดอื่นที่โอเคแล้วหายหมด)
+          const now = Date.now(); const prev = B.shots; const lines = Object.fromEntries(Object.entries(x.lines && typeof x.lines === 'object' ? x.lines : {}).slice(0, 80).map(([k, v]) => [clean(k, 40), String(v ?? '').slice(0, 4000)]));
+          const lat = { ...(prev?.lat || {}) }; if (prev) for (const [k, v] of Object.entries(lines)) if (prev.lines?.[k] !== v) lat[k.split('#')[0]] = now;
+          B.shots = { ok: !!x.ok, at: prev?.at || now, lat, lines, ...(Object.keys(dir).length ? { dir } : {}) };
         }
       }
       if (!Object.prototype.hasOwnProperty.call(plans, B.id)) continue;

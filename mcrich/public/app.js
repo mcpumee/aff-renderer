@@ -1198,6 +1198,7 @@ function stSubHtml(D, S, B, si, bi, code) {
     <ol class="bd-strip" aria-label="ขั้นตอน">${ST_STEPS.filter(([k]) => !(k === 'prop' && ok.prop === null)).map(([k, l]) => `<li class="${ok[k] ? 'on' : ''}" title="${l}${ok[k] ? ' ✓' : ''}"><i></i><span>${l}</span></li>`).join('')}</ol>
     <div class="bd-next">${nx}</div>
     ${!B.pass && (!busy || stRevJobs(B).length) ? stRevHtml(D, B, r) : ''}
+    ${!B.pass && stRevJobs(B, true).length > stRevJobs(B).length || ST.showOld?.[B.id] ? `<button type="button" class="linkbtn" data-rvold="${B.id}" style="align-self:flex-start">${ST.showOld?.[B.id] ? '🕘 ซ่อนภาพรอบก่อน' : `🕘 แสดงภาพรอบก่อน (${stRevJobs(B, true).length - stRevJobs(B).length} ภาพ)`}</button>` : ''}
     <details class="bd-more" data-stsh="${B.id}"${open ? ' open' : ''}><summary>รายละเอียด${r.miss.length ? ` · ขาด ${r.miss.length}` : ''}</summary>
       ${r.miss.length ? `<ul class="st-miss">${r.miss.map((m) => `<li>${esc(m.t)} ${['line', 'voice', 'loc'].includes(m.k) ? `<a href="${fix}">${ST_FIX[m.k]}</a>` : m.k === 'char' ? '<a href="#prompts?tab=img">ไปสร้างภาพ</a>' : m.k === 'prop' ? '<a href="#prompts?tab=prop">ไปคลังสินค้า</a>' : ''}</li>`).join('')}</ul>` : ''}
       <details class="st-shots bd-sec" data-stsec="${B.id}|ev"${stSecOpen(B, 'ev') || (P && !P.ok) ? ' open' : ''}><summary class="bd-row"><b>📝 เหตุการณ์</b>${P ? (P.ok ? '<span class="bd-tag ok">อนุมัติแล้ว</span>' : '<span class="bd-tag">รออนุมัติ</span>') : '<span class="muted">ยังไม่สรุป</span>'}</summary>
@@ -1221,11 +1222,14 @@ const stSt = (j) => (j ? `${cfStatus(j)}` : '—');
 // งานของฉากย่อย: ภาพช็อต (จากคิว) + คลิปพูด (L.clip หรือที่ต่อจากภาพช็อต)
 // ✅ ตรวจภาพช็อตก่อนทำคลิป: ภาพที่ทำแบบ "รอตรวจ" (chain = hold) ของฉากย่อย ที่ยังไม่ได้ส่งทำคลิป
 const ST_PICK = {};
-function stRevJobs(B) {
+function stRevJobs(B, old = false) {
   const ids = new Set((B.lines || []).flatMap((L) => (Array.isArray(L.shotTry) ? L.shotTry : [])));
-  // เฉพาะภาพที่ทำหลังพรอมต์ช็อตชุดปัจจุบัน (แก้/จัดมุม/อนุมัติพรอมต์ = เริ่มรอบใหม่ ภาพรอบเก่าซ่อน)
-  const from = B.shots?.at || 0;
-  return Object.values(ST_JOBS).filter((j) => j.ref?.chain === 'hold' && (j.ref?.ctx?.subId === B.id || ids.has(j.id)) && (j.at || 0) >= from);
+  // เฉพาะภาพรอบปัจจุบันของแต่ละบรรทัด: พรอมต์บรรทัดไหนเปลี่ยน ภาพเก่าของบรรทัดนั้นซ่อน บรรทัดอื่นอยู่ครบ (lat = เวลาพรอมต์บรรทัดเปลี่ยน)
+  // 🕘 แสดงภาพรอบก่อน (ST.showOld) = แสดงทุกภาพของฉากย่อยนี้
+  const all = Object.values(ST_JOBS).filter((j) => j.ref?.chain === 'hold' && (j.ref?.ctx?.subId === B.id || ids.has(j.id)));
+  if (old || ST.showOld?.[B.id]) return all;
+  const from = (j) => Math.max(B.shots?.at || 0, B.shots?.lat?.[j.ref?.ctx?.lineId] || 0);
+  return all.filter((j) => (j.at || 0) >= from(j));
 }
 // ภาพที่จะใช้ทำคลิปของแต่ละบรรทัด: ที่แตะเลือกไว้ › ภาพเสร็จล่าสุด (ตรงกับที่การ์ดตรวจแสดงว่าเลือก)
 function stEpPicks(D, B) {
@@ -1509,6 +1513,7 @@ function stDramaBind(keep = () => {}) {
       if (x.B.shots.ok) { await runRev(sid, [lid]); } else toast('ใส่คำกำกับในพรอมต์ช็อตแล้ว · อนุมัติพรอมต์ก่อนแล้วกดทำภาพ');
     } catch (e) { toast(e.message); }
     redraw(); stPoll(); });
+  app.querySelectorAll('[data-rvold]').forEach((b) => b.onclick = () => { ST.showOld = { ...(ST.showOld || {}), [b.dataset.rvold]: !ST.showOld?.[b.dataset.rvold] }; redraw(); });
   app.querySelectorAll('[data-rvredo]').forEach((b) => b.onclick = async () => { const [sid, lid] = b.dataset.rvredo.split('|'); b.disabled = true;
     try { await runRev(sid, [lid]); } catch (e) { toast(e.message); } redraw(); stPoll(); });
   // ทำคลิปพูดบรรทัดเดียวใหม่จากภาพที่ใช้ไปแล้ว (เช่น แก้เสียงพากย์แล้ว) · ไม่ต้องทำภาพใหม่

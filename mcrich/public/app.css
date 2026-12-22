@@ -456,6 +456,13 @@ nav.tab.hide { transform: translateY(calc(100% + 30px)); }
 .pr-img img { width: 100%; height: 100%; object-fit: contain; }
 .pr-badges { display: flex; flex-wrap: wrap; gap: 4px; }
 .pr-badges span { font-size: 11px; padding: 2px 7px; border-radius: 999px; background: var(--s3); }
+.pr-copy { font: inherit; font-size: 12px; padding: 5px 10px; min-height: 30px; border-radius: 999px; border: 1px solid var(--line, #ccc); background: var(--s2); color: inherit; cursor: pointer; }
+.pr-copy:active { transform: scale(.97); }
+.pm-fold > summary { cursor: pointer; list-style: none; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.pm-fold > summary::-webkit-details-marker { display: none; }
+.pm-fold > summary::after { content: '▾'; margin-left: auto; opacity: .6; }
+.pm-fold[open] > summary::after { content: '▴'; }
+.pm-fold[open] > summary { margin-bottom: 10px; }
 .pr-photos { display: flex; flex-wrap: wrap; gap: 10px; }
 .pr-ph { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 104px; }
 .pr-ph img { width: 104px; height: 104px; object-fit: contain; background: #fff; border-radius: 10px; border: 1px solid var(--line); }

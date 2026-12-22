@@ -85,13 +85,14 @@ export const QWEN = { unet: 'qwen_image_2.1_int8_convrot.safetensors', clip: 'qw
 // ⬆️ ขยายคลิป 1080p ด้วย SeedVR2 (ทดสอบ 21 ธ.ค.: คม + ผิวธรรมชาติกว่า ESRGAN) · ต้องมี node ComfyUI-SeedVR2_VideoUpscaler บน pod (runpod/seedvr2-node.sh)
 // SeedVR2 ไม่ใช้ระบบจัดการหน่วยความจำของ ComfyUI → ปล่อยโมเดลที่ค้างใน VRAM ก่อนด้วย VRAM_Debug (KJNodes) ไม่งั้น OOM
 // image = ไฟล์ภาพนิ่ง (ขยายภาพเดียว · batch_size 1) แทน video
-export function seedvrGraph({ video, image, prefix = 'mcrich/hd', resolution = 1080 }) {
+// tile = ขนาดชิ้นตอนเข้ารหัส/ถอดภาพ (1024 = ทดสอบแล้วบน 48GB · ใหญ่ขึ้น = เร็วขึ้นแต่เสี่ยงการ์ดจอเต็ม ตั้งใน config hdTile หลังทดสอบบน pod)
+export function seedvrGraph({ video, image, prefix = 'mcrich/hd', resolution = 1080, tile = 1024 }) {
   const still = !!image;
   return {
     ...(still ? { 1: { class_type: 'LoadImage', inputs: { image } } } : { 1: { class_type: 'LoadVideo', inputs: { file: video } }, 2: { class_type: 'GetVideoComponents', inputs: { video: ['1', 0] } } }),
     3: { class_type: 'VRAM_Debug', inputs: { empty_cache: true, gc_collect: true, unload_all_models: true, image_pass: still ? ['1', 0] : ['2', 0] } },
     4: { class_type: 'SeedVR2LoadDiTModel', inputs: { model: 'seedvr2_ema_3b_fp8_e4m3fn.safetensors', device: 'cuda:0', blocks_to_swap: 0, swap_io_components: false, offload_device: 'cpu', cache_model: false, attention_mode: 'sdpa' } },
-    5: { class_type: 'SeedVR2LoadVAEModel', inputs: { model: 'ema_vae_fp16.safetensors', device: 'cuda:0', encode_tiled: true, encode_tile_size: 1024, encode_tile_overlap: 128, decode_tiled: true, decode_tile_size: 1024, decode_tile_overlap: 128, tile_debug: 'false', offload_device: 'cpu', cache_model: false } },
+    5: { class_type: 'SeedVR2LoadVAEModel', inputs: { model: 'ema_vae_fp16.safetensors', device: 'cuda:0', encode_tiled: true, encode_tile_size: tile, encode_tile_overlap: 128, decode_tiled: true, decode_tile_size: tile, decode_tile_overlap: 128, tile_debug: 'false', offload_device: 'cpu', cache_model: false } },
     6: { class_type: 'SeedVR2VideoUpscaler', inputs: { image: ['3', 1], dit: ['4', 0], vae: ['5', 0], seed: 42, resolution, max_resolution: 0, batch_size: still ? 1 : 21, uniform_batch_size: false, temporal_overlap: 0, prepend_frames: 0, color_correction: 'lab', input_noise_scale: 0, latent_noise_scale: 0, offload_device: 'cpu', enable_debug: false } },
     ...(still ? { 8: { class_type: 'SaveImage', inputs: { images: ['6', 0], filename_prefix: prefix } } }
       : { 7: { class_type: 'CreateVideo', inputs: { images: ['6', 0], fps: ['2', 2] } }, 8: { class_type: 'SaveVideo', inputs: { video: ['7', 0], filename_prefix: prefix, format: 'mp4', codec: 'h264' } } }),
@@ -209,6 +210,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
     const b = req.body || {}; const c = cfg();
     if (b.base !== undefined) { const v = clean(b.base, 200).replace(/\/+$/, ''); const m = v.match(/^https?:\/\/([a-z0-9]{6,40})-8188\.proxy\.runpod\.net/i); c.base = m ? m[1] : v; }
     if (b.user !== undefined) c.user = clean(b.user, 40);
+    if (b.hdTile !== undefined) c.hdTile = [1024, 1536, 2048].includes(Number(b.hdTile)) ? Number(b.hdTile) : 1024; // ⬆️ HD: ขนาดชิ้นถอดภาพ (ค่าเริ่ม 1024 ที่ทดสอบแล้ว)
     if (b.lipsync !== undefined) c.lipsync = wfGet(b.lipsync) ? b.lipsync : '';
     if (b.lipsync2 !== undefined) c.lipsync2 = wfGet(b.lipsync2) ? b.lipsync2 : '';   // 🎭 คลิปพูด 2 คนในเฟรมเดียว (InfiniteTalk two_speakers: ภาพ + เสียง 2 ช่อง)
     if (b.motion !== undefined) c.motion = wfGet(b.motion) ? b.motion : '';   // ภาพเคลื่อนไหวบรรทัดบรรยาย (Wan i2v: ภาพ + ข้อความ)
@@ -901,7 +903,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
   setTimeout(sweep, 90e3); setInterval(sweep, 6 * 3600e3).unref?.();
   // ⬆️ ส่งงานขยาย 1080p: อัปคลิปขึ้น pod (ไว้ชั้นบนสุดของ input เพราะ LoadVideo ของ ComfyUI ไม่อ่านโฟลเดอร์ย่อย) → SeedVR2 → ผลกลับมาเป็น outputs ของงาน (เสียงเดิมให้โมดูลที่เรียกใส่กลับเอง)
   const hdSubmit = ({ file, uid, label, ref, image = false, resolution = 1080 }) => { const as = `hd_${crypto.randomBytes(5).toString('hex')}${path.extname(file) || (image ? '.png' : '.mp4')}`;
-    return submitOrWait({ w: { id: 'hd', name: image ? '⬆️ ขยายภาพ HD (SeedVR2)' : '⬆️ ขยาย 1080p (SeedVR2)', api: seedvrGraph({ ...(image ? { image: as } : { video: as }), resolution, prefix: `mcrich/hd/${ref?.id || 'x'}` }), inputs: [] }, uploads: [{ path: file, as, sub: '' }], ref, label, uid }); };
+    return submitOrWait({ w: { id: 'hd', name: image ? '⬆️ ขยายภาพ HD (SeedVR2)' : '⬆️ ขยาย 1080p (SeedVR2)', api: seedvrGraph({ ...(image ? { image: as } : { video: as }), resolution, tile: [1024, 1536, 2048].includes(Number(cfg().hdTile)) ? Number(cfg().hdTile) : 1024, prefix: `mcrich/hd/${ref?.id || 'x'}` }), inputs: [] }, uploads: [{ path: file, as, sub: '' }], ref, label, uid }); };
   // ⬆️ ปุ่ม HD ของทุกงานในคิว (ภาพ/วิดีโอ ไม่ว่าจากหน้าไหน) · ผลเก็บในงานเดิมเป็น <ชื่อเดิม>_hd · ไฟล์เดิมไม่ถูกแตะ · วิดีโอใส่เสียงเดิมกลับให้
   const HD_BUSY = ['waiting', 'queued', 'running'];
   app.post('/api/comfy/jobs/:id/hd', auth, admin(async (req, res) => {

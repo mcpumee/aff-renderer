@@ -360,8 +360,16 @@ ${facts}
 
   comfy.onDone(async (j) => {
     if (j.ref?.kind !== 'promo') return;
-    const f = itemF(j.ref.id); const it = f && readJ(f); if (!it || it.status === 'error' || it.status === 'done') return;
+    const f = itemF(j.ref.id); const it = f && readJ(f); if (!it || it.status === 'done') return;
     const step = j.ref.step; const list = step === 'key' ? it.keys : it.parts; const p = list?.[step === 'key' ? j.ref.k : j.ref.part]; if (!p || p.job !== j.id) return;
+    if (it.status === 'error') {
+      // งานพังไปแล้ว แต่ช่วงที่ค้างบน pod ส่งผลกลับมาทีหลัง → เก็บผลไว้ · ครบทุกช่วงเมื่อไรประกอบคลิปต่อเอง (ไม่ต้องกดทำใหม่/ไม่เปลือง pod)
+      const o = j.status === 'done' && (j.outputs || []).find((x) => x.kind === (step === 'key' ? 'image' : 'video'));
+      if (!o) return;
+      p.status = 'done'; p.file = comfy.outFile(j, o.f); saveItem(it);
+      if (step === 'part' && it.parts.every((x) => x.status === 'done' && x.file)) { it.err = ''; it.status = 'clips'; saveItem(it); try { await finish(it.id); } catch (e) { fail(readJ(f) || it, e.message); } }
+      return;
+    }
     p.status = j.status;
     if (j.status === 'error') return fail(it, `${p.char}: ${clean(j.error, 200) || 'งานบน pod ไม่สำเร็จ'}`);
     const o = (j.outputs || []).find((x) => x.kind === (step === 'key' ? 'image' : 'video'));

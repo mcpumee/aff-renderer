@@ -804,24 +804,32 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
   }));
 
   // ---- ตัวติดตามงาน: เช็กทุก 5 วิ ดึงผลกลับมาเก็บ ----
+  const TIMEOUT_ERR = ['รันนานเกิน 3 ชม.', 'เกินเวลา 3 ชม.'];
   let ticking = false;
   const tick = async () => {
     if (ticking || !base()) return; ticking = true;
     try {
       await dispatchWaiting();
-      const open = fs.readdirSync(JOBS).filter((f) => f.endsWith('.json')).map((f) => readJ(path.join(JOBS, f))).filter((j) => j && (j.status === 'queued' || j.status === 'running'));
+      // งานที่เคยถูกตัดว่า "เกินเวลา" (รุ่นเก่านับเวลารอคิวด้วย) ยังอยู่บน pod → ตามเก็บผลต่อ (ภายใน 2 วัน)
+      const lateErr = (j) => j?.status === 'error' && j.pid && j.error === TIMEOUT_ERR[1] && Date.now() - j.at < 48 * 3600e3;
+      const open = fs.readdirSync(JOBS).filter((f) => f.endsWith('.json')).map((f) => readJ(path.join(JOBS, f))).filter((j) => j && (j.status === 'queued' || j.status === 'running' || lateErr(j)));
       if (!open.length) return;
       let qq = null; try { qq = await (await cf('/queue', { timeout: 15000 })).json(); } catch {}
       for (const j of open) {
         try {
+          const late = lateErr(j);
+          if (late) j.error = '';
           const h = await (await cf(`/history/${j.pid}`, { timeout: 20000 })).json();
           const rec = h?.[j.pid];
           if (!rec) {
             const running = (qq?.queue_running || []).some((x) => x[1] === j.pid);
             const pos = (qq?.queue_pending || []).findIndex((x) => x[1] === j.pid);
+            if (late && !running && pos < 0) { j.error = TIMEOUT_ERR[1]; continue; } // ไม่อยู่บน pod แล้ว → คงสถานะพังไว้
             j.status = running ? 'running' : 'queued'; j.queue = pos >= 0 ? pos + 1 : running ? 0 : null;
+            if (running && !j.runAt) j.runAt = Date.now();
             if (qq && !running && pos < 0 && Date.now() - j.at > 120000) { j.status = 'error'; j.error = 'งานหายจากคิว ComfyUI (pod ถูกปิด/รีสตาร์ท?)'; }
-            if (Date.now() - j.at > 3 * 3600e3) { j.status = 'error'; j.error = 'เกินเวลา 3 ชม.'; }
+            // นับเวลาเฉพาะตอนรันจริง · งานที่รอคิว pod ยาวๆ (เช่นคิวลิปซิงก์หลายสิบงาน) ห้ามถูกตัดว่าเกินเวลา
+            if (running && Date.now() - j.runAt > 3 * 3600e3) { j.status = 'error'; j.error = TIMEOUT_ERR[0]; }
           } else if (rec.status?.status_str === 'error') {
             const m = (rec.status.messages || []).find((x) => x[0] === 'execution_error')?.[1];
             j.status = 'error'; j.error = clean(m ? `${m.node_type}: ${m.exception_message}` : 'ComfyUI รันไม่สำเร็จ', 300);

@@ -101,7 +101,7 @@ export function registerPromo(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
     const P = (m.poses || []).filter((p) => p.frame !== 'sheet'); const full = P.find((p) => p.frame === 'full' && p.view === 'front') || P.find((p) => p.frame === 'full');
     const main = P.find((p) => p.id === m.main) || P.find((p) => p.view === 'front') || P[0];
     const pick = isTalk(mode) ? main : (full || main); const f = pick && drama.poseFor(uid, slug, pick.id, { anim: true });
-    return f ? { file: f.file, fname: f.name, sub: f.sub, slug, name: m.name || slug, full: pick.frame === 'full', voice: /^[\w-]{6,60}$/.test(m.profile?.voiceId || '') ? m.profile.voiceId : '', outfit: clean(m.profile?.outfitEn, 300), speech: clean(m.profile?.speech, 200), traits: clean(m.profile?.traits, 200) } : null;
+    return f ? { file: f.file, fname: f.name, sub: f.sub, slug, name: m.name || slug, full: pick.frame === 'full', voice: /^[\w-]{6,60}$/.test(m.profile?.voiceId || '') ? m.profile.voiceId : '', outfit: clean(m.profile?.outfitEn, 300), speech: clean(m.profile?.speech, 200), traits: clean(m.profile?.traits, 200), animal: m.profile?.kind === 'animal', species: clean([m.profile?.breed, m.profile?.species].filter(Boolean).join(' '), 80) } : null;
   };
   async function propOf(uid, slug) {
     const r = (await q("SELECT title, data FROM prompt_items WHERE user_id=$1 AND kind='prop' AND data->>'slug'=$2 ORDER BY id DESC LIMIT 1", [uid, slug])).rows[0]; if (!r) return null;
@@ -154,7 +154,7 @@ export function registerPromo(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
   // บทตัวละครคุยกัน: เขียนใหม่ / เกลาจากที่ผู้ใช้พิมพ์ (เก็บใจความผู้ใช้) / บทเสร็จแล้ว (fixed: ทำแค่แคปชั่น+ฉาก)
   function chatPrompt({ chars, kind, tone, len, prop, story, draft = '', note = '', polish = false, fixed = null }) {
     const duo = chars.length === 2;
-    const who = chars.map((c, i) => `${i ? 'B' : 'A'} = ${c.name}${c.traits ? ` (นิสัย: ${c.traits})` : ''}${c.speech ? ` (วิธีพูด: ${c.speech})` : ''}`).join('\n');
+    const who = chars.map((c, i) => `${i ? 'B' : 'A'} = ${c.name}${c.animal ? ` (เป็นสัตว์${c.species ? ` ${c.species}` : ''} ที่พูดภาษาคนได้ · มุกตลกจากมุมมองสัตว์)` : ''}${c.traits ? ` (นิสัย: ${c.traits})` : ''}${c.speech ? ` (วิธีพูด: ${c.speech})` : ''}`).join('\n');
     const facts = [prop ? `สินค้า: ${prop.title}\nจุดขาย: ${prop.pitch || '-'}\nราคา: ${prop.price ? baht(prop.price) : '-'}` : '', story ? `ข้อมูลละครที่กำลังจะเปิด:\n${story.text}` : '', note ? `สิ่งที่อยากให้พูด/เน้น: ${note}` : ''].filter(Boolean).join('\n');
     const tail = `"caption":"แคปชั่นโพสต์ 1–3 บรรทัด${prop ? ' ปิดท้ายด้วย {LINK}' : ''}","hashtags":["5-7 แท็ก ขึ้นต้นด้วย #"],"scene":"ฉากหลังที่เข้ากับคลิป ภาษาอังกฤษ 1 ประโยค"`;
     if (fixed) return `บทคลิป "${KINDS[kind]}" เขียนเสร็จแล้ว (ห้ามแก้บท):\n${fixed.map((l) => `${l.q ? `[ถาม: ${l.q}] ` : ''}${chars[l.who]?.name || ''}: ${l.text}`).join('\n')}\n${facts}\nตอบเป็น JSON เท่านั้น: {${tail}} · ${PROMO_RULES}`;
@@ -368,7 +368,15 @@ ${facts}
       const chatPose = { intro: 'standing with a relaxed confident pose, body slightly turned, one hand gesturing naturally, looking straight into the camera with a charismatic smile', interview: 'seated or standing like an actor at a press interview, relaxed, looking just beside the camera as if answering an interviewer, warm natural expression', product: 'casually holding the product in one hand at chest level like in a natural everyday conversation, looking into the camera', free: 'natural relaxed pose, looking into the camera' }[it.kind] || '';
       const chatBg = { interview: 'a stylish press-interview set with soft studio lights, a blurred backdrop and bokeh', intro: 'a cinematic backdrop that suits the character, soft rim light' }[it.kind] || 'a setting that suits the character';
       const cu = Object.fromEntries(Object.entries(it.cust?.[c.slug] || {}).map(([k, v]) => [k, v?.en || ''])); // 🎨 ปรับแต่งตัวละคร
-      const text = [
+      const an = c.animal; const sp = c.species || 'animal';
+      const text = an ? [
+        `The ${sp} from image1 (${c.name}): exact same species, breed, fur/skin colors, markings, face and body proportions from image1${c.outfit ? `, wearing ${c.outfit}` : ''}. Keep it a real ${sp}, not a human, no human clothes unless shown in image1.`,
+        cu.mood ? `Expression: ${cu.mood}.` : '',
+        pImg ? `The product from image2 placed right next to the ${sp}, keep its exact shape, colors, labels and real-life size.` : '',
+        lookEn ? `${lookEn} Mouth closed.` : `The ${sp} sits or stands facing the camera, head up, alert expressive eyes, mouth closed, charming and funny like a pet influencer.`,
+        lImg ? `Inside the location from ${locN}: keep its decor, materials and lighting.` : `Background: ${it.scene || (it.mode === 'chat' ? chatBg : 'a cozy bright home setting')}.`,
+        `Close-medium shot, the ${sp}'s face large and clearly visible. Exactly 1 animal, no people. Photorealistic, natural light, vertical 9:16, no text, no logos, no watermark.`,
+      ].filter(Boolean).join('\n') : [
         cu.wear ? `The person from image1 (${c.name}): exact same face, hairstyle and body from image1, now wearing ${cu.wear}.` : `The person from image1 (${c.name}): exact same face, hairstyle, body and outfit from image1${c.outfit ? ` (${c.outfit})` : ''}.`,
         cu.mood ? `Facial expression: ${cu.mood}.` : '',
         cu.pose ? `Pose: ${cu.pose}.` : '',
@@ -403,7 +411,9 @@ ${facts}
         : 'Static camera, medium shot. The person talks directly to the camera like a friendly TikTok product reviewer, holding the product and showing it: small natural hand and arm gestures, the product stays in the hand and keeps its shape, head nods and tilts with the words, natural breathing and blinking, expressive face. Photorealistic, realistic lighting.');
       for (const [i, s] of it.segs.entries()) {
         if (only && !only.has(i)) continue;
-        const md = it.cust?.[it.chars[s.who]?.slug]?.mood?.en; const pr = md ? `${prompt} Facial expression: ${md}.` : prompt; // 🎨 อารมณ์ที่ตั้งไว้
+        const md = it.cust?.[it.chars[s.who]?.slug]?.mood?.en; let pr = md ? `${prompt} Facial expression: ${md}.` : prompt; // 🎨 อารมณ์ที่ตั้งไว้
+        const ac = charOf(it.uid, it.chars[s.who]?.slug, it.mode); // 🐾 สัตว์พูดภาษาคน: ปากงับตามจังหวะเสียง (ไม่ต้องเนียน)
+        if (ac?.animal) pr = `Static camera, close-medium shot. The ${ac.species || 'animal'} talks to the camera like a funny talking-animal video: its mouth and jaw open and close clearly in rhythm with the speech, head bobs and tilts, ears and eyes react, expressive face. It stays a real ${ac.species || 'animal'} with the same fur and markings, no human features. Photorealistic.`;
         const j = await comfy.submitOrWait({ w, values: txt ? { [txt.key]: pr } : {}, talkSecs: s.d, files: { [iIn.key]: key(s.who), [aIn.key]: { path: path.join(d, s.f), name: 'line.wav', as: `promo_${it.id}_s${i}.wav`, sub: 'mcrich/promo' } },
           ref: { kind: 'promo', id: it.id, step: 'part', part: i }, label: `${it.mode === 'chat' ? '💬' : '🛍️'} ${it.chars[s.who].name} พูด ${i + 1}/${it.segs.length} · ${(it.prop?.title || KINDS[it.kind] || '').slice(0, 20)}`, uid: it.uid, prefix: `mcrich/promo/${it.id}_${i}` });
         it.parts[i] = { job: j.id, char: it.chars[s.who].name, status: j.status === 'waiting' ? 'waiting' : 'queued' };

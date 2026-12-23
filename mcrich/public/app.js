@@ -3560,7 +3560,7 @@ function drawTrend(keep = false) {
 // ✨ บทพูดคลิปขายของ: เวลาโดยประมาณ (~11 ตัวอักษร/วินาที เท่ากับที่ AI ใช้) · แปลงข้อความเป็นบรรทัดบท (ชื่อ: ข้อความ)
 const pmEst = (t) => { const n = String(t || '').split('\n').filter((l) => !/^\s*(ถาม|Q)\s*[:：]/i.test(l)).map((l) => l.replace(/^[^:：\n]{1,20}[:：]\s*/, '').trim()).join('').length; return n ? `~${Math.round(n / 11)} วิ (${n} ตัวอักษร)` : 'ยังไม่ได้พิมพ์ · AI เขียนให้ทั้งหมดได้'; };
 // บรรทัด "ถาม: ..." = คำถามผู้สัมภาษณ์ (ขึ้นจอ) แนบกับบรรทัดพูดถัดไป
-const pmParse = (t, names) => { let w = 0; let q = ''; const out = []; for (const l of String(t || '').split('\n').map((x) => x.trim()).filter(Boolean)) { const qm = l.match(/^(ถาม|Q)\s*[:：]\s*(.+)$/i); if (qm) { q = qm[2].trim(); continue; } let o = { who: w, text: l }; const m = l.match(/^([^:：]{1,20})\s*[:：]\s*(.+)$/); if (m) { const i = names.findIndex((n) => n && n.trim() === m[1].trim()); if (i >= 0) { w = i; o = { who: i, text: m[2].trim() }; } } if (q) { o.q = q; q = ''; } out.push(o); } return out.slice(0, 24); };
+const pmParse = (t, names) => { let w = 0; let q = ''; const out = []; for (const l of String(t || '').split('\n').map((x) => x.trim()).filter(Boolean)) { const qm = l.match(/^(ถาม|Q)\s*[:：]\s*(.+)$/i); if (qm) { q = qm[2].trim(); continue; } let o = { who: w, text: l }; const m = l.match(/^([^:：]{1,20})\s*[:：]\s*(.+)$/); if (m) { const i = names.findIndex((n) => n && n.trim() === m[1].trim()); if (i >= 0) { w = i; o = { who: i, text: m[2].trim() }; } } if (q) { o.q = q; q = ''; } out.push(o); } return out.slice(0, 40); };
 // ข้อความบนคลิป: ป้ายบน / ข้อความท้ายคลิป / ซับจากเสียงพูด · ว่าง = ไม่แสดง
 const pmTextHtml = (t, talk, k) => `<label class="f">ป้ายบนคลิป<input type="text" maxlength="40" data-${k}="tag" value="${esc(t?.tag || '')}" placeholder="เช่น แก้วคริสตัล ฿199"></label>
       <label class="f">ข้อความ 3 วิท้ายคลิป<input type="text" maxlength="60" data-${k}="cta" value="${esc(t?.cta || '')}" placeholder="เช่น กดตะกร้าเลย"></label>
@@ -3599,7 +3599,7 @@ const pmOpen = (k, def) => (PM.open && k in PM.open ? PM.open[k] : def);
 function drawPromo(keep = false) {
   if (!/tab=(promo|chat)/.test(location.hash)) return;
   const S = PM.setup; const r = S.roles[PM.mode]; const chat = PM.mode === 'chat'; const talk = PM.mode === 'talk' || chat; const maxC = PM.mode === 'replace' ? 1 : 2;
-  const needP = !chat || PM.kind === 'product'; const showP = !chat || ['product', 'free'].includes(PM.kind); const tones = chat ? (S.chatTones || {}) : S.tones; const lens = chat ? [15, 20, 30, 45] : [15, 30, 45];
+  const needP = !chat || PM.kind === 'product'; const showP = !chat || ['product', 'free'].includes(PM.kind); const tones = chat ? (S.chatTones || {}) : S.tones; const lens = chat ? [15, 20, 25, 30, 35, 45, 60] : [15, 30, 45];
   const sec = (v) => `${Math.round(v * 10) / 10} วิ`;
   const folders = [...new Set(PM.props.map((p) => p.folder).filter(Boolean))]; if (PM.pf && !folders.includes(PM.pf)) PM.pf = '';
   const props = PM.props.filter((p) => !PM.pf || p.folder === PM.pf);
@@ -3685,7 +3685,7 @@ function drawPromo(keep = false) {
   const re = () => drawPromo(true);
   const sv = () => { const g = (id) => $(`#${id}`); if (g('pmnote')) PM.note = g('pmnote').value; if (g('pms')) PM.start = Math.max(0, Number(g('pms').value) || 0); if (g('pme')) PM.end = Number(g('pme').value) || 0; };
   app.querySelectorAll('[data-pmm]').forEach((b) => b.onclick = () => { sv(); PM.mode = b.dataset.pmm; if (PM.mode === 'replace') PM.chars = PM.chars.slice(0, 1);
-    const tn = PM.mode === 'chat' ? PM.setup.chatTones || {} : PM.setup.tones; if (!tn[PM.tone]) PM.tone = 'fun'; const ls = PM.mode === 'chat' ? [15, 20, 30, 45] : [15, 30, 45]; if (!ls.includes(PM.len)) PM.len = PM.mode === 'chat' ? 20 : 30; else if (PM.mode === 'chat' && PM.len === 30 && !PM.note) PM.len = 20; re(); });
+    const tn = PM.mode === 'chat' ? PM.setup.chatTones || {} : PM.setup.tones; if (!tn[PM.tone]) PM.tone = 'fun'; const ls = PM.mode === 'chat' ? [15, 20, 25, 30, 35, 45, 60] : [15, 30, 45]; if (!ls.includes(PM.len)) PM.len = PM.mode === 'chat' ? 20 : 30; else if (PM.mode === 'chat' && PM.len === 30 && !PM.note) PM.len = 20; re(); });
   app.querySelectorAll('[data-pmk]').forEach((b) => b.onclick = () => { sv(); PM.kind = b.dataset.pmk; re(); });
   const st0 = $('#pmstory'); if (st0) st0.onchange = () => { PM.story = st0.value; };
   app.querySelectorAll('[data-pmc]').forEach((b) => b.onclick = () => { sv(); const s = b.dataset.pmc; if (PM.chars.includes(s)) PM.chars = PM.chars.filter((x) => x !== s); else { if (PM.chars.length >= maxC) PM.chars.shift(); PM.chars.push(s); } re(); });

@@ -22,7 +22,7 @@ const TONES = { fun: 'สนุก เป็นกันเอง', honest: 'ร
 // 💬 ตัวละครคุยกัน (ใช้ระบบเดียวกับพูดรีวิว: บท → เสียงประจำตัว → ภาพหลัก → ลิปซิงก์ → ประกอบ) · สินค้าบังคับเฉพาะแบบ "คุยกันป้ายยา"
 export const KINDS = { intro: 'แนะนำตัว', interview: 'สัมภาษณ์ก่อนเปิดเรื่อง', product: 'คุยกันป้ายยาสินค้า', free: 'เขียนเอง' };
 const CHAT_TONES = { fun: 'สนุก เป็นกันเอง', warm: 'อบอุ่น จริงใจ', cool: 'เท่ มั่นใจ', deep: 'ลึกซึ้ง มีอารมณ์' };
-const LENS = [15, 20, 30, 45];
+const LENS = [15, 20, 25, 30, 35, 45, 60];
 const isTalk = (m) => m === 'talk' || m === 'chat';
 const needProp = (it) => it.mode !== 'chat' || it.kind === 'product';
 const clean = (v, n) => String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
@@ -171,13 +171,13 @@ ${polish || draft ? `บทที่ผู้ใช้พิมพ์มา (อ
   const chatLines = (o, chars) => {
     const duo = chars.length === 2;
     const isB = (w) => { w = String(w || '').trim().toLowerCase(); return w === 'b' || w === String(chars[1]?.name || '').toLowerCase() || w === String(chars[1]?.slug || '').toLowerCase() || /^(b|2)\b/.test(w); };
-    let lines = (Array.isArray(o?.lines) ? o.lines : []).map((l) => ({ who: duo && isB(l?.who) ? 1 : 0, text: cleanLine(l?.text), ...(l?.q ? { q: clean(String(l.q).replace(/[*#"]/g, ''), 60) } : {}) })).filter((l) => l.text).slice(0, 24);
+    let lines = (Array.isArray(o?.lines) ? o.lines : []).map((l) => ({ who: duo && isB(l?.who) ? 1 : 0, text: cleanLine(l?.text), ...(l?.q ? { q: clean(String(l.q).replace(/[*#"]/g, ''), 60) } : {}) })).filter((l) => l.text).slice(0, 40);
     if (duo && lines.length > 1 && new Set(lines.map((l) => l.who)).size < 2) lines = lines.map((l, i) => ({ ...l, who: i % 2 }));
     return lines;
   };
 
   // บทที่พี่เกลา/แก้เองแล้ว → ใช้ตรงตามนั้น ไม่ผ่าน AI อีก (who 0 = ตัวแรก, 1 = ตัวที่สอง)
-  const scriptIn = (x, n) => (Array.isArray(x) ? x : []).map((l) => ({ who: n === 2 && Number(l?.who) === 1 ? 1 : 0, text: clean(String(l?.text || ''), 200), ...(l?.q ? { q: clean(l.q, 60) } : {}) })).filter((l) => l.text).slice(0, 24);
+  const scriptIn = (x, n) => (Array.isArray(x) ? x : []).map((l) => ({ who: n === 2 && Number(l?.who) === 1 ? 1 : 0, text: clean(String(l?.text || ''), 200), ...(l?.q ? { q: clean(l.q, 60) } : {}) })).filter((l) => l.text).slice(0, 40);
   const kindOf = (b) => (b.mode === 'chat' && KINDS[b.kind] ? b.kind : b.mode === 'chat' ? 'intro' : '');
   const toneOf = (b) => (b.mode === 'chat' ? (CHAT_TONES[b.tone] ? b.tone : 'fun') : TONES[b.tone] ? b.tone : 'fun');
   const toneTxt = (it) => (it.mode === 'chat' ? CHAT_TONES[it.tone] || CHAT_TONES.fun : TONES[it.tone] || TONES.fun);
@@ -319,7 +319,7 @@ ${facts}
 กฎ: ภาษาพูดไทยธรรมชาติ ประโยคสั้น พูดเป็นตัวละครตามนิสัย · ${rules}
 ตอบเป็น JSON เท่านั้น: {"lines":[{"who":"A","text":"..."}],"caption":"แคปชั่นโพสต์ 1–3 บรรทัด ปิดท้ายด้วย {LINK}","hashtags":["5-7 แท็กภาษาไทย/อังกฤษ ขึ้นต้นด้วย #"],"scene":"ถ้าไม่มีฉาก: บรรยายฉากที่เข้ากับสินค้า เป็นภาษาอังกฤษ 1 ประโยค","hold":"ท่าถือ/ใช้สินค้าตอนรีวิว ภาษาอังกฤษ 1 ประโยค"}`);
       const isB = (w) => { w = String(w || '').trim().toLowerCase(); return w === 'b' || w === String(chars[1]?.name || '').toLowerCase() || w === String(chars[1]?.slug || '').toLowerCase() || /^(b|2)\b/.test(w); };
-      let lines = fixed ? fixed.map((l) => ({ who: duo ? l.who : 0, text: l.text, ...(l.q ? { q: l.q } : {}) })) : chat ? chatLines(o, chars) : (Array.isArray(o.lines) ? o.lines : []).map((l) => ({ who: duo && isB(l?.who) ? 1 : 0, text: clean(String(l?.text || '').replace(/[\u{1F000}-\u{1FFFF}☀-➿*#"[\]{}()]/gu, '').replace(/https?:\/\/\S+/g, ''), 200) })).filter((l) => l.text).slice(0, 24);
+      let lines = fixed ? fixed.map((l) => ({ who: duo ? l.who : 0, text: l.text, ...(l.q ? { q: l.q } : {}) })) : chat ? chatLines(o, chars) : (Array.isArray(o.lines) ? o.lines : []).map((l) => ({ who: duo && isB(l?.who) ? 1 : 0, text: clean(String(l?.text || '').replace(/[\u{1F000}-\u{1FFFF}☀-➿*#"[\]{}()]/gu, '').replace(/https?:\/\/\S+/g, ''), 200) })).filter((l) => l.text).slice(0, 40);
       if (!lines.length) throw new Error('AI เขียนบทไม่สำเร็จ ลองใหม่');
       if (duo && new Set(lines.map((l) => l.who)).size < 2) lines = lines.map((l, i) => ({ ...l, who: i % 2 })); // AI ระบุคนพูดไม่ได้ → สลับกันพูด
       // เสียงทีละประโยค (ElevenLabs เสียงประจำตัว) → ได้เวลาแต่ละประโยค ใช้ทำซับ

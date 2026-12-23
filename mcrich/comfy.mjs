@@ -141,6 +141,7 @@ export function tuneTwo(api, mode) {
 export const STOP_IDLE_MIN = Number(process.env.MCRICH_POD_IDLE_MIN) || 15;
 // สั่งหยุด pod ผ่าน Runpod API (REST v1 → GraphQL สำรอง) · คืน true เมื่อสำเร็จ
 export async function stopPod(pod, key, f = fetch) {
+  try { const r = await f(`https://api.runpod.io/v2/pods/${encodeURIComponent(pod)}/action`, { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ action: 'stop' }), signal: AbortSignal.timeout(20000) }); if (r.ok) return true; } catch {} // REST v2 (v1 rest.runpod.io เลิกใช้แล้ว)
   try { const r = await f(`https://rest.runpod.io/v1/pods/${encodeURIComponent(pod)}/stop`, { method: 'POST', headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(20000) }); if (r.ok) return true; } catch {}
   try {
     const r = await f('https://api.runpod.io/graphql', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(20000), body: JSON.stringify({ query: `mutation { podStop(input: { podId: "${String(pod).replace(/[^a-z0-9]/gi, '')}" }) { id desiredStatus } }` }) });
@@ -150,7 +151,8 @@ export async function stopPod(pod, key, f = fetch) {
 // ▶️ เปิด pod เดิม (Runpod REST → สำรอง GraphQL podResume) · คืน { ok, error }
 export async function startPod(pod, key, f = fetch) {
   const id = String(pod).replace(/[^a-z0-9]/gi, ''); let err = '';
-  try { const r = await f(`https://rest.runpod.io/v1/pods/${id}/start`, { method: 'POST', headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(30000) }); if (r.ok) return { ok: true }; err = (await r.text().catch(() => '')).slice(0, 200); } catch (e) { err = String(e.message || e).slice(0, 120); }
+  try { const r = await f(`https://api.runpod.io/v2/pods/${id}/action`, { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ action: 'start' }), signal: AbortSignal.timeout(30000) }); if (r.ok) return { ok: true }; const j = await r.json().catch(() => ({})); err = j.detail || j.title || `HTTP ${r.status}`; } catch (e) { err = String(e.message || e).slice(0, 120); }
+  try { const r = await f(`https://rest.runpod.io/v1/pods/${id}/start`, { method: 'POST', headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(30000) }); if (r.ok) return { ok: true }; err = err || (await r.text().catch(() => '')).slice(0, 200); } catch (e) { err = err || String(e.message || e).slice(0, 120); }
   try {
     const r = await f('https://api.runpod.io/graphql', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(30000), body: JSON.stringify({ query: `mutation { podResume(input: { podId: "${id}", gpuCount: 1 }) { id desiredStatus } }` }) });
     const j = await r.json().catch(() => ({})); if (r.ok && !j.errors) return { ok: true };
@@ -163,10 +165,10 @@ export const podErrTh = (e) => (/not enough free gpu|no.*gpu|gpus? .*(not|no lon
 // สถานะ pod จาก Runpod: RUNNING / EXITED ฯลฯ · ค่า $/ชม. · เปิดมาตั้งแต่
 export async function podInfo(pod, key, f = fetch) {
   try {
-    const r = await f(`https://rest.runpod.io/v1/pods/${String(pod).replace(/[^a-z0-9]/gi, '')}`, { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(15000) });
+    const r = await f(`https://api.runpod.io/v2/pods/${String(pod).replace(/[^a-z0-9]/gi, '')}`, { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(15000) });
     if (!r.ok) return { error: r.status === 404 ? 'ไม่พบ pod นี้ใน Runpod (ถูกลบแล้ว?)' : `Runpod ตอบ ${r.status}` };
     const j = await r.json();
-    return { status: j.desiredStatus || '', name: j.name || '', costPerHr: Number(j.costPerHr) || null, gpu: j.gpu?.displayName || j.machine?.gpuDisplayName || '', startedAt: j.lastStartedAt ? Date.parse(j.lastStartedAt) || null : null };
+    const t = j.startedAt || j.lastStartedAt; return { status: j.status || j.desiredStatus || '', name: j.name || '', costPerHr: Number(j.cost ?? j.costPerHr) || null, gpu: String(j.gpu?.displayName || j.gpu?.id || '').replace(/^NVIDIA (GeForce )?/, '').replace(/ Blackwell Server Edition/, ''), startedAt: t ? Date.parse(t) || null : null };
   } catch (e) { return { error: `ต่อ Runpod ไม่ได้: ${String(e.message || e).slice(0, 80)}` }; }
 }
 export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemble = null, notify = null, link = '' }) {
@@ -1031,7 +1033,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
     const wait = waitingJobs(); if (!wait.length) return;
     if (now - Math.min(...wait.map((j) => j.made || j.at || now)) < (c.startDelay || 0) * 60000) return;
     try { const r = await cf('/system_stats', { timeout: 10000 }); if (r.ok) return; } catch {} // ออนไลน์อยู่แล้ว (ระบบส่งงานเอง)
-    const info = await podInfo(pod, key); if (info.error || info.status === 'RUNNING') return; // ผู้ใช้เปิดเองอยู่/เช็กไม่ได้
+    const info = await podInfo(pod, key); if (info.error || ['RUNNING', 'STARTING', 'PROVISIONING'].includes(info.status)) return; // ผู้ใช้เปิดเองอยู่/เช็กไม่ได้
     const r = await doStart(c, `มีงานรอ ${wait.length} งาน`);
     if (r.ok) tell(wait.map((j) => j.uid), `▶️ เปิด pod ${pod} ให้แล้ว (มีงานรอ ${wait.length} งาน) · รอตั้งค่า ~5–10 นาที แล้วระบบส่งงานเอง · คิวหมดจะปิดให้เอง`);
     else { const n = cfg(); n.startHold = now + 30 * 60000; writeJ(CFG, n); if (now - (c.startErrAt || 0) > 3 * 3600e3) { const m = cfg(); m.startErrAt = now; writeJ(CFG, m); tell(wait.map((j) => j.uid), `❌ เปิด pod ${pod} ไม่ได้: ${r.error} · จะลองใหม่ทุก 30 นาที`); } }
@@ -1049,7 +1051,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
     const c = cfg(); const pod = podOf(c);
     if (!process.env.RUNPOD_API_KEY) return res.status(400).json({ error: 'ยังไม่ได้ใส่ Runpod API key' });
     if (!pod) return res.status(400).json({ error: 'ใส่ Pod ID ก่อน' });
-    const info = await podInfo(pod, process.env.RUNPOD_API_KEY); if (info.status === 'RUNNING') return res.json({ ok: true, already: true });
+    const info = await podInfo(pod, process.env.RUNPOD_API_KEY); if (['RUNNING', 'STARTING', 'PROVISIONING'].includes(info.status)) return res.json({ ok: true, already: true });
     const r = await doStart(c, 'กดเปิดจากแอป'); if (!r.ok) return res.status(502).json({ error: r.error });
     const n = cfg(); delete n.startHold; writeJ(CFG, n); res.json({ ok: true });
   }));

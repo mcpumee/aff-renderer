@@ -1,0 +1,81 @@
+{
+ "id": "tops-01",
+ "name": "เสื้อผู้หญิงวัยรุ่น ชุด 1",
+ "folder": "เสื้อผู้หญิงวัยรุ่น",
+ "at": "2026-12-23",
+ "note": "เสื้อสาววัยรุ่น 3 แบบ (เบบี้ที/ครอป) ราคา 83–350 บาท รีวิว 4.88–4.93 ดาว ขายแล้ว 1,000–50,000 ชิ้น · ลิงก์ Affiliate ติด Sub_id mcrichtops · ไม่มีลายลิขสิทธิ์",
+ "items": [
+  {
+   "slug": "tops-babytee-floral",
+   "title": "เสื้อเบบี้ทีลายดอกไม้ แขนตุ๊กตา",
+   "pitch": "เบบี้ทีลายดอกไม้ทรงสวย แขนตุ๊กตาน่ารัก ใส่เที่ยวสไตล์สาววัยรุ่น ขายดีกว่า 5 หมื่นตัว",
+   "uses": [
+    "wear",
+    "hold"
+   ],
+   "price": 350,
+   "rate": 7,
+   "sold": 50000,
+   "star": 4.93,
+   "link": "https://s.shopee.co.th/5LET1ObJHd",
+   "url": "https://shopee.co.th/product/3246140/26804227818",
+   "shopId": "3246140",
+   "itemId": "26804227818",
+   "imgs": [
+    "https://down-th.img.susercontent.com/file/th-11134207-81zto-mp7vc0eu5w5e97",
+    "https://down-th.img.susercontent.com/file/th-11134207-81ztc-mnodmt3sh4ar84",
+    "https://down-th.img.susercontent.com/file/th-11134207-81ztp-mncqowe8jnygb0",
+    "https://down-th.img.susercontent.com/file/th-11134207-81ztl-mncqowe8e1omfa",
+    "https://down-th.img.susercontent.com/file/th-11134207-81ztk-mncqowe6ftacb9"
+   ]
+  },
+  {
+   "slug": "tops-babytee-daily",
+   "title": "เสื้อเบบี้ที คอตตอน 100% ใส่ทุกวัน",
+   "pitch": "เบบี้ทีคอกลมแขนสั้น ผ้าคอตตอน 100% งานไทย มีไซส์เล็ก-ใหญ่ สาวอวบใส่ได้",
+   "uses": [
+    "wear",
+    "hold"
+   ],
+   "price": 179,
+   "rate": 7,
+   "sold": 6000,
+   "star": 4.93,
+   "link": "https://s.shopee.co.th/5qAjcJZPGk",
+   "url": "https://shopee.co.th/product/33153416/24223638703",
+   "shopId": "33153416",
+   "itemId": "24223638703",
+   "imgs": [
+    "https://down-th.img.susercontent.com/file/th-11134207-81zte-mrluixnqps00d7",
+    "https://down-th.img.susercontent.com/file/th-11134201-81ztp-mspg46lfaww1fe",
+    "https://down-th.img.susercontent.com/file/th-11134207-81ztj-mozlrkozdjpn4f",
+    "https://down-th.img.susercontent.com/file/th-11134207-81zto-ml7i6ka52dxk8a",
+    "https://down-th.img.susercontent.com/file/th-11134207-7rasl-m37nl5tu1e93a2"
+   ]
+  },
+  {
+   "slug": "tops-crop-turtleneck",
+   "title": "เสื้อครอปคอเต่าแขนยาว ผ้าเรยอน",
+   "pitch": "ครอปคอเต่าแขนยาว ผ้าเรยอนนุ่มยืด เข้ารูป ใส่คู่กางเกงเอวสูงได้ทุกลุค ราคาเบาๆ",
+   "uses": [
+    "wear",
+    "hold"
+   ],
+   "price": 83,
+   "rate": 4,
+   "sold": 1000,
+   "star": 4.88,
+   "link": "https://s.shopee.co.th/5frJQ0a2bj",
+   "url": "https://shopee.co.th/product/480520153/14690157501",
+   "shopId": "480520153",
+   "itemId": "14690157501",
+   "imgs": [
+    "https://down-th.img.susercontent.com/file/th-11134207-7r98r-lllu04mgyjny7c",
+    "https://down-th.img.susercontent.com/file/th-11134207-7r98o-lllu04mgkhzi4d",
+    "https://down-th.img.susercontent.com/file/th-11134207-7r98t-lllu04mgnb4e5a",
+    "https://down-th.img.susercontent.com/file/th-11134207-7r98p-lllu04mgq49a8f",
+    "https://down-th.img.susercontent.com/file/th-11134207-7r98r-lllu04mgsxe61f"
+   ]
+  }
+ ]
+}

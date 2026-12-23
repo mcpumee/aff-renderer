@@ -22,7 +22,7 @@ const TONES = { fun: 'สนุก เป็นกันเอง', honest: 'ร
 // 💬 ตัวละครคุยกัน (ใช้ระบบเดียวกับพูดรีวิว: บท → เสียงประจำตัว → ภาพหลัก → ลิปซิงก์ → ประกอบ) · สินค้าบังคับเฉพาะแบบ "คุยกันป้ายยา"
 export const KINDS = { intro: 'แนะนำตัว', interview: 'สัมภาษณ์ก่อนเปิดเรื่อง', product: 'คุยกันป้ายยาสินค้า', free: 'เขียนเอง' };
 const CHAT_TONES = { fun: 'สนุก เป็นกันเอง', warm: 'อบอุ่น จริงใจ', cool: 'เท่ มั่นใจ', deep: 'ลึกซึ้ง มีอารมณ์' };
-const LENS = [15, 20, 25, 30, 35, 45, 60];
+const LENS = [15, 20, 30, 45, 60];
 const isTalk = (m) => m === 'talk' || m === 'chat';
 const needProp = (it) => it.mode !== 'chat' || it.kind === 'product';
 const clean = (v, n) => String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);

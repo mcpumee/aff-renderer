@@ -826,6 +826,27 @@ const VH_OPTS = [
   ['board', '🎞️ ละครจากบท', 'บทละคร → ภาพช็อต → คลิปพูด → ต่อเป็นฉากย่อย / ทั้ง EP'],
   ['avatar', '🎥 รีวิวอวตาร', 'คลิปรีวิวจริง → แปลงเป็นอวตาร'],
 ];
+// 🟢🔴 สถานะ pod + ปุ่มเปิด/ปิด (ต้องมี Runpod API key)
+async function vhPod() {
+  const box = $('#vhpodbox'); if (!box) return;
+  let p; try { p = await api('api/comfy/pod'); } catch (x) { box.innerHTML = `<span class="muted" style="font-size:13px">เช็กสถานะไม่ได้: ${esc(x.message)}</span>`; return; }
+  if (!document.body.contains(box)) return;
+  const st = p.info?.status; const run = st === 'RUNNING';
+  const line = !p.pod ? '⚪ ยังไม่ได้ใส่ Pod ID (ช่อง Pod ID ว่าง = พักไว้ ไม่เปิดเอง)'
+    : p.ready ? `🟢 pod พร้อมทำงาน${p.info?.gpu ? ` · ${esc(p.info.gpu)}` : ''}`
+    : p.gate ? `🟡 กำลังเปิด/ตั้งค่า pod (เริ่ม ${Math.round((Date.now() - p.gate.at) / 60000)} นาทีที่แล้ว · ปกติ 5–10 นาที · เกิน ${p.bootMax} นาทีปิดให้เอง)`
+    : run ? '🟡 pod เปิดอยู่ แต่ ComfyUI ยังไม่พร้อม' : st ? '🔴 pod ปิดอยู่ (ไม่เสียค่า GPU)' : '⚪ ยังไม่รู้สถานะ';
+  box.innerHTML = `<b style="font-size:14px">${line}</b>
+    ${run && p.upMin ? `<span style="font-size:13px">⏱️ เปิดมาแล้ว ${p.upMin >= 60 ? `${Math.floor(p.upMin / 60)} ชม. ${p.upMin % 60} นาที` : `${p.upMin} นาที`} · ประมาณ $${p.cost} (~${Math.round(p.cost * 35)} บาท) · $${p.rate}/ชม.</span>` : ''}
+    ${p.info?.error ? `<span class="ig-warn" style="font-size:12px">${esc(p.info.error)}</span>` : ''}
+    ${p.startHold ? `<span class="muted" style="font-size:12px">พักการเปิดเองถึง ${new Date(p.startHold).toLocaleTimeString('th-TH', { timeStyle: 'short' })}</span>` : ''}
+    ${p.hasKey && p.pod ? `<div style="display:flex;gap:6px;flex-wrap:wrap">${run || p.gate ? '<button type="button" class="btn ghost sm" id="vhoff">🔴 ปิด pod</button>' : '<button type="button" class="btn sm" id="vhon">🟢 เปิด pod</button>'}<button type="button" class="btn ghost sm" id="vhref">🔄</button></div>` : ''}`;
+  const on = $('#vhon'), off = $('#vhoff'), ref = $('#vhref');
+  if (ref) ref.onclick = () => vhPod();
+  if (on) on.onclick = async () => { on.disabled = true; try { const r = await api('api/comfy/pod/start', { method: 'POST' }); toast(r.already ? 'pod เปิดอยู่แล้ว' : 'สั่งเปิด pod แล้ว · ตั้งค่า ~5–10 นาที แล้วระบบส่งงานที่รอเอง'); } catch (x) { toast(x.message); } vhPod(); };
+  if (off) off.onclick = async () => { if (!confirm('ปิด pod ตอนนี้? งานที่กำลังทำบน pod จะหยุด (งานที่ยังรอคิวไม่หาย)')) return; off.disabled = true; try { await api('api/comfy/pod/stop', { method: 'POST' }); toast('สั่งปิด pod แล้ว'); } catch (x) { toast(x.message); } vhPod(); };
+  clearTimeout(vhPod.t); vhPod.t = setTimeout(() => { if (document.body.contains(box)) vhPod(); }, p.gate || run ? 30000 : 120000);
+}
 async function videoHub() {
   await scVoiceInit();
   if (!SCV?.admin) { app.innerHTML = `${topbar('Studio', 'home')}<main>${PS_TABS('video')}<section class="card"><b>เฉพาะแอดมิน</b></section></main>${nav('profile')}`; return; }
@@ -841,11 +862,17 @@ async function videoHub() {
       <label class="f" for="vhpod">Pod ID (จากหน้า Runpod)<input id="vhpod" type="text" maxlength="40" value="${esc(c.base || '')}" autocapitalize="off" spellcheck="false" placeholder="เช่น 73sm4ziazbof80"></label>
       <button type="button" class="btn" id="vhrun">▶️ เชื่อม pod แล้วรันคิวทั้งหมด${wait.length ? ` (${wait.length})` : ''}</button>
       <span id="vhst" class="muted" style="font-size:13px"></span>
+      <div id="vhpodbox" class="card" style="gap:6px;background:var(--bg2,rgba(127,127,127,.08))"><span class="muted" style="font-size:13px">กำลังเช็กสถานะ pod…</span></div>
+      <label class="lp-chk" style="font-size:14px"><input type="checkbox" id="vhstart" ${c.autoStart ? 'checked' : ''} ${c.hasRunpodKey ? '' : 'disabled'}> ▶️ เปิด pod เองเมื่อมีงานรอ (สั่งจากมือถือได้ทุกที่)</label>
+      <label class="f" for="vhdelay" style="font-size:13px">รอรวมงานก่อนเปิด<select id="vhdelay" ${c.hasRunpodKey ? '' : 'disabled'}>${[[0, 'เปิดทันที'], [30, '30 นาที'], [60, '1 ชม.'], [120, '2 ชม.'], [240, '4 ชม.']].map(([v, t]) => `<option value="${v}" ${Number(c.startDelay || 0) === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
       <label class="lp-chk" style="font-size:14px"><input type="checkbox" id="vhauto" ${c.autoStop ? 'checked' : ''} ${c.hasRunpodKey ? '' : 'disabled'}> ⏹️ ปิด pod อัตโนมัติเมื่อคิวหมด (ว่าง ${c.idleMin || 15} นาที)</label>
       ${c.hasRunpodKey ? (c.stopped ? `<span class="muted" style="font-size:12px">ปิดอัตโนมัติล่าสุด: ${esc(c.stopped.pod)} · ${new Date(c.stopped.at).toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' })}</span>` : '') : '<span class="muted" style="font-size:12px">ต้องใส่ Runpod API key ก่อน: สั่ง <code>cd /docker/aff-renderer && SET_MCRICH_RUNPOD=1 bash install.sh</code> แล้ววางคีย์เอง (ไม่แสดงบนจอ)</span>'}
       <a class="btn ghost sm" href="#prompts?tab=comfy" style="text-decoration:none;align-self:flex-start">ดูงานทั้งหมดในหน้า ComfyUI</a></section>
   </main>${nav('profile')}`;
   $('#vhauto').onchange = async (e) => { try { await api('api/comfy/config', { method: 'PUT', body: { autoStop: e.target.checked } }); toast(e.target.checked ? 'เปิดปิด pod อัตโนมัติแล้ว' : 'ปิดตัวเลือกแล้ว'); } catch (x) { toast(x.message); } };
+  $('#vhstart').onchange = async (e) => { try { await api('api/comfy/config', { method: 'PUT', body: { autoStart: e.target.checked } }); if (e.target.checked) $('#vhauto').checked = true; toast(e.target.checked ? 'เปิด pod เองเมื่อมีงานรอ + ปิดเองเมื่อคิวหมด แล้ว' : 'ปิดการเปิด pod เองแล้ว'); } catch (x) { toast(x.message); } };
+  $('#vhdelay').onchange = async (e) => { try { await api('api/comfy/config', { method: 'PUT', body: { startDelay: Number(e.target.value) } }); toast('บันทึกแล้ว'); } catch (x) { toast(x.message); } };
+  vhPod();
   $('#vhrun').onclick = async (e) => {
     const b = e.currentTarget; const id = $('#vhpod').value.trim(); if (!id) return toast('ใส่ Pod ID ก่อน');
     b.disabled = true; const st = $('#vhst'); st.textContent = 'กำลังเชื่อม pod…';

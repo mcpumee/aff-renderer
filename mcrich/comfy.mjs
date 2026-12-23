@@ -147,6 +147,28 @@ export async function stopPod(pod, key, f = fetch) {
     const j = await r.json().catch(() => ({})); return r.ok && !j.errors;
   } catch { return false; }
 }
+// ▶️ เปิด pod เดิม (Runpod REST → สำรอง GraphQL podResume) · คืน { ok, error }
+export async function startPod(pod, key, f = fetch) {
+  const id = String(pod).replace(/[^a-z0-9]/gi, ''); let err = '';
+  try { const r = await f(`https://rest.runpod.io/v1/pods/${id}/start`, { method: 'POST', headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(30000) }); if (r.ok) return { ok: true }; err = (await r.text().catch(() => '')).slice(0, 200); } catch (e) { err = String(e.message || e).slice(0, 120); }
+  try {
+    const r = await f('https://api.runpod.io/graphql', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(30000), body: JSON.stringify({ query: `mutation { podResume(input: { podId: "${id}", gpuCount: 1 }) { id desiredStatus } }` }) });
+    const j = await r.json().catch(() => ({})); if (r.ok && !j.errors) return { ok: true };
+    err = j.errors?.[0]?.message || err || `HTTP ${r.status}`;
+  } catch (e) { err = err || String(e.message || e).slice(0, 120); }
+  return { ok: false, error: podErrTh(err) };
+}
+// ข้อความ Runpod → ไทยสั้นๆ (เคสที่เจอบ่อย: เครื่องเดิมไม่มี GPU ว่าง)
+export const podErrTh = (e) => (/not enough free gpu|no.*gpu|gpus? .*(not|no longer) available|insufficient/i.test(e || '') ? 'เครื่องเดิมของ Runpod ไม่มี GPU ว่างตอนนี้ (ลองใหม่ภายหลัง หรือสร้าง pod ใหม่ที่หน้า Runpod)' : String(e || 'สั่ง Runpod ไม่สำเร็จ').slice(0, 200));
+// สถานะ pod จาก Runpod: RUNNING / EXITED ฯลฯ · ค่า $/ชม. · เปิดมาตั้งแต่
+export async function podInfo(pod, key, f = fetch) {
+  try {
+    const r = await f(`https://rest.runpod.io/v1/pods/${String(pod).replace(/[^a-z0-9]/gi, '')}`, { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(15000) });
+    if (!r.ok) return { error: r.status === 404 ? 'ไม่พบ pod นี้ใน Runpod (ถูกลบแล้ว?)' : `Runpod ตอบ ${r.status}` };
+    const j = await r.json();
+    return { status: j.desiredStatus || '', name: j.name || '', costPerHr: Number(j.costPerHr) || null, gpu: j.gpu?.displayName || j.machine?.gpuDisplayName || '', startedAt: j.lastStartedAt ? Date.parse(j.lastStartedAt) || null : null };
+  } catch (e) { return { error: `ต่อ Runpod ไม่ได้: ${String(e.message || e).slice(0, 80)}` }; }
+}
 export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemble = null, notify = null, link = '' }) {
   const DIR = path.join(DATA_DIR, 'comfy');
   const WF = path.join(DIR, 'workflows'), JOBS = path.join(DIR, 'jobs'), OUT = path.join(DIR, 'out'), CAST = path.join(DIR, 'cast'), TMP = path.join(DIR, 'tmp');
@@ -207,11 +229,11 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
 
   // ---- ตั้งค่า / ทดสอบ ----
   app.get('/api/comfy/config', auth, admin(async (_req, res) => {
-    const c = cfg(); res.json({ base: c.base || '', url: base(), user: c.user || '', hasPass: !!process.env.COMFYUI_PASSWORD, two: c.two || '', autoStop: !!c.autoStop, hasRunpodKey: !!process.env.RUNPOD_API_KEY, idleMin: STOP_IDLE_MIN, stopped: c.stopped || null, lipsync: c.lipsync || '', lipsync2: c.lipsync2 || '', motion: c.motion || '', sfx: c.sfx || '', tdance: c.tdance || '', treplace: c.treplace || '', tmusic: c.tmusic || '', tail: c.tail === undefined ? TAIL_DEF : tailSec(c.tail), hdTile: c.hdTile || 1024, hdHold: c.hdHold !== false, hdRate: hdRate(), podRate: podRate() });
+    const c = cfg(); res.json({ base: c.base || '', url: base(), user: c.user || '', hasPass: !!process.env.COMFYUI_PASSWORD, two: c.two || '', autoStop: !!c.autoStop, autoStart: !!c.autoStart, startDelay: c.startDelay || 0, gate: c.gate || null, hasRunpodKey: !!process.env.RUNPOD_API_KEY, idleMin: STOP_IDLE_MIN, stopped: c.stopped || null, lipsync: c.lipsync || '', lipsync2: c.lipsync2 || '', motion: c.motion || '', sfx: c.sfx || '', tdance: c.tdance || '', treplace: c.treplace || '', tmusic: c.tmusic || '', tail: c.tail === undefined ? TAIL_DEF : tailSec(c.tail), hdTile: c.hdTile || 1024, hdHold: c.hdHold !== false, hdRate: hdRate(), podRate: podRate() });
   }));
   app.put('/api/comfy/config', auth, admin(async (req, res) => {
     const b = req.body || {}; const c = cfg();
-    if (b.base !== undefined) { const v = clean(b.base, 200).replace(/\/+$/, ''); const m = v.match(/^https?:\/\/([a-z0-9]{6,40})-8188\.proxy\.runpod\.net/i); c.base = m ? m[1] : v; }
+    if (b.base !== undefined) { const v = clean(b.base, 200).replace(/\/+$/, ''); const m = v.match(/^https?:\/\/([a-z0-9]{6,40})-8188\.proxy\.runpod\.net/i); c.base = m ? m[1] : v; delete c.gate; }
     if (b.user !== undefined) c.user = clean(b.user, 40);
     if (b.hdTile !== undefined) c.hdTile = [1024, 1536, 2048].includes(Number(b.hdTile)) ? Number(b.hdTile) : 1024; // ⬆️ HD: ขนาดชิ้นถอดภาพ (ค่าเริ่ม 1024 ที่ทดสอบแล้ว)
     if (b.lipsync !== undefined) c.lipsync = wfGet(b.lipsync) ? b.lipsync : '';
@@ -221,6 +243,8 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
     if (b.sfx !== undefined) c.sfx = wfGet(b.sfx) ? b.sfx : '';               // เสียงเฉพาะจุดจากวิดีโอ (MMAudio: วิดีโอ + ข้อความ)
     if (b.tail !== undefined) c.tail = tailSec(b.tail);
     if (b.autoStop !== undefined) c.autoStop = !!b.autoStop;
+    if (b.autoStart !== undefined) { c.autoStart = !!b.autoStart; if (c.autoStart) c.autoStop = true; delete c.startHold; }   // ▶️ เปิด pod เองเมื่อมีงานรอ (บังคับเปิดปิดอัตโนมัติด้วย กันลืมปิด)
+    if (b.startDelay !== undefined) c.startDelay = [0, 30, 60, 120, 240].includes(Number(b.startDelay)) ? Number(b.startDelay) : 0;   // รอรวมงานกี่นาทีก่อนเปิด
     if (b.hdHold !== undefined) c.hdHold = !!b.hdHold;   // ⬆️ กด HD = พักไว้ใน "คิว HD" ก่อน (ค่าเริ่ม) · ปิด = ส่งเข้าคิว pod ทันทีแบบเดิม
     if (b.hdRate !== undefined) { const v = Number(b.hdRate); if (v >= 5 && v <= 300) c.hdRate = v; }   // วินาทีที่ pod ใช้ต่อวิดีโอ 1 วินาที (วัดจริงแล้วแก้)
     if (b.podRate !== undefined) { const v = Number(b.podRate); if (v > 0 && v <= 20) c.podRate = v; }   // ค่า pod $/ชม.
@@ -327,6 +351,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
   // ส่งงานทันทีถ้า pod ออนไลน์ · ถ้า pod ปิด หรือมีงานรอคิวอยู่แล้ว → ต่อท้ายคิว (ลำดับไม่สลับ)
   async function submitOrWait(args) {
     if (waitingJobs().length) return park(args, 'มีงานรอคิวอยู่ก่อน');
+    if (cfg().gate) return park(args, 'pod กำลังเปิด/ตั้งค่า');
     try { return await submit(args); } catch (e) { if (e.offline) return park(args, e.message); throw e; }
   }
   let lastCheck = 0;
@@ -334,6 +359,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
     const list = waitingJobs(); if (!list.length) return;
     if (Date.now() - lastCheck < 15000) return; lastCheck = Date.now();
     try { const r = await cf('/system_stats', { timeout: 10000 }); if (!r.ok) return; } catch { return; } // pod ยังไม่เปิด
+    if (!(await bootOk())) return; // Mc Rich เพิ่งสั่งเปิด pod → รอ boot.sh ตั้งค่าเสร็จก่อน
     log('comfy queue', `pod ออนไลน์ · ส่งงานที่รอ ${list.length} งาน`);
     for (const j of list) {
       try { const nj = await submit({ ...j.spec, jobId: j.id }); fs.rmSync(path.join(PEND, j.id), { recursive: true, force: true }); await emitState(nj); }
@@ -970,6 +996,71 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
     if (ok) { c.stopped = { pod, at: Date.now() }; writeJ(CFG, c); log('comfy autostop', pod); const uids = [...new Set(all.map((j) => j.uid).filter(Boolean))].slice(0, 3); for (const u of uids) notify?.(u, `⏹️ ปิด pod ${pod} ให้แล้ว (คิวหมด ว่างมา ${STOP_IDLE_MIN} นาที)${link ? `\n${link}` : ''}`).catch(() => {}); }
   }
   setInterval(() => { autoStopTick().catch((e) => log('comfy autostop', String(e.message).slice(0, 120))); }, 60000).unref?.();
+  // ▶️ เปิด pod อัตโนมัติ: เปิดตัวเลือกไว้ + มี key + มี Pod ID (ช่อง Pod ID ว่าง = พักไว้ ไม่เปิดเอง) + มีงานรอ pod (ไม่นับคิว HD ที่พักไว้) + รอรวมงานครบ startDelay นาที
+  //   → Runpod start → ตั้ง gate: ยังไม่ส่งงานจนกว่า boot.sh บน pod จะตั้งค่าเสร็จ (สร้างไฟล์ temp/mcrich_ready.txt) · ตั้งค่าไม่เสร็จใน BOOT_MAX นาที → ปิด pod กันเสียเงินฟรี
+  const BOOT_MAX = Number(process.env.MCRICH_POD_BOOT_MAX) || 35;
+  const podOf = (c = cfg()) => String(c.base || '').match(/^([a-z0-9]{6,40})$/i)?.[1] || '';
+  const tell = (uids, msg) => { for (const u of [...new Set(uids.filter(Boolean))].slice(0, 3)) notify?.(u, `${msg}${link ? `\n${link}` : ''}`).catch(() => {}); };
+  async function bootOk() {
+    const c = cfg(); if (!c.gate) return true;
+    try { const r = await cf('/view?filename=mcrich_ready.txt&type=temp', { timeout: 10000 }); if (!r.ok) return false; } catch { return false; }
+    const n = cfg(); const g = n.gate; delete n.gate; writeJ(CFG, n);
+    log('comfy autostart', `pod พร้อม (ตั้งค่าเสร็จใน ${Math.round((Date.now() - (g?.at || Date.now())) / 60000)} นาที)`);
+    tell(waitingJobs().map((j) => j.uid), `✅ pod พร้อมแล้ว · กำลังส่งงานที่รอ ${waitingJobs().length} งาน`);
+    return true;
+  }
+  async function doStart(c, why) {
+    const key = process.env.RUNPOD_API_KEY; const pod = podOf(c);
+    const r = await startPod(pod, key);
+    const n = cfg();
+    if (r.ok) { n.gate = { at: Date.now(), pod, why }; n.startAt = Date.now(); delete n.stopped; writeJ(CFG, n); log('comfy autostart', `${pod} · ${why}`); }
+    return r;
+  }
+  async function autoStartTick() {
+    const c = cfg(); const key = process.env.RUNPOD_API_KEY; const pod = podOf(c); const now = Date.now();
+    if (!key || !pod) return;
+    if (c.gate) { // กำลังเปิด/ตั้งค่า: ตั้งค่าไม่เสร็จนานเกิน → ปิด pod + พักการเปิดเอง 6 ชม.
+      if (await bootOk()) { lastCheck = 0; return; }
+      if (now - c.gate.at < BOOT_MAX * 60000) return;
+      const ok = await stopPod(pod, key); const n = cfg(); delete n.gate; n.startHold = now + 6 * 3600e3; if (ok) n.stopped = { pod, at: now }; writeJ(CFG, n);
+      log('comfy autostart', `ตั้งค่าไม่เสร็จใน ${BOOT_MAX} นาที · ปิด pod (${ok ? 'สำเร็จ' : 'ไม่สำเร็จ'})`);
+      tell(waitingJobs().map((j) => j.uid), `⚠️ เปิด pod ${pod} แล้วแต่ตั้งค่าไม่เสร็จใน ${BOOT_MAX} นาที (boot.sh ไม่ทำงาน?) · ${ok ? 'ปิด pod ให้แล้วกันเสียเงิน' : '❗ปิด pod ไม่สำเร็จ ปิดเองที่หน้า Runpod ด่วน'} · พักการเปิดเอง 6 ชม.`);
+      return;
+    }
+    if (!c.autoStart || now < (c.startHold || 0) || now - (c.startAt || 0) < 10 * 60000) return;
+    const wait = waitingJobs(); if (!wait.length) return;
+    if (now - Math.min(...wait.map((j) => j.made || j.at || now)) < (c.startDelay || 0) * 60000) return;
+    try { const r = await cf('/system_stats', { timeout: 10000 }); if (r.ok) return; } catch {} // ออนไลน์อยู่แล้ว (ระบบส่งงานเอง)
+    const info = await podInfo(pod, key); if (info.error || info.status === 'RUNNING') return; // ผู้ใช้เปิดเองอยู่/เช็กไม่ได้
+    const r = await doStart(c, `มีงานรอ ${wait.length} งาน`);
+    if (r.ok) tell(wait.map((j) => j.uid), `▶️ เปิด pod ${pod} ให้แล้ว (มีงานรอ ${wait.length} งาน) · รอตั้งค่า ~5–10 นาที แล้วระบบส่งงานเอง · คิวหมดจะปิดให้เอง`);
+    else { const n = cfg(); n.startHold = now + 30 * 60000; writeJ(CFG, n); if (now - (c.startErrAt || 0) > 3 * 3600e3) { const m = cfg(); m.startErrAt = now; writeJ(CFG, m); tell(wait.map((j) => j.uid), `❌ เปิด pod ${pod} ไม่ได้: ${r.error} · จะลองใหม่ทุก 30 นาที`); } }
+  }
+  setInterval(() => { autoStartTick().catch((e) => log('comfy autostart', String(e.message).slice(0, 120))); }, 60000).unref?.();
+  // 🟢🔴 ปุ่มเปิด/ปิด pod + สถานะ (เปิดมากี่นาที ประมาณค่าใช้จ่าย)
+  app.get('/api/comfy/pod', auth, admin(async (_req, res) => {
+    const c = cfg(); const key = process.env.RUNPOD_API_KEY; const pod = podOf(c);
+    let online = false; try { online = (await cf('/system_stats', { timeout: 8000 })).ok; } catch {}
+    const info = key && pod ? await podInfo(pod, key) : null;
+    const rate = info?.costPerHr || podRate(); const run = info?.status === 'RUNNING' && info.startedAt ? Math.max(0, Date.now() - info.startedAt) : 0;
+    res.json({ pod, hasKey: !!key, online, ready: online && !c.gate, gate: c.gate || null, info, rate, upMin: Math.round(run / 60000), cost: Math.round((run / 3600e3) * rate * 100) / 100, waiting: waitingJobs().length, autoStart: !!c.autoStart, autoStop: !!c.autoStop, startDelay: c.startDelay || 0, startHold: c.startHold && c.startHold > Date.now() ? c.startHold : null, bootMax: BOOT_MAX });
+  }));
+  app.post('/api/comfy/pod/start', auth, admin(async (_req, res) => {
+    const c = cfg(); const pod = podOf(c);
+    if (!process.env.RUNPOD_API_KEY) return res.status(400).json({ error: 'ยังไม่ได้ใส่ Runpod API key' });
+    if (!pod) return res.status(400).json({ error: 'ใส่ Pod ID ก่อน' });
+    const info = await podInfo(pod, process.env.RUNPOD_API_KEY); if (info.status === 'RUNNING') return res.json({ ok: true, already: true });
+    const r = await doStart(c, 'กดเปิดจากแอป'); if (!r.ok) return res.status(502).json({ error: r.error });
+    const n = cfg(); delete n.startHold; writeJ(CFG, n); res.json({ ok: true });
+  }));
+  app.post('/api/comfy/pod/stop', auth, admin(async (_req, res) => {
+    const c = cfg(); const pod = podOf(c); const key = process.env.RUNPOD_API_KEY;
+    if (!key || !pod) return res.status(400).json({ error: !key ? 'ยังไม่ได้ใส่ Runpod API key' : 'ไม่มี Pod ID' });
+    const busy = fs.readdirSync(JOBS).filter((f) => f.endsWith('.json')).map((f) => readJ(path.join(JOBS, f))).filter((j) => ['queued', 'running'].includes(j?.status)).length;
+    const ok = await stopPod(pod, key); if (!ok) return res.status(502).json({ error: 'สั่งปิดไม่สำเร็จ · ปิดเองที่หน้า Runpod' });
+    const n = cfg(); delete n.gate; n.stopped = { pod, at: Date.now() }; n.startHold = Date.now() + 30 * 60000; writeJ(CFG, n); // กดปิดเอง = ไม่เปิดเองซ้ำภายใน 30 นาที
+    log('comfy podstop', pod); res.json({ ok: true, busy });
+  }));
   // ลบงานเก่าเกิน 30 วัน
   const sweep = () => { const cut = Date.now() - KEEP_DAYS * 864e5; for (const f of fs.readdirSync(JOBS)) { const j = readJ(path.join(JOBS, f)); if (j && j.at < cut) { fs.rmSync(path.join(OUT, j.id), { recursive: true, force: true }); fs.rmSync(path.join(JOBS, f), { force: true }); } } };
   setTimeout(sweep, 90e3); setInterval(sweep, 6 * 3600e3).unref?.();

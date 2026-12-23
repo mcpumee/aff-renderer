@@ -30,7 +30,7 @@ PY
 fi
 
 # 2) mcs + jad
-get mcs "$TOOLS/bin/mcs"; get jad "$TOOLS/bin/jad"; get pod-setup.sh "$TOOLS/pod-setup.sh"; get fastmodels.sh "$TOOLS/fastmodels.sh"; echo '✓ mcs, jad, fastmodels.sh'
+get mcs "$TOOLS/bin/mcs"; get jad "$TOOLS/bin/jad"; get pod-setup.sh "$TOOLS/pod-setup.sh"; get fastmodels.sh "$TOOLS/fastmodels.sh"; get boot.sh "$TOOLS/boot.sh"; get seedvr2-node.sh "$TOOLS/seedvr2-node.sh"; echo '✓ mcs, jad, fastmodels.sh, boot.sh, seedvr2-node.sh'
 # Global volume ตั้งสิทธิ์รันไฟล์ไม่ได้ (chmod ใช้ไม่ได้) → ทุก pod คัดลอก rclone + สร้างคำสั่ง mcs/jad ไว้ที่ /usr/local/bin ด้วย pod-setup.sh
 
 # 3) คู่มือของผู้ช่วย AI (CLAUDE.md ในโฟลเดอร์ comfy) — มีไฟล์ของพี่อยู่แล้วจะไม่ทับ

@@ -770,12 +770,12 @@ main:has(> .ps-nav) h2 { font-size: 16px; }
 .cl-strip img.main { outline: 2px solid var(--lime-text); outline-offset: 1px; }
 .cl-sec h3 { margin: 0; font-size: 15px; }
 .cl-sec > .muted { font-size: 12.5px; margin-top: -4px; }
-.cl-save { position: sticky; bottom: calc(var(--nav-h) + 6px); z-index: 5; margin: 4px -16px 0; padding: 18px 16px 8px;
-  background: linear-gradient(180deg, var(--fade0), var(--fade1) 38%); }
+/* ปุ่มบันทึกโปรไฟล์อยู่ท้ายหน้าตามปกติ (ไม่ลอย · Safari มือถือคำนวณตำแหน่งลอยเพี้ยน) */
+.cl-save { position: static; margin-top: 4px; }
 .cl-save .btn { width: 100%; }
 /* เมนูล่างซ่อนตอนเลื่อนลง → แถบปุ่มติดขอบล่างจอ ไม่ลอยค้างกลางอากาศ */
-.cl-save, .stepnav, .ig-bar { transition: bottom .25s ease; }
-body.nav-off .cl-save, body.nav-off .stepnav { bottom: calc(env(safe-area-inset-bottom) + 6px); }
+.stepnav, .ig-bar { transition: bottom .25s ease; }
+body.nav-off .stepnav { bottom: calc(env(safe-area-inset-bottom) + 6px); }
 body.nav-off .ig-bar { bottom: calc(env(safe-area-inset-bottom) + 8px); }
 .cl-link { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px; border: 1px solid var(--line2); border-radius: 12px; color: inherit; text-decoration: none; }
 .cl-link .muted { font-size: 12.5px; }

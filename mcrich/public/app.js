@@ -7065,7 +7065,8 @@ fetch('api/config').then((r) => r.json()).then((c) => { CFG = c; }).catch(() => 
     if (y < 60 || dy < -6) nav.classList.remove('hide');           // ใกล้บนสุด หรือเลื่อนขึ้น
     else if (dy > 8 && !document.activeElement?.matches('input,textarea,select')) nav.classList.add('hide'); // เลื่อนลง (ไม่ซ่อนตอนกำลังพิมพ์)
     if (Math.abs(dy) > 6) lastY = y;
+    document.body.classList.toggle('nav-off', nav.classList.contains('hide')); // แถบปุ่มล่าง (บันทึก/ถัดไป) เลื่อนลงชิดขอบจอตามเมนู
   };
   window.addEventListener('scroll', () => { if (!ticking) { ticking = true; requestAnimationFrame(run); } }, { passive: true });
-  window.addEventListener('hashchange', () => document.querySelector('nav.tab')?.classList.remove('hide'));
+  window.addEventListener('hashchange', () => { document.querySelector('nav.tab')?.classList.remove('hide'); document.body.classList.remove('nav-off'); });
 })();

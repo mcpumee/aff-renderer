@@ -1,0 +1,13 @@
+[
+ {"f":"river-amb","text":"Wide tropical river at dusk, gentle water lapping, distant insects and birds, soft wind","secs":20,"loop":true},
+ {"f":"wind-whoosh","text":"Strong gust of wind whooshing past, cloth flapping","secs":2},
+ {"f":"water-burst","text":"Massive water explosion as a giant creature bursts out of a river, heavy spray falling","secs":3},
+ {"f":"croc-roar","text":"Deep monstrous crocodile roar, guttural and powerful, cinematic","secs":2.5},
+ {"f":"jump-whoosh","text":"Fast cinematic whoosh of a body leaping through the air","secs":1.2},
+ {"f":"impact-hit","text":"Heavy cinematic punch impact with deep bass thump","secs":1.5},
+ {"f":"spear-clang","text":"Metal spear tip striking hard scales, sharp clang with ring","secs":1.5},
+ {"f":"underwater","text":"Muffled underwater struggle, bubbles rushing, low rumble","secs":3},
+ {"f":"surface-gasp","text":"Man bursting out of water with a sharp gasp, water splashing and dripping","secs":2},
+ {"f":"boom-riser","text":"Cinematic riser building tension then a deep boom hit","secs":3},
+ {"f":"drums","text":"Epic Thai traditional percussion and taiko drums, fast heroic action rhythm, no melody vocals","secs":20,"loop":true}
+]

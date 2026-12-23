@@ -839,11 +839,13 @@ async function vhPod() {
   box.innerHTML = `<b style="font-size:14px">${line}</b>
     ${run && p.upMin ? `<span style="font-size:13px">⏱️ เปิดมาแล้ว ${p.upMin >= 60 ? `${Math.floor(p.upMin / 60)} ชม. ${p.upMin % 60} นาที` : `${p.upMin} นาที`} · ประมาณ $${p.cost} (~${Math.round(p.cost * 35)} บาท) · $${p.rate}/ชม.</span>` : ''}
     ${p.info?.error ? `<span class="ig-warn" style="font-size:12px">${esc(p.info.error)}</span>` : ''}
+    ${p.noGpuSince ? `<span class="muted" style="font-size:12px">⏳ เครื่องเดิมไม่มี GPU ว่างตั้งแต่ ${new Date(p.noGpuSince).toLocaleTimeString('th-TH', { timeStyle: 'short' })}${p.autoNew ? ` · ครบ ${p.newAfter} นาทีสร้าง pod ใหม่ให้เอง` : ''}</span>` : ''}
     ${p.startHold ? `<span class="muted" style="font-size:12px">พักการเปิดเองถึง ${new Date(p.startHold).toLocaleTimeString('th-TH', { timeStyle: 'short' })}</span>` : ''}
-    ${p.hasKey && p.pod ? `<div style="display:flex;gap:6px;flex-wrap:wrap">${run || p.gate ? '<button type="button" class="btn ghost sm" id="vhoff">🔴 ปิด pod</button>' : '<button type="button" class="btn sm" id="vhon">🟢 เปิด pod</button>'}<button type="button" class="btn ghost sm" id="vhref">🔄</button></div>` : ''}`;
+    ${p.hasKey && p.pod ? `<div style="display:flex;gap:6px;flex-wrap:wrap">${run || p.gate ? '<button type="button" class="btn ghost sm" id="vhoff">🔴 ปิด pod</button>' : '<button type="button" class="btn sm" id="vhon">🟢 เปิด pod</button>'}${!run && !p.gate && p.canNew ? '<button type="button" class="btn ghost sm" id="vhnew">🆕 สร้าง pod ใหม่</button>' : ''}<button type="button" class="btn ghost sm" id="vhref">🔄</button></div>` : ''}`;
   const on = $('#vhon'), off = $('#vhoff'), ref = $('#vhref');
   if (ref) ref.onclick = () => vhPod();
-  if (on) on.onclick = async () => { on.disabled = true; try { const r = await api('api/comfy/pod/start', { method: 'POST' }); toast(r.already ? 'pod เปิดอยู่แล้ว' : 'สั่งเปิด pod แล้ว · ตั้งค่า ~5–10 นาที แล้วระบบส่งงานที่รอเอง'); } catch (x) { toast(x.message); } vhPod(); };
+  if (on) on.onclick = async () => { on.disabled = true; try { const r = await api('api/comfy/pod/start', { method: 'POST' }); toast(r.already ? 'pod เปิดอยู่แล้ว' : 'สั่งเปิด pod แล้ว · ตั้งค่า ~5–10 นาที แล้วระบบส่งงานที่รอเอง'); } catch (x) { toast(/GPU ว่าง/.test(x.message) && p.canNew ? `${x.message} · กด 🆕 สร้าง pod ใหม่ได้` : x.message); } vhPod(); };
+  const nw = $('#vhnew'); if (nw) nw.onclick = async () => { if (!confirm('สร้าง pod ใหม่? (template + Global volume เดิม · การ์ด ~$1.1–1.4/ชม. เริ่มเสียเงินทันที · pod เดิมไม่ลบ)')) return; nw.disabled = true; try { const r = await api('api/comfy/pod/new', { method: 'POST' }); toast(`สร้าง pod ใหม่ ${r.id} (${r.gpu}${r.cost ? ` $${r.cost}/ชม.` : ''}) · รอตั้งค่า ~10 นาที`); } catch (x) { toast(x.message); } vhPod(); };
   if (off) off.onclick = async () => { if (!confirm('ปิด pod ตอนนี้? งานที่กำลังทำบน pod จะหยุด (งานที่ยังรอคิวไม่หาย)')) return; off.disabled = true; try { await api('api/comfy/pod/stop', { method: 'POST' }); toast('สั่งปิด pod แล้ว'); } catch (x) { toast(x.message); } vhPod(); };
   clearTimeout(vhPod.t); vhPod.t = setTimeout(() => { if (document.body.contains(box)) vhPod(); }, p.gate || run ? 30000 : 120000);
 }
@@ -864,6 +866,7 @@ async function videoHub() {
       <span id="vhst" class="muted" style="font-size:13px"></span>
       <div id="vhpodbox" class="card" style="gap:6px;background:var(--bg2,rgba(127,127,127,.08))"><span class="muted" style="font-size:13px">กำลังเช็กสถานะ pod…</span></div>
       <label class="lp-chk" style="font-size:14px"><input type="checkbox" id="vhstart" ${c.autoStart ? 'checked' : ''} ${c.hasRunpodKey ? '' : 'disabled'}> ▶️ เปิด pod เองเมื่อมีงานรอ (สั่งจากมือถือได้ทุกที่)</label>
+      <label class="lp-chk" style="font-size:14px"><input type="checkbox" id="vhnewauto" ${c.autoNew !== false ? 'checked' : ''} ${c.hasRunpodKey ? '' : 'disabled'}> 🆕 เครื่องเดิมไม่ว่างเกิน 10 นาที → สร้าง pod ใหม่เอง (Global volume เดิม)</label>
       <label class="f" for="vhdelay" style="font-size:13px">รอรวมงานก่อนเปิด<select id="vhdelay" ${c.hasRunpodKey ? '' : 'disabled'}>${[[0, 'เปิดทันที'], [30, '30 นาที'], [60, '1 ชม.'], [120, '2 ชม.'], [240, '4 ชม.']].map(([v, t]) => `<option value="${v}" ${Number(c.startDelay || 0) === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
       <label class="lp-chk" style="font-size:14px"><input type="checkbox" id="vhauto" ${c.autoStop ? 'checked' : ''} ${c.hasRunpodKey ? '' : 'disabled'}> ⏹️ ปิด pod อัตโนมัติเมื่อคิวหมด (ว่าง ${c.idleMin || 15} นาที)</label>
       ${c.hasRunpodKey ? (c.stopped ? `<span class="muted" style="font-size:12px">ปิดอัตโนมัติล่าสุด: ${esc(c.stopped.pod)} · ${new Date(c.stopped.at).toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' })}</span>` : '') : '<span class="muted" style="font-size:12px">ต้องใส่ Runpod API key ก่อน: สั่ง <code>cd /docker/aff-renderer && SET_MCRICH_RUNPOD=1 bash install.sh</code> แล้ววางคีย์เอง (ไม่แสดงบนจอ)</span>'}
@@ -871,6 +874,7 @@ async function videoHub() {
   </main>${nav('profile')}`;
   $('#vhauto').onchange = async (e) => { try { await api('api/comfy/config', { method: 'PUT', body: { autoStop: e.target.checked } }); toast(e.target.checked ? 'เปิดปิด pod อัตโนมัติแล้ว' : 'ปิดตัวเลือกแล้ว'); } catch (x) { toast(x.message); } };
   $('#vhstart').onchange = async (e) => { try { await api('api/comfy/config', { method: 'PUT', body: { autoStart: e.target.checked } }); if (e.target.checked) $('#vhauto').checked = true; toast(e.target.checked ? 'เปิด pod เองเมื่อมีงานรอ + ปิดเองเมื่อคิวหมด แล้ว' : 'ปิดการเปิด pod เองแล้ว'); } catch (x) { toast(x.message); } };
+  $('#vhnewauto').onchange = async (e) => { try { await api('api/comfy/config', { method: 'PUT', body: { autoNew: e.target.checked } }); toast('บันทึกแล้ว'); } catch (x) { toast(x.message); } };
   $('#vhdelay').onchange = async (e) => { try { await api('api/comfy/config', { method: 'PUT', body: { startDelay: Number(e.target.value) } }); toast('บันทึกแล้ว'); } catch (x) { toast(x.message); } };
   vhPod();
   $('#vhrun').onclick = async (e) => {

@@ -173,7 +173,8 @@ export async function podInfo(pod, key, f = fetch) {
 }
 // 🆕 สร้าง pod ใหม่ (template + Global volume + ดิสก์ เดียวกับ pod เดิม) · รหัส ComfyUI = COMFYUI_PASSWORD ของ Mc Rich เอง (ไม่ผ่านแชท)
 //   Runpod v2 สร้างได้ทีละการ์ด ไม่มีสำรองในตัว → ไล่การ์ดตามลำดับเอง · คืน { ok, id, cost, gpu } หรือ { ok:false, error, stop }
-export const POD_GPUS = ['NVIDIA RTX PRO 6000 Blackwell Server Edition MIG 2g.48gb', 'NVIDIA L40S', 'NVIDIA RTX 6000 Ada Generation'];
+// สเปคเดียวกันหรือสูงกว่า (VRAM ≥48GB · พอสำหรับลิปซิงก์/ภาพ/HD): การ์ดเดิม → 48GB ราคาใกล้กัน → PRO 6000 เต็มใบ 96GB (แพงกว่า ~$2.7/ชม. แต่เร็วกว่า)
+export const POD_GPUS = ['NVIDIA RTX PRO 6000 Blackwell Server Edition MIG 2g.48gb', 'NVIDIA L40S', 'NVIDIA RTX 6000 Ada Generation', 'NVIDIA RTX PRO 6000 Blackwell Server Edition'];
 export async function createPod(spec, gpus, env, key, f = fetch) {
   let last = '';
   for (const id of [...new Set(gpus.filter(Boolean))]) {
@@ -1038,7 +1039,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
     if (r.ok) { n.gate = { at: Date.now(), pod, why }; n.startAt = Date.now(); delete n.stopped; delete n.noGpuSince; writeJ(CFG, n); log('comfy autostart', `${pod} · ${why}`); }
     return r;
   }
-  const NEW_AFTER = Number(process.env.MCRICH_POD_NEW_AFTER) || 10;
+  const NEW_AFTER = Number(process.env.MCRICH_POD_NEW_AFTER) || 5; // เครื่องเดิมไม่ว่าง → รอ 5 นาทีลองเปิดเดิมอีกครั้ง → ยังไม่ได้ = หา GPU ใหม่
   const keepSpec = (info) => { if (!info?.spec) return; const n = cfg(); if (JSON.stringify(n.podSpec) !== JSON.stringify(info.spec)) { n.podSpec = info.spec; writeJ(CFG, n); } };
   async function doCreate(why) {
     const c = cfg(); const key = process.env.RUNPOD_API_KEY; const old = podOf(c);
@@ -1069,10 +1070,10 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
     const info = await podInfo(pod, key); if (info.error || ['RUNNING', 'STARTING', 'PROVISIONING'].includes(info.status)) return; // ผู้ใช้เปิดเองอยู่/เช็กไม่ได้
     const r = await doStart(c, `มีงานรอ ${wait.length} งาน`);
     if (r.ok) tell(wait.map((j) => j.uid), `▶️ เปิด pod ${pod} ให้แล้ว (มีงานรอ ${wait.length} งาน) · รอตั้งค่า ~5–10 นาที แล้วระบบส่งงานเอง · คิวหมดจะปิดให้เอง`);
-    else if (r.noGpu && c.autoNew !== false) { // เครื่องเดิมไม่มี GPU ว่าง: ลองเปิดเดิมทุก 5 นาที · ครบ NEW_AFTER นาที → สร้าง pod ใหม่
-      const n = cfg(); n.noGpuSince = n.noGpuSince || now; n.startHold = now + 5 * 60000; writeJ(CFG, n);
-      if (!c.noGpuSince) tell(wait.map((j) => j.uid), `⏳ เครื่องของ pod ${pod} ไม่มี GPU ว่าง · ลองใหม่ ถ้ายังไม่ว่างใน ${NEW_AFTER} นาทีจะสร้าง pod ใหม่ให้เอง (Global volume เดิม)`);
-      if (now - n.noGpuSince >= NEW_AFTER * 60000) {
+    else if (r.noGpu && c.autoNew !== false) { // เครื่องเดิมไม่มี GPU ว่าง: รอ NEW_AFTER นาทีแล้วลองเปิดเดิมอีกครั้ง · ยังไม่ได้ → สร้าง pod ใหม่ (สเปคเดียวกันหรือสูงกว่า)
+      const n = cfg(); n.noGpuSince = n.noGpuSince || now; n.startHold = now + NEW_AFTER * 60000 - 30000; writeJ(CFG, n);
+      if (!c.noGpuSince) tell(wait.map((j) => j.uid), `⏳ เครื่องของ pod ${pod} ไม่มี GPU ว่าง · รอ ${NEW_AFTER} นาทีแล้วลองอีกครั้ง ถ้ายังไม่ว่างจะหา GPU ใหม่ (สเปคเดียวกันหรือสูงกว่า · Global volume เดิม)`);
+      if (now - n.noGpuSince >= NEW_AFTER * 60000 - 60000) {
         const x = await doCreate(`เครื่องเดิมไม่ว่าง ${NEW_AFTER} นาที · งานรอ ${wait.length}`);
         if (x.ok) tell(wait.map((j) => j.uid), `🆕 สร้าง pod ใหม่ ${x.id} ให้แล้ว (${gpuShort(x.gpu)}${x.cost ? ` $${x.cost}/ชม.` : ''}) · รอตั้งค่า ~10 นาที แล้วระบบส่งงานเอง · pod เดิมไม่ได้ลบ`);
         else { const m = cfg(); m.startHold = now + (x.stop ? 6 * 3600e3 : 30 * 60000); writeJ(CFG, m); tell(wait.map((j) => j.uid), `❌ สร้าง pod ใหม่ไม่ได้: ${x.error}${x.stop ? '' : ' · จะลองใหม่ใน 30 นาที'}`); }

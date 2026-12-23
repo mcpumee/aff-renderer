@@ -771,7 +771,7 @@ main:has(> .ps-nav) h2 { font-size: 16px; }
 .cl-sec h3 { margin: 0; font-size: 15px; }
 .cl-sec > .muted { font-size: 12.5px; margin-top: -4px; }
 /* ปุ่มบันทึกโปรไฟล์อยู่ท้ายหน้าตามปกติ (ไม่ลอย · Safari มือถือคำนวณตำแหน่งลอยเพี้ยน) */
-.cl-save { position: static; margin-top: 4px; }
+.cl-save { position: static; margin: 4px 0 calc(var(--nav-h) + 40px); }
 .cl-save .btn { width: 100%; }
 /* เมนูล่างซ่อนตอนเลื่อนลง → แถบปุ่มติดขอบล่างจอ ไม่ลอยค้างกลางอากาศ */
 .stepnav, .ig-bar { transition: bottom .25s ease; }

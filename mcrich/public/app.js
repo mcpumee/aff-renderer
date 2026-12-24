@@ -3904,7 +3904,7 @@ let CL_KIND = 'all', CL_SP = '', CL_Q = '';
 // 📚 หมวดในคลังตัวละคร: ตั้งเองในโปรไฟล์ (group) · ว่าง = ระบบจัดให้ (วรรณคดีไทย / เทพเจ้า ตามรายชื่อที่สร้างไว้ · สัตว์ · ทั่วไป)
 const CL_LIT = new Set(['aphai', 'phisuea', 'ngueak', 'sudsakorn', 'nilmangkorn', 'lawaeng', 'sinsamut', 'rama', 'lak', 'sida', 'thotsakan', 'hanuman', 'benyakai', 'suphanmatcha', 'inthorachit', 'chalawan', 'kraithong', 'wimala', 'khunphaen', 'wanthong']);
 const CL_GOD = new Set(['zeus', 'poseidon', 'ares', 'athena', 'aphrodite', 'shiva', 'vishnu', 'indra', 'lakshmi', 'durga']);
-const CL_ICON = { 'วรรณคดีไทย': '📜', 'เทพเจ้า': '✨', 'สัตว์': '🐾', 'ทั่วไป': '🧑', 'อาชีพ': '💼' };
+const CL_ICON = { 'วรรณคดีไทย': '📜', 'เทพเจ้า': '✨', 'สัตว์': '🐾', 'ทั่วไป': '🧑', 'อาชีพ': '💼', 'นักเรียน': '🎒' };
 const clAutoGroup = (c) => (c.profile?.kind === 'animal' ? 'สัตว์' : CL_LIT.has(c.slug) ? 'วรรณคดีไทย' : CL_GOD.has(c.slug) ? 'เทพเจ้า' : 'ทั่วไป');
 const clGroup = (c) => String(c.profile?.group || '').trim() || clAutoGroup(c);
 // โฟลเดอร์สัตว์ตามชนิด (profile.species): หมา / แมว / อื่นๆ ตามที่ตั้ง

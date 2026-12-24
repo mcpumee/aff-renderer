@@ -188,6 +188,17 @@ export async function setPodStopAt(pod, key, at, f = fetch) {
   try { const r = await f(`https://api.runpod.io/v2/pods/${String(pod).replace(/[^a-z0-9]/gi, '')}`, { method: 'PATCH', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ stopAt: new Date(at).toISOString() }), signal: AbortSignal.timeout(20000) }); return r.ok; } catch { return false; }
 }
 // 💰 ประมาณเวลา pod ของงานในคิว (นาที) จากเวลาที่วัดจริง: ภาพ ~1 · ลิปซิงก์ 3–9/ท่อน · HD ~43 วิต่อวิดีโอ 1 วิ · แทนคน/เต้น ~8 · Wan ~5 · ตั้งค่า pod ~12
+// 💳 ยอดเงินในบัญชี Runpod (REST v2 GET /billing/balance · ต้องมีสิทธิ์ billing:read) · สำรอง GraphQL myself.clientBalance
+export async function runpodBalance(key, f = fetch) {
+  let denied = false;
+  try { const r = await f('https://api.runpod.io/v2/billing/balance', { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(15000) });
+    if (r.ok) { const j = await r.json(); const usd = Number(j.balanceAmount ?? j.balance); if (Number.isFinite(usd)) return { usd, mode: j.billingMode || '' }; }
+    else if (r.status === 401 || r.status === 403) denied = true; } catch {}
+  try { const r = await f('https://api.runpod.io/graphql', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` }, body: JSON.stringify({ query: '{ myself { clientBalance } }' }), signal: AbortSignal.timeout(15000) });
+    const j = await r.json().catch(() => ({})); const usd = Number(j?.data?.myself?.clientBalance); if (r.ok && !j.errors && Number.isFinite(usd)) return { usd, mode: '' };
+    if (r.status === 401 || r.status === 403 || /permission|unauthori|forbidden/i.test(JSON.stringify(j.errors || ''))) denied = true; } catch {}
+  return { error: denied ? 'คีย์ Runpod ยังไม่มีสิทธิ์ดูยอดเงิน (Billing: Read)' : 'ดึงยอดเงิน Runpod ไม่ได้', denied };
+}
 export const POD_SETUP_MIN = 12;
 export function jobMin(j, hdRate = 43) {
   const t = `${j?.wf || ''} ${j?.wfName || ''}`;
@@ -1129,6 +1140,8 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
     tell([...wait.map((j) => j.uid), ...fs.readdirSync(JOBS).filter((f) => f.endsWith('.json')).map((f) => readJ(path.join(JOBS, f))?.uid)], `💰 ครบงบรอบนี้ ${R.capThb} บาท · ${ok ? 'ปิด pod ให้แล้ว' : '⚠️ ปิด pod ไม่สำเร็จ ปิดเองที่หน้า Runpod'}${wait.length ? ` · งานที่ยังไม่เริ่ม ${wait.length} งาน พักไว้ (กด ▶️ ส่งต่อรอบหน้า)` : ''}`);
   }
   setInterval(() => { budgetTick().catch((e) => log('comfy budget', String(e.message).slice(0, 120))); }, Number(process.env.MCRICH_BUDGET_TICK_MS) || 60000).unref?.();
+  let balC = { at: 0, v: null };
+  const balance = async (key) => { if (!key) return null; if (Date.now() - balC.at < 5 * 60000 && balC.v) return balC.v; const v = await runpodBalance(key); balC = { at: Date.now(), v }; return v; };
   // 🟢🔴 ปุ่มเปิด/ปิด pod + สถานะ (เปิดมากี่นาที ประมาณค่าใช้จ่าย)
   app.get('/api/comfy/pod', auth, admin(async (_req, res) => {
     const c = cfg(); const key = process.env.RUNPOD_API_KEY; const pod = podOf(c);
@@ -1136,7 +1149,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
     const info = key && pod ? await podInfo(pod, key) : null;
     keepSpec(info); const hasSpec = !!(cfg().podSpec || info?.spec);
     const rate = info?.costPerHr || podRate(); const run = info?.status === 'RUNNING' && info.startedAt ? Math.max(0, Date.now() - info.startedAt) : 0;
-    const rnd = c.round || null; res.json({ est: podEstimate(waitingJobs(), rate, hdRate()), round: rnd, pendingStart: c.pendingStart || null, pod, hasKey: !!key, online, ready: online && !c.gate, gate: c.gate || null, info, rate, upMin: Math.round(run / 60000), cost: Math.round((run / 3600e3) * rate * 100) / 100, waiting: waitingJobs().length, autoStart: !!c.autoStart, autoStop: !!c.autoStop, startDelay: c.startDelay || 0, startHold: c.startHold && c.startHold > Date.now() ? c.startHold : null, bootMax: BOOT_MAX, autoNew: c.autoNew !== false, newAfter: NEW_AFTER, noGpuSince: c.noGpuSince || null, canNew: hasSpec && !!key && !!process.env.COMFYUI_PASSWORD, prevPods: c.prevPods || [] });
+    const rnd = c.round || null; const bal = await balance(key); res.json({ balance: bal, est: podEstimate(waitingJobs(), rate, hdRate()), round: rnd, pendingStart: c.pendingStart || null, pod, hasKey: !!key, online, ready: online && !c.gate, gate: c.gate || null, info, rate, upMin: Math.round(run / 60000), cost: Math.round((run / 3600e3) * rate * 100) / 100, waiting: waitingJobs().length, autoStart: !!c.autoStart, autoStop: !!c.autoStop, startDelay: c.startDelay || 0, startHold: c.startHold && c.startHold > Date.now() ? c.startHold : null, bootMax: BOOT_MAX, autoNew: c.autoNew !== false, newAfter: NEW_AFTER, noGpuSince: c.noGpuSince || null, canNew: hasSpec && !!key && !!process.env.COMFYUI_PASSWORD, prevPods: c.prevPods || [] });
   }));
   app.post('/api/comfy/pod/start', auth, admin(async (_req, res) => {
     const c = cfg(); const pod = podOf(c);

@@ -89,7 +89,7 @@ export function registerDrama(app, { q, auth, wrap, log, DATA_DIR, drive }) {
   const meta = (uid, slug) => readJ(path.join(cDir(uid, slug), 'meta.json'), null) || { slug, name: '', poses: [] };
   const saveMeta = (uid, m) => writeJ(path.join(cDir(uid, m.slug), 'meta.json'), m);
   // โปรไฟล์ตัวละคร (ใช้ร่วมทุกเรื่อง): ชุดประจำตัวแบบล็อก (ไทย + อังกฤษสำหรับพรอมต์) · ของติดตัว (slug ในคลังสินค้า) · นิสัย · วิธีพูด · เป้าหมาย
-  const PF_TXT = { outfit: 200, outfitEn: 300, traits: 300, speech: 200, goal: 200, species: 60, breed: 60, age: 30 };
+  const PF_TXT = { outfit: 200, outfitEn: 300, traits: 300, speech: 200, goal: 200, species: 60, breed: 60, age: 30, group: 40 }; // group = หมวดในคลังตัวละคร (ว่าง = ระบบจัดเอง)
   const profileOf = (m) => { const p = m.profile || {}; const o = {}; for (const k of Object.keys(PF_TXT)) o[k] = String(p[k] || ''); o.props = Array.isArray(p.props) ? p.props : []; o.voiceId = /^[\w-]{6,60}$/.test(p.voiceId || '') ? p.voiceId : ''; o.voiceName = String(p.voiceName || '').slice(0, 80); o.wardrobe = (Array.isArray(p.wardrobe) ? p.wardrobe : []).filter((w) => w && w.id && w.en).slice(0, 40); o.kind = p.kind === 'animal' ? 'animal' : 'person'; return o; };
   const charList = (uid) => (fs.existsSync(uDir(uid)) ? fs.readdirSync(uDir(uid)) : []).filter((s) => toSlug(s) === s).map((s) => meta(uid, s)).filter((m) => m.poses.length || m.name || m.profile);
   const charView = (m) => { const names = poseNames(m.slug, m.poses); return { slug: m.slug, name: m.name || '', profile: profileOf(m), main: m.poses.some((p) => p.id === m.main) ? m.main : '', poses: m.poses.map((p) => ({ ...p, file: names[p.id], url: `api/drama/chars/${m.slug}/${p.id}?v=${p.at}` })) }; };

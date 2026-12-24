@@ -3877,7 +3877,13 @@ async function locAngView() {
     for (const m of todo) { b.textContent = `กำลังสั่ง ${m.name || m.slug}…`; try { n += await locAngQueue(m); } catch (er) { errs.push(`${m.slug}: ${er.message}`); } }
     toast(`สั่งมุมฉากแล้ว ${n} ภาพ${errs.length ? ` · ไม่สำเร็จ ${errs.length}: ${errs[0]}` : ''} · เปิด pod แล้วงานจะรันเอง`); locAngView(); };
 }
-let CL_KIND = 'all', CL_SP = '';
+let CL_KIND = 'all', CL_SP = '', CL_Q = '';
+// 📚 หมวดในคลังตัวละคร: ตั้งเองในโปรไฟล์ (group) · ว่าง = ระบบจัดให้ (วรรณคดีไทย / เทพเจ้า ตามรายชื่อที่สร้างไว้ · สัตว์ · ทั่วไป)
+const CL_LIT = new Set(['aphai', 'phisuea', 'ngueak', 'sudsakorn', 'nilmangkorn', 'lawaeng', 'sinsamut', 'rama', 'lak', 'sida', 'thotsakan', 'hanuman', 'benyakai', 'suphanmatcha', 'inthorachit', 'chalawan', 'kraithong', 'wimala', 'khunphaen', 'wanthong']);
+const CL_GOD = new Set(['zeus', 'poseidon', 'ares', 'athena', 'aphrodite', 'shiva', 'vishnu', 'indra', 'lakshmi', 'durga']);
+const CL_ICON = { 'วรรณคดีไทย': '📜', 'เทพเจ้า': '✨', 'สัตว์': '🐾', 'ทั่วไป': '🧑' };
+const clAutoGroup = (c) => (c.profile?.kind === 'animal' ? 'สัตว์' : CL_LIT.has(c.slug) ? 'วรรณคดีไทย' : CL_GOD.has(c.slug) ? 'เทพเจ้า' : 'ทั่วไป');
+const clGroup = (c) => String(c.profile?.group || '').trim() || clAutoGroup(c);
 // โฟลเดอร์สัตว์ตามชนิด (profile.species): หมา / แมว / อื่นๆ ตามที่ตั้ง
 const clSpecies = (c) => String(c.profile?.species || '').trim() || 'อื่นๆ';
 async function charLibView(q) {
@@ -3887,23 +3893,36 @@ async function charLibView(q) {
   if (slug) return clProfile(slug);
   const ALL = Object.values(DM.chars || {}).sort((a, b) => (a.name || a.slug).localeCompare(b.name || b.slug, 'th'));
   const isA = (c) => c.profile?.kind === 'animal'; const nA = ALL.filter(isA).length;
-  const SP = [...new Set(ALL.filter(isA).map(clSpecies))].sort((a, b) => ALL.filter((c) => isA(c) && clSpecies(c) === b).length - ALL.filter((c) => isA(c) && clSpecies(c) === a).length);
-  if (CL_KIND !== 'animal' || !SP.includes(CL_SP)) CL_SP = '';
-  const L = ALL.filter((c) => (CL_KIND === 'animal' ? isA(c) && (!CL_SP || clSpecies(c) === CL_SP) : CL_KIND === 'person' ? !isA(c) : true));
+  const cnt = {}; for (const c of ALL) cnt[clGroup(c)] = (cnt[clGroup(c)] || 0) + 1;
+  const ORDER = ['วรรณคดีไทย', 'เทพเจ้า', 'ทั่วไป', 'สัตว์']; const GR = [...ORDER.filter((g) => cnt[g]), ...Object.keys(cnt).filter((g) => !ORDER.includes(g)).sort((a, b) => a.localeCompare(b, 'th'))];
+  if (CL_KIND !== 'all' && !cnt[CL_KIND]) CL_KIND = 'all';
+  const inG = ALL.filter((c) => CL_KIND === 'all' || clGroup(c) === CL_KIND);
+  const SP = [...new Set(inG.filter(isA).map(clSpecies))].sort((a, b) => inG.filter((c) => isA(c) && clSpecies(c) === b).length - inG.filter((c) => isA(c) && clSpecies(c) === a).length);
+  if (CL_KIND !== 'สัตว์' || !SP.includes(CL_SP)) CL_SP = '';
+  const qq = CL_Q.trim().toLowerCase();
+  const L = (qq ? ALL : inG).filter((c) => (!CL_SP || clSpecies(c) === CL_SP) && (!qq || `${c.name || ''} ${c.slug} ${c.profile?.species || ''} ${clGroup(c)}`.toLowerCase().includes(qq)));
   $('main').innerHTML = `${PS_TABS('char')}
     <div class="cl-head"><div><h2>คลังตัวละคร</h2><span class="muted">${ALL.length} ตัว · คน ${ALL.length - nA} · 🐾 สัตว์ ${nA} · ใช้ร่วมทุกเรื่อง</span></div><a class="btn ghost sm" href="#avatars?from=prompts" id="clai">สร้างภาพด้วย AI</a></div>
-    <div class="chips" role="group" aria-label="ประเภท">${[['all', 'ทั้งหมด'], ['person', '🧑 คน'], ['animal', '🐾 สัตว์']].map(([k, t]) => `<button type="button" class="chip" data-clk="${k}" aria-pressed="${CL_KIND === k}">${t}</button>`).join('')}</div>
-    ${CL_KIND === 'animal' && SP.length > 1 ? `<div class="chips" role="group" aria-label="ชนิดสัตว์">${[['', `ทุกชนิด (${nA})`], ...SP.map((x) => [x, `📁 ${x} (${ALL.filter((c) => isA(c) && clSpecies(c) === x).length})`])].map(([k, t]) => `<button type="button" class="chip" data-clsp="${esc(k)}" aria-pressed="${CL_SP === k}">${esc(t)}</button>`).join('')}</div>` : ''}
-    ${L.length ? `<div class="cl-grid">${L.map((c) => { const m = clMain(c), f = clFilled(c.profile);
-      return `<a class="cl-card" href="#prompts?tab=char&c=${encodeURIComponent(c.slug)}">${m ? `<img src="${m.url}" alt="" loading="lazy">` : '<span class="cl-noimg" aria-hidden="true">?</span>'}
-        <span class="cl-meta"><b>${isA(c) ? '🐾 ' : ''}${esc(c.name || c.slug)}</b><span class="muted">${esc(c.slug)} · ${c.poses.length} ภาพ</span>
+    <label class="f" for="clq" style="margin:0"><span class="sr-only">ค้นหาตัวละคร</span><input id="clq" type="search" value="${esc(CL_Q)}" placeholder="🔎 ค้นหาชื่อ ไทย/อังกฤษ" autocomplete="off"></label>
+    <div class="chips" role="group" aria-label="หมวด">${[['all', `ทั้งหมด (${ALL.length})`], ...GR.map((g) => [g, `${CL_ICON[g] || '📁'} ${g} (${cnt[g]})`])].map(([k, t]) => `<button type="button" class="chip" data-clk="${esc(k)}" aria-pressed="${!qq && CL_KIND === k}">${esc(t)}</button>`).join('')}</div>
+    <span class="muted" id="clqn" style="font-size:13px"${qq ? '' : ' hidden'}>ผลค้นหา "${esc(CL_Q)}" ทุกหมวด: ${L.length} ตัว</span>
+    ${!qq && CL_KIND === 'สัตว์' && SP.length > 1 ? `<div class="chips" role="group" aria-label="ชนิดสัตว์">${[['', `ทุกชนิด (${nA})`], ...SP.map((x) => [x, `📁 ${x} (${ALL.filter((c) => isA(c) && clSpecies(c) === x).length})`])].map(([k, t]) => `<button type="button" class="chip" data-clsp="${esc(k)}" aria-pressed="${CL_SP === k}">${esc(t)}</button>`).join('')}</div>` : ''}
+    ${ALL.length ? `<div class="cl-grid">${ALL.map((c) => { const m = clMain(c), f = clFilled(c.profile);
+      return `<a class="cl-card" href="#prompts?tab=char&c=${encodeURIComponent(c.slug)}" data-clq="${esc(`${c.name || ''} ${c.slug} ${c.profile?.species || ''} ${clGroup(c)}`.toLowerCase())}"${L.includes(c) ? '' : ' hidden'}>${m ? `<img src="${m.url}" alt="" loading="lazy">` : '<span class="cl-noimg" aria-hidden="true">?</span>'}
+        <span class="cl-meta"><b>${isA(c) ? '🐾 ' : ''}${esc(c.name || c.slug)}</b><span class="muted">${esc(c.slug)} · ${c.poses.length} ภาพ${CL_KIND === 'all' || qq ? ` · ${CL_ICON[clGroup(c)] || '📁'} ${esc(clGroup(c))}` : ''}</span>
         <span class="cl-dots" aria-label="โปรไฟล์: ชุด ${f.outfit ? 'มี' : 'ยังไม่มี'} ของติดตัว ${f.props ? 'มี' : 'ยังไม่มี'} นิสัย ${f.persona ? 'มี' : 'ยังไม่มี'}"><i class="${f.outfit ? 'on' : ''}">ชุด</i><i class="${f.props ? 'on' : ''}">ของ</i><i class="${f.persona ? 'on' : ''}">นิสัย</i></span></span></a>`; }).join('')}</div>`
       : '<div class="soon card"><h2>ยังไม่มีตัวละครในคลัง</h2><p class="muted">เพิ่มตัวละครด้านล่าง หรือตั้งชื่ออังกฤษให้ตัวละครในบทละคร แล้วเพิ่มท่า</p></div>'}
     <details class="card"><summary><b>เพิ่มตัวละครใหม่</b></summary>
       <div class="grid2"><label class="f">ชื่อ<input id="clnm" type="text" maxlength="40" placeholder="เช่น คำรณ"></label>
       <label class="f">ชื่ออังกฤษ (ชื่อไฟล์)<input id="clsl" type="text" maxlength="20" placeholder="เช่น kamron" autocapitalize="off" autocomplete="off" spellcheck="false"></label></div>
       <button type="button" class="btn" id="cladd">เพิ่มตัวละคร</button></details>`;
-  app.querySelectorAll('[data-clk]').forEach((b) => b.onclick = () => { CL_KIND = b.dataset.clk; charLibView(q); });
+  app.querySelectorAll('[data-clk]').forEach((b) => b.onclick = () => { CL_KIND = b.dataset.clk; CL_Q = ''; charLibView(q); });
+  // 🔎 ค้นหา: กรองการ์ดในหน้าเลย (ไม่โหลดใหม่) · มีคำค้น = ค้นทุกหมวด · ลบคำค้น = กลับหมวดเดิม
+  const qi = $('#clq'); if (qi) qi.oninput = () => { CL_Q = qi.value; const w = CL_Q.trim().toLowerCase(); let n = 0;
+    app.querySelectorAll('.cl-card').forEach((a) => { const c = DM.chars?.[decodeURIComponent((a.getAttribute('href') || '').split('c=')[1] || '')];
+      const ok = w ? (a.dataset.clq || '').includes(w) : !!c && (CL_KIND === 'all' || clGroup(c) === CL_KIND) && (!CL_SP || clSpecies(c) === CL_SP); a.hidden = !ok; if (ok) n++; });
+    const lab = $('#clqn'); if (lab) { lab.hidden = !w; lab.textContent = `ผลค้นหา "${CL_Q}" ทุกหมวด: ${n} ตัว`; }
+    app.querySelectorAll('[data-clk]').forEach((b) => b.setAttribute('aria-pressed', String(!w && CL_KIND === b.dataset.clk))); };
   app.querySelectorAll('[data-clsp]').forEach((b) => b.onclick = () => { CL_SP = b.dataset.clsp; charLibView(q); });
   $('#cladd').onclick = async () => { const sl = dmSlug($('#clsl').value), nm = $('#clnm').value.trim(); if (!sl) return toast('ใส่ชื่ออังกฤษ (a-z, 0-9) ก่อน'); if (DM.chars?.[sl]) return go(`prompts?tab=char&c=${sl}`);
     try { const r = await api(`api/drama/chars/${sl}/profile`, { method: 'PUT', body: { name: nm || sl } }); DM.chars[sl] = r.char; go(`prompts?tab=char&c=${sl}`); } catch (e) { toast(e.message); } };
@@ -3922,6 +3941,9 @@ function clProfile(slug) {
         <div class="chips" role="group" aria-label="ประเภทตัวละคร"><button type="button" class="chip" data-cfk="person" aria-pressed="${pf.kind !== 'animal'}">🧑 คน</button><button type="button" class="chip" data-cfk="animal" aria-pressed="${pf.kind === 'animal'}">🐾 สัตว์ (ไม่พูด)</button></div>
         ${pf.kind === 'animal' ? `<div class="grid2"><label class="f">ชนิด<input id="cfspc" type="text" maxlength="60" value="${esc(pf.species || '')}" placeholder="เช่น สุนัข แมว ช้าง"></label><label class="f">สายพันธุ์<input id="cfbrd" type="text" maxlength="60" value="${esc(pf.breed || '')}" placeholder="เช่น ไทยหลังอาน"></label></div>
         <label class="f">ช่วงอายุ<input id="cfage" type="text" maxlength="30" value="${esc(pf.age || '')}" placeholder="เช่น ลูก / โต / แก่"></label><span class="muted">สัตว์ใช้ภาพอ้างอิงวาดภาพช็อต ไม่ทำคลิปพูด</span>` : ''}</section>
+      <section class="card cl-sec"><h3>หมวดในคลัง</h3><span class="muted">ว่างไว้ = ระบบจัดเอง (ตอนนี้: ${esc(clAutoGroup({ slug, profile: pf }))}) · พิมพ์ชื่อหมวดใหม่ได้ เช่น ชื่อเรื่องละคร</span>
+        <div class="chips" role="group" aria-label="เลือกหมวด">${[...new Set(['วรรณคดีไทย', 'เทพเจ้า', 'ทั่วไป', ...Object.values(DM.chars || {}).map((x) => String(x.profile?.group || '').trim()).filter(Boolean)])].map((g) => `<button type="button" class="chip" data-cfg="${esc(g)}" aria-pressed="${(pf.group || '') === g}">${CL_ICON[g] || '📁'} ${esc(g)}</button>`).join('')}<button type="button" class="chip" data-cfg="" aria-pressed="${!pf.group}">อัตโนมัติ</button></div>
+        <label class="f">หรือพิมพ์หมวดเอง<input id="cfgrp" type="text" maxlength="40" value="${esc(pf.group || '')}" placeholder="เช่น Gen X or Z"></label></section>
       <section class="card cl-sec"><h3>ชุดประจำตัว</h3><span class="muted">ล็อกไว้ ระบบแนบประโยคนี้ในทุกพรอมต์ภาพช็อตของตัวละครนี้ ช่วยกันเสื้อผ้าเพี้ยนข้ามช็อต</span>
         <label class="f">ภาษาไทย<textarea id="cfout" rows="2" maxlength="200" placeholder="เช่น เสื้อแขนกุดสีน้ำเงินกรมท่า ผ้าคาดเอวสีน้ำตาล กางเกงสะดอสีดำ รองเท้าแตะหนัง">${esc(pf.outfit || '')}</textarea></label>
         <label class="f">ภาษาอังกฤษ (ใช้ในพรอมต์)<textarea id="cfen" rows="2" maxlength="300" placeholder="กดแปลอัตโนมัติ หรือพิมพ์เอง">${esc(pf.outfitEn || '')}</textarea></label>
@@ -3943,10 +3965,11 @@ function clProfile(slug) {
           <span class="muted" style="font-size:12px">เพิ่มแล้วเสียงจะเข้า "เสียงของฉัน" ในบัญชี · ยังไม่เปลี่ยนเสียงตัวละครจนกว่าจะเลือกแล้วกดบันทึกโปรไฟล์</span></details>`}</section>` : ''}
       <div class="cl-save"><button type="button" class="btn" id="cfsave">บันทึกโปรไฟล์</button></div>`;
     // จำค่าที่กรอกค้างไว้ก่อนวาดหน้าใหม่ (ยังไม่บันทึกลงเซิร์ฟเวอร์)
-    const keep = () => { c.name = $('#cfnm').value; Object.assign(pf, { outfit: $('#cfout').value, outfitEn: $('#cfen').value, traits: $('#cftr2').value, speech: $('#cfsp').value, goal: $('#cfgo').value });
+    const keep = () => { c.name = $('#cfnm').value; pf.group = $('#cfgrp')?.value ?? pf.group; Object.assign(pf, { outfit: $('#cfout').value, outfitEn: $('#cfen').value, traits: $('#cftr2').value, speech: $('#cfsp').value, goal: $('#cfgo').value });
       if (pf.kind === 'animal') Object.assign(pf, { species: $('#cfspc')?.value ?? pf.species, breed: $('#cfbrd')?.value ?? pf.breed, age: $('#cfage')?.value ?? pf.age });
       const vo = $('#cfvo'); if (vo) { pf.voiceId = vo.value; pf.voiceName = vo.value ? vo.selectedOptions[0].textContent.replace(/ \((โคลน|ออกแบบเอง|ค่าเริ่มต้น|เสียงเดิม)\)$/, '') : ''; } };
     app.querySelectorAll('[data-cfk]').forEach((b) => b.onclick = () => { keep(); pf.kind = b.dataset.cfk; draw(); });
+    app.querySelectorAll('[data-cfg]').forEach((b) => b.onclick = () => { keep(); pf.group = b.dataset.cfg; draw(); });
     const loadL = async (more) => { keep(); CLV.busy = !more; if (!more) { CLV.list = null; CLV.page = 0; } draw();
       try { const x = await api(`api/script-voice/library?gender=${CLV.gender}&page=${CLV.page}`); CLV.list = [...(more ? CLV.list || [] : []), ...x.voices]; CLV.more = x.more; } catch (er) { toast(er.message); CLV.list = CLV.list || []; }
       CLV.busy = false; keep(); draw(); };
@@ -3966,7 +3989,7 @@ function clProfile(slug) {
     $('#cfsave').onclick = async (e) => { const b = e.currentTarget; b.disabled = true;
       const vo = $('#cfvo'); const vbody = vo ? { voiceId: vo.value, voiceName: vo.value ? vo.selectedOptions[0].textContent.replace(/ \((โคลน|ออกแบบเอง|ค่าเริ่มต้น|เสียงเดิม)\)$/, '') : '' } : {};
       const ani = pf.kind === 'animal' ? { species: $('#cfspc')?.value || '', breed: $('#cfbrd')?.value || '', age: $('#cfage')?.value || '' } : {};
-      const body = { kind: pf.kind === 'animal' ? 'animal' : 'person', ...ani, name: $('#cfnm').value.trim(), outfit: $('#cfout').value, outfitEn: $('#cfen').value, props: pf.props, traits: $('#cftr2').value, speech: $('#cfsp').value, goal: $('#cfgo').value, ...vbody };
+      const body = { kind: pf.kind === 'animal' ? 'animal' : 'person', ...ani, group: ($('#cfgrp')?.value || '').trim(), name: $('#cfnm').value.trim(), outfit: $('#cfout').value, outfitEn: $('#cfen').value, props: pf.props, traits: $('#cftr2').value, speech: $('#cfsp').value, goal: $('#cfgo').value, ...vbody };
       try { const r = await api(`api/drama/chars/${slug}/profile`, { method: 'PUT', body }); DM.chars[slug] = r.char; toast('บันทึกโปรไฟล์แล้ว'); } catch (er) { toast(er.message); } b.disabled = false; };
   };
   draw();

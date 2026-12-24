@@ -909,8 +909,11 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
   }
   async function resumeJob(id) {
     const j = jobGet(id); if (!j) throw Object.assign(new Error('ไม่พบงาน'), { status: 404 });
-    if (j.status !== 'held') return j;
+    // งานที่พังเพราะ "หายจากคิว" (pod ปิด/รีสตาร์ต/พักกลางทาง) ส่งใหม่ได้ถ้ายังมีข้อมูลงาน
+    const lost = j.status === 'error' && /หายจากคิว/.test(j.error || '') && j.spec?.w?.api;
+    if (j.status !== 'held' && !lost) return j;
     if (!j.spec) throw Object.assign(new Error('งานนี้ไม่มีข้อมูลให้ส่งต่อ'), { status: 409 });
+    if (lost) { j.error = ''; delete j.pid; j.outputs = []; }
     if (j.wf === 'hd') for (const n of Object.values(j.spec.w?.api || {})) if (n?.class_type === 'SeedVR2LoadVAEModel') { n.inputs.encode_tile_size = hdTileNow(); n.inputs.decode_tile_size = hdTileNow(); } // ใช้ขนาดชิ้นล่าสุดตอนเริ่มรอบ HD
     j.status = 'waiting'; j.why = 'ส่งต่อจากที่พักไว้'; j.made = Date.now(); lastCheck = 0; // ต่อท้ายคิวรอ
     writeJ(path.join(JOBS, `${j.id}.json`), j); await emitState(j); return j;

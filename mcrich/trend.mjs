@@ -12,8 +12,11 @@ import multer from 'multer';
 import { execFile } from 'node:child_process';
 import { registerHd } from './hd.mjs';
 import { addWorkSource, ym, safeName, DRIVE_ROOT } from './works.mjs';
+import { qwenGraph } from './comfy.mjs';
 
 const W0 = 720, H0 = 1280, FPS = 25;
+// 🎯 แทนคนในคลิป: ภาพแบบของตัวละครท่าเดียวกับคนในเฟรมแรกของต้นฉบับ (นั่ง/ครึ่งตัว/ถูกบัง) · image1 = ตัวละคร · image2 = เฟรมแรก
+export const matchPrompt = (who = '') => `The person from image1 (exact same face, hairstyle, skin tone, body shape and outfit as image1) takes the exact place of ${who ? `the ${who}` : 'the main person'} in image2: same position in the frame, same pose and body posture (sitting if they sit, leaning if they lean), same size, same camera angle and framing as image2. Keep everything else in image2 unchanged: background, furniture, vehicle, objects, other people and lighting. Only one copy of the person from image1, the original person is fully replaced. Photorealistic, natural skin, no text, no watermark.`;
 export const MODES = { dance: 'เต้นตาม', replace: 'แทนคนในคลิป', lipsync: 'ลิปซิงก์', music: 'เต้นจากเพลง' };
 const ROLE = { dance: 'tdance', replace: 'treplace', music: 'tmusic', lipsync: 'lipsync' };
 const SC_API = () => (process.env.SC_API_URL || 'https://api.scrapecreators.com').replace(/\/+$/, '');
@@ -258,6 +261,19 @@ export function registerTrend(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
     if (mode === 'replace') { const pc = await probe(cut).catch(() => null); it.land = !!(pc?.w && pc.w > pc.h * 1.1); }
     const txtIn = w.inputs.find((x) => x.kind === 'text' && !/neg/i.test(`${x.input} ${x.title}`));
     const values = txtIn && it.prompt ? { [txtIn.key]: it.prompt } : {};
+    // 🎯 (ทดลอง · เลือกเอง) ทำภาพแบบท่าตรงเฟรมแรกก่อน → เสร็จแล้วส่งแทนคนต่อเอง (launchMatched) · ปิดไว้ = ทางเดิมทุกอย่าง
+    if (mode === 'replace' && b.match === true) {
+      try {
+        const first = path.join(dirOf(it), 'first.jpg'); await ff(['-ss', String(Math.min(0.5, dur / 2)), '-i', cut, '-frames:v', '1', '-q:v', '2', first]);
+        const ci = imgs[0]; const cAs = `trend_${id}_char${path.extname(ci.file) || '.png'}`; const fAs = `trend_${id}_first.jpg`;
+        const api = qwenGraph({ prompt: matchPrompt(it.who?.en), refs: [`mcrich/trend/${cAs}`, `mcrich/trend/${fAs}`], ratio: it.land ? '16:9' : '9:16', batch: 1, seed: Math.floor(Math.random() * 2 ** 48), prefix: `mcrich/trend/${id}_match` });
+        const j = await comfy.submitOrWait({ w: { id: 'imagine', name: '🎯 ภาพแบบท่าตรงต้นฉบับ (Qwen)', api, inputs: [] }, uploads: [{ path: ci.file, as: cAs, sub: 'mcrich/trend' }, { path: first, as: fAs, sub: 'mcrich/trend' }],
+          ref: { kind: 'trend', trendId: id, step: 'match' }, label: `🎯 ${it.title} · จัดท่าภาพแบบ`, uid: req.uid });
+        it.match = { job: j.id, img: imgs[0], wf: w.id };
+      } catch (e) { it.status = 'error'; it.err = `ทำภาพแบบไม่สำเร็จ: ${clean(e.message, 200)}`; }
+      saveItem(it);
+      return res.json({ item: view(it), cap, warn: ['🎯 กำลังทำภาพแบบท่าตรงคลิปต้นฉบับก่อน (~1–2 นาทีบน pod) แล้วจะส่งแทนคนต่อเอง'] });
+    }
     const send = async (img, seg, extra = {}) => {
       const i = it.parts.length; const rf = mode === 'replace' && it.land ? await landRef(it, img) : img; const files = { [iIn.key]: { path: rf.file, name: rf.name, as: rf.name, sub: rf.sub } };
       const secs = seg[1] - seg[0];
@@ -309,10 +325,38 @@ export function registerTrend(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
     const j = await comfy.submitOrWait({ w, values: it.chain.values, files, ref: { kind: 'trend', trendId: it.id, part: k - 1 }, label: `🕺 ${it.title} · ช่วง ${k}/${it.chain.N}`, uid: it.uid, prefix: `mcrich/trend/${it.id}_${k - 1}` });
     it.parts[k - 1] = { job: j.id, char: img.name0, seg: [0, it.dur], chunk: k, status: j.status === 'waiting' ? 'waiting' : 'queued' };
   }
+  // 🎯 ภาพแบบท่าตรงต้นฉบับเสร็จ → ส่งแทนคนตามทางเดิม (ช่วงเดียว หรือต่อหลายช่วง) ด้วยภาพแบบใหม่
+  async function launchMatched(it, img) {
+    const w = comfy.wfGet(it.match?.wf) || comfy.role(ROLE.replace); if (!w) throw new Error('ไม่พบ workflow แทนคนในคลิป');
+    const want = (k) => w.inputs.find((x) => x.kind === k); const vIn = want('video') || want('file'), iIn = want('image');
+    const txtIn = w.inputs.find((x) => x.kind === 'text' && !/neg/i.test(`${x.input} ${x.title}`)); const values = txtIn && it.prompt ? { [txtIn.key]: it.prompt } : {};
+    const cut = path.join(dirOf(it), 'cut.mp4'); const fps = fpsOf(w.api); const frames = Math.round(it.dur * fps);
+    const chainInfo = chainInfoOf(w.api);
+    if (chainInfo && chunkCount(frames, chainInfo) > 1) {
+      const N = chunkCount(frames, chainInfo); const need = chainInfo.F + chainInfo.S * (N - 1); const pad = path.join(dirOf(it), 'cutpad.mp4');
+      await ff(['-i', cut, '-vf', `tpad=stop_mode=clone:stop_duration=${Math.ceil((need - frames) / fps + 1)},trim=end_frame=${need},setpts=PTS-STARTPTS`, '-an', '-r', String(fps), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', pad]);
+      const seedIn = w.inputs.find((x) => x.kind === 'seed');
+      it.chain = { wf: w.id, N, P: chainInfo.P, img, values: { ...values, ...(seedIn ? { [seedIn.key]: Math.floor(Math.random() * 2 ** 48) } : {}) } };
+      await sendChunk(it, 1, null); return;
+    }
+    const rf = it.land ? await landRef(it, img) : img;
+    const ww = { ...w, api: fitLen(JSON.parse(JSON.stringify(w.api)), it.dur) }; scailTarget(ww.api, it.target, it.who?.en); if (it.land) scailOrient(ww.api, true);
+    const files = { [iIn.key]: { path: rf.file, name: rf.name, as: rf.name, sub: rf.sub }, [vIn.key]: { path: cut, name: 'drive.mp4', as: `trend_${it.id}.mp4`, sub: 'mcrich/trend' } };
+    const j = await comfy.submitOrWait({ w: ww, values, files, ref: { kind: 'trend', trendId: it.id, part: 0 }, label: `🕺 ${it.title}`, uid: it.uid, prefix: `mcrich/trend/${it.id}_0` });
+    it.parts = [{ job: j.id, char: img.name0, seg: [0, it.dur], status: j.status === 'waiting' ? 'waiting' : 'queued' }];
+  }
   // งานบน pod เสร็จ/ล้ม → อัปเดตชิ้นส่วน · ครบทุกชิ้น → ประกอบคลิป
   comfy.onDone(async (j) => {
     if (j.ref?.kind !== 'trend') return;
     const f = itemF(j.ref.trendId); const it = f && readJ(f); if (!it) return;
+    if (j.ref.step === 'match') { // ภาพแบบเสร็จ/ล้ม → ส่งแทนคนต่อ (ล้ม = ใช้ภาพเดิมของตัวละคร)
+      if (!it.match || it.match.job !== j.id || it.parts.length) return;
+      const o = (j.outputs || []).find((x) => x.kind === 'image');
+      const img = j.status === 'done' && o ? { ...it.match.img, file: comfy.outFile(j, o.f), name: `${it.chars[0]?.slug || 'char'}_match_${it.id}${path.extname(o.f) || '.png'}`, sub: 'mcrich/trend' } : it.match.img;
+      if (img === it.match.img) it.match.fallback = true; else it.match.file = img.file;
+      try { await launchMatched(it, img); } catch (e) { it.status = 'error'; it.err = `ส่งแทนคนไม่สำเร็จ: ${clean(e.message, 200)}`; }
+      saveItem(it); return;
+    }
     const p = it.parts[j.ref.part]; if (!p || (p.job && p.job !== j.id)) return; // งานเก่าที่ถูกส่งใหม่แทนแล้ว ไม่ต้องสนใจ
     p.status = j.status; if (j.status === 'error') p.err = clean(j.error, 200);
     // เลือกคลิปผลงานของงานนี้ (ชื่อขึ้นต้นด้วย prefix ที่ตั้งไว้ <id>_<ช่วง>) · ไม่ใช่คลิปต้นแบบ/ช่วงก่อนหน้าที่ LoadVideo รายงานมา
@@ -365,14 +409,15 @@ export function registerTrend(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
 
   const view = (it) => ({ id: it.id, at: it.at, mode: it.mode, modeLabel: MODES[it.mode], title: it.title, chars: it.chars, dur: it.dur, status: it.status, err: it.err || '', cuts: it.cuts, prompt: it.prompt,
     parts: it.parts.map((p) => ({ char: p.char, seg: p.seg, status: p.status, side: p.side || '', chunk: p.chunk || 0 })), chunks: it.chain?.N || 0, out: it.out || null, hd: it.hd || null, caption: it.caption || '', tags: it.tags || [], planned: it.planned || null, who: it.who || null, land: !!it.land, target: it.target || '',
-    thumb: it.status === 'done' ? `api/trend/${it.id}/file/thumb.jpg` : `api/trend/src/${it.srcId}.jpg`, src: it.src || null });
+    thumb: it.status === 'done' ? `api/trend/${it.id}/file/thumb.jpg` : `api/trend/src/${it.srcId}.jpg`, src: it.src || null, srcId: it.srcId || '', match: it.match ? { fallback: !!it.match.fallback, ready: !!it.match.file } : null });
   app.get('/api/trend', auth, admin(async (req, res) => {
     const items = fs.readdirSync(ITEMS).filter((f) => f.endsWith('.json')).map((f) => readJ(path.join(ITEMS, f))).filter((it) => it && it.uid === Number(req.uid)).sort((a, b) => b.at - a.at).slice(0, 60);
     res.json({ items: items.map(view) });
   }));
   app.get('/api/trend/:id/file/:name', auth, admin(async (req, res) => {
     const it = getItem(req.uid, req.params.id); const nm = String(req.params.name);
-    if (!it || !/^(silent|audio)(_hd)?\.mp4$|^thumb\.jpg$/.test(nm)) return res.status(404).json({ error: 'ไม่พบไฟล์' });
+    if (it && nm === 'match.img' && it.match?.file && fs.existsSync(it.match.file)) return res.sendFile(it.match.file); // 🎯 ภาพแบบท่าตรงต้นฉบับ
+    if (!it || !/^(silent|audio)(_hd)?\.mp4$|^(thumb|first)\.jpg$/.test(nm)) return res.status(404).json({ error: 'ไม่พบไฟล์' });
     const f = path.join(dirOf(it), nm); if (!fs.existsSync(f)) return res.status(404).json({ error: 'ยังไม่มีไฟล์' });
     if (req.query.dl) res.setHeader('content-disposition', `attachment; filename="trend-${it.id}-${nm === 'silent.mp4' ? 'no-music' : nm}"`);
     res.sendFile(f);

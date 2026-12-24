@@ -11,6 +11,12 @@ else
 fi
 cd "$DIR"
 
+# 🚀 อัปเดตโดยไม่ต้องเปิดคอม: cron เช็กคำสั่งทุก 1 นาที (ปุ่มในแอป / branch deploy บน GitHub) · อัปเดตเฉพาะเมื่อมีคำสั่ง
+if [ -d /etc/cron.d ]; then
+  echo "* * * * * root /bin/bash $DIR/scripts/deploy-watch.sh >/dev/null 2>&1" > /etc/cron.d/mcrich-deploy && chmod 644 /etc/cron.d/mcrich-deploy
+  echo ">> ✅ ตัวอัปเดตอัตโนมัติ (เมื่อสั่ง) พร้อม: /etc/cron.d/mcrich-deploy"
+fi
+
 # หา container n8n (ไม่เอา traefik) และเครือข่ายของมัน
 N8N_CT=$(docker ps --format '{{.Names}}' | grep -i n8n | grep -viE 'traefik|aff' | head -1)
 NET=$(docker inspect "$N8N_CT" -f '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}' | awk '{print $1}')

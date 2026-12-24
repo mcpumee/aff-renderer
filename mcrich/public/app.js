@@ -368,9 +368,11 @@ function profileView(qs) {
       <div class="theme-seg">${[['auto', '🌓 อัตโนมัติ'], ['light', '☀️ กลางวัน'], ['dark', '🌙 มืด']].map(([k, l]) => `<button type="button" class="chip" data-theme-set="${k}" aria-pressed="${themeNow() === k}">${l}</button>`).join('')}</div></section>
     <div class="list"><a href="#mydata"><span><b>ข้อมูลและความเป็นส่วนตัว</b><br><span class="muted">ดาวน์โหลดข้อมูลของฉัน · ปิดบัญชี</span></span><span aria-hidden="true">›</span></a></div>
     <div class="row" style="justify-content:center;gap:16px;flex-wrap:wrap"><a href="terms" class="muted">เงื่อนไขการใช้</a><a href="privacy" class="muted">ความเป็นส่วนตัว</a><a href="refund" class="muted">การคืนเงิน</a></div>
+    ${ME.admin ? '<section class="card" id="dplbox" style="gap:6px"><b>🚀 อัปเดตระบบ</b><span class="muted">กำลังเช็ก…</span></section>' : ''}
     ${ME.admin ? '<a class="btn dark" href="#admin">หลังบ้านแอดมิน</a>' : ''}
     <button type="button" class="btn ghost" id="logout">ออกจากระบบ</button>
   </main>${nav('profile')}`;
+  if (ME.admin) dplLoad();
   $('#topup').onclick = () => go('topup');
   $('#copyInv').onclick = async () => {
     try { await navigator.clipboard.writeText($('#inv').value); toast('คัดลอกลิงก์แล้ว'); } catch { $('#inv').select(); toast('กดค้างเพื่อคัดลอก'); }
@@ -826,6 +828,20 @@ const VH_OPTS = [
   ['board', '🎞️ ละครจากบท', 'บทละคร → ภาพช็อต → คลิปพูด → ต่อเป็นฉากย่อย / ทั้ง EP'],
   ['avatar', '🎥 รีวิวอวตาร', 'คลิปรีวิวจริง → แปลงเป็นอวตาร'],
 ];
+// 🚀 อัปเดตระบบจากมือถือ (แอดมิน) · เซิร์ฟเวอร์เช็กคำสั่งทุก 1 นาที แล้วติดตั้งเอง ~3–5 นาที · ผลแจ้ง LINE
+async function dplLoad() {
+  const box = $('#dplbox'); if (!box) return; let d;
+  try { d = await api('api/admin/deploy'); } catch (x) { box.innerHTML = `<b>🚀 อัปเดตระบบ</b><span class="muted">${esc(x.message)}</span>`; return; }
+  if (!document.body.contains(box)) return;
+  const t = (ms) => new Date(ms).toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' }); const L = d.last;
+  box.innerHTML = `<b>🚀 อัปเดตระบบ</b>
+    <span class="muted" style="font-size:13px">ติดตั้งโค้ดล่าสุดบนเซิร์ฟเวอร์ โดยไม่ต้องเปิดคอม · ใช้ ~3–5 นาที (ระหว่างนั้นแอปอาจสะดุดสั้นๆ) · เสร็จแล้วแจ้ง LINE</span>
+    ${L ? `<span style="font-size:13px">ครั้งล่าสุด: ${L.ok ? '✅' : '❌'} ${t(L.done || L.at)} · ${esc(L.from)} → ${esc(L.to)} · สั่งจาก${L.by === 'app' ? 'แอป' : ' Claude'}${L.msg ? `<br><span class="muted">${esc(L.msg)}</span>` : ''}</span>` : '<span class="muted" style="font-size:13px">ยังไม่เคยอัปเดตผ่านปุ่มนี้</span>'}
+    ${L && !L.ok && L.tail ? `<details><summary class="muted" style="font-size:12px">ดูข้อความผิดพลาด</summary><pre style="white-space:pre-wrap;font-size:11px">${esc(L.tail)}</pre></details>` : ''}
+    ${d.pending ? `<span class="bd-tag">⏳ ส่งคำสั่งแล้ว ${t(d.pending.at)} · รอเซิร์ฟเวอร์เริ่ม (ภายใน 1 นาที)</span>` : '<button type="button" class="btn sm" id="dplgo">🚀 อัปเดตระบบตอนนี้</button>'}`;
+  const b = $('#dplgo'); if (b) b.onclick = async () => { if (!confirm('อัปเดตระบบตอนนี้? (~3–5 นาที · งานที่กำลังประกอบคลิปบนเซิร์ฟเวอร์อาจต้องสั่งใหม่)')) return; b.disabled = true; try { await api('api/admin/deploy', { method: 'POST' }); toast('ส่งคำสั่งอัปเดตแล้ว · เสร็จจะแจ้งทาง LINE'); } catch (x) { toast(x.message); } dplLoad(); };
+  clearTimeout(dplLoad.t); if (d.pending) dplLoad.t = setTimeout(() => { if (document.body.contains(box)) dplLoad(); }, 30000);
+}
 // 🟢🔴 สถานะ pod + ปุ่มเปิด/ปิด (ต้องมี Runpod API key)
 async function vhPod() {
   const box = $('#vhpodbox'); if (!box) return;

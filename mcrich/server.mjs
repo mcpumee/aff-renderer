@@ -25,6 +25,7 @@ import { registerTeaser } from './teaser.mjs';
 import { registerTrend } from './trend.mjs';
 import { registerPromo } from './promo.mjs';
 import { registerFileHd } from './hd.mjs';
+import { registerDeploy } from './deploy.mjs';
 import { registerWorks } from './works.mjs';
 import { registerFlow } from './flow.mjs';
 import { registerAvatarReview } from './avatar.mjs';
@@ -443,6 +444,7 @@ registerTeaser(app, { q, auth, wrap, log, DATA_DIR });
 registerTrend(app, { q, auth, wrap, log, DATA_DIR, drama, comfy, notify: studioNotify, link: `${PUBLIC_URL}/#prompts?tab=trend` });
 registerPromo(app, { q, auth, wrap, log, DATA_DIR, drama, comfy, notify: studioNotify, link: `${PUBLIC_URL}/#prompts?tab=promo` });
 // ⬆️ HD ไฟล์ผลงานสรุป (ฉากย่อยละคร · เล่าเรื่องสั้น · รีวิวอวตาร)
+registerDeploy(app, { q, auth, wrap, log, DATA_DIR, notify: (uid, t) => chat.notifyLine(uid, t), isAdmin: (uid) => comfy.isAdmin(uid) }); // 🚀 อัปเดตระบบจากแอป/GitHub (scripts/deploy-watch.sh)
 registerFileHd(app, { auth, admin: (fn) => wrap(async (req, res) => { if (!(await comfy.isAdmin(req.uid))) return res.status(403).json({ error: 'เฉพาะแอดมิน' }); return fn(req, res); }), comfy, log, notify: studioNotify });
 // 🗂️ ผลงาน: งานที่เสร็จแล้วจากทุกหน้า + Drive McRich-Studio/ผลงาน/<ประเภท>/
 registerWorks(app, { auth, wrap, log, DATA_DIR, drama, comfy, isAdmin: (uid) => comfy.isAdmin(uid) });

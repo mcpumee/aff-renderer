@@ -21,3 +21,11 @@ curl -s -m 5 localhost:18188/system_stats >/dev/null || { echo "❌ ComfyUI ไ�
 # 5) บอก Mc Rich ว่าพร้อม
 mkdir -p $C/temp && date '+%F %T' > $C/temp/mcrich_ready.txt
 echo "✅ pod พร้อมใช้ $(date +%T) · Mc Rich จะเริ่มส่งงานเองภายใน ~1 นาที"
+# 6) โมเดลที่ใช้ไม่บ่อย (แทนคนในคลิป SCAIL · เต้นตาม Wan Animate) ก๊อปต่อเบื้องหลังหลังพร้อมแล้ว (ไม่ทำให้ pod พร้อมช้าลง)
+#    ถ้าไม่ก๊อป ComfyUI อ่านจาก Global volume ทีละน้อย ช่วงแรกค้างได้ ~30 นาที (เจอ 24 ธ.ค.) · ComfyUI หาไฟล์ในเครื่องก่อนเองเมื่อก๊อปเสร็จ (ไม่ต้องรีสตาร์ต)
+L=/workspace/models-local; G=$V/comfy/models
+for f in diffusion_models/wan2.1_14B_SCAIL_2_int8_convrot.safetensors diffusion_models/wan_animate_2_distill_int8_convrot.safetensors; do
+  [ -f $G/$f ] || continue; [ -s $L/$f ] && [ $(stat -c%s $L/$f) = $(stat -c%s $G/$f) ] && continue
+  mkdir -p $L/$(dirname $f); t=$(date +%s); cp $G/$f $L/$f.part && mv $L/$f.part $L/$f && echo "  ✅ (เบื้องหลัง) $f $(( $(date +%s)-t ))s"
+done
+echo "== boot.sh จบ $(date +%T) =="

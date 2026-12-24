@@ -1017,6 +1017,8 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
             if (j.status === 'done' && j.ref?.chain === 'sfx' && !j.ref.kind && !j.chained && !j.chainErr) { try { j.chained = (await chainSfx(j)).id; } catch (e) { j.chainErr = clean(e.message, 200); log('comfy chain', j.id, j.chainErr); } }
             if (j.status === 'error' && j.ref?.chain === 'sfx' && !j.ref.kind && j.uid) assemble?.onClip(j.uid, j.ref.itemId, j.ref.lineId);
           }
+          // ระหว่างเช็ก งานอาจถูกพัก/ส่งต่อ (hold → held / resume → waiting) · ห้ามเขียนทับด้วยข้อมูลเก่า (เคยทำให้งานที่พักแล้วกลายเป็น "หายจากคิว")
+          { const cur = readJ(path.join(JOBS, `${j.id}.json`)); if (cur && (cur.status === 'held' || cur.status === 'waiting' || cur.pid !== j.pid)) continue; }
           writeJ(path.join(JOBS, `${j.id}.json`), j);
           if (j.uid && (j.status === 'error' || j.chainErr)) alertErr(j);
           if ((j.status === 'done' || j.status === 'error') && j.ref?.kind) for (const fn of HOOKS) { try { await fn(j); } catch (e) { log('comfy hook', j.id, String(e.message).slice(0, 120)); } }

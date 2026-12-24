@@ -1053,8 +1053,19 @@ function stDress(D, B, L, text, N = stPair(B, L)) {
   return ls.join('\n');
 }
 // 🎬 คำกำกับของพี่ (แปลอังกฤษแล้ว) ใส่เป็นบรรทัดแรกของพรอมต์ช็อต ให้ AI ทำตามก่อนอย่างอื่น · กดใหม่ = แทนบรรทัดเดิม
+// คำกำกับ "แทน" ท่าทางเดิมที่ AI เขียน (บรรทัดท่าทางเดิมถูกถอดออก เก็บไว้ใน dir.act เพื่อคืนเมื่อลบคำกำกับ) · กันพรอมต์ขัดกัน เช่น สั่งนอนแต่บรรทัดเดิมบอกนั่ง
 const ST_DIR = 'DIRECTOR NOTE (most important, follow exactly): ';
-const stDirApply = (txt, en) => { const rest = String(txt || '').split('\n').filter((x) => !x.startsWith(ST_DIR)).join('\n'); return en ? `${ST_DIR}${en}\n${rest}` : rest; };
+const ST_DIR_POSE = ' Body pose, position and framing follow this note exactly, not the pose in the reference images.';
+const stIsAct = (x) => !!x && !x.startsWith(ST_DIR) && !/^(The person|Person \d|person \d|The .+ from image\d|Camera angle|Only one person|Draw the product|Two people|LEFT|RIGHT|Their eyes|Nobody is talking|No people unless|Cinematic, photorealistic|Photorealistic|Keep the room)/i.test(x) && !/image\d/.test(x);
+const stDirAct = (txt) => String(txt || '').split('\n').map((x) => x.trim()).find(stIsAct) || '';
+const stDirApply = (txt, en) => {
+  let ls = String(txt || '').split('\n').filter((x) => !x.startsWith(ST_DIR));
+  if (!en) return ls.join('\n');
+  const a = ls.findIndex((x) => stIsAct(x.trim())); if (a >= 0 && !/^(Two people|LEFT|RIGHT)/.test(ls[0] || '')) ls.splice(a, 1); // ภาพคนเดียว: ถอดท่าทางเดิม · ภาพ 2 คนท่าทางอยู่ในบรรทัด LEFT/RIGHT ไม่ถอด
+  return [`${ST_DIR}${en}${ST_DIR_POSE}`, ...ls].join('\n');
+};
+// ลบคำกำกับ → คืนบรรทัดท่าทางเดิม (ต่อจากบรรทัดตัวละคร/ฉาก)
+const stDirRestore = (txt, act) => { const ls = String(txt || '').split('\n').filter((x) => !x.startsWith(ST_DIR)); if (act && !ls.includes(act)) { const i = ls.findIndex((x) => !/^(The person|Person \d|person \d|The location)/.test(x)); ls.splice(i < 0 ? ls.length : i, 0, act); } return ls.join('\n'); };
 function stShotPrompt(D, B, L, action) {
   const refs = stShotRefs(D, B, L); const hasLoc = refs.some((r) => r.t === 'loc');
   if (stIsNar(L)) {
@@ -1403,8 +1414,9 @@ function stDramaBind(keep = () => {}) {
       const lines = Object.fromEntries(talk.map((L) => [L.id, stShotPrompt(D, B, L, act[L.id])]));
       // 🎭 คู่เข้าเฟรมรวม: เก็บพรอมต์เดี่ยวไว้ แล้วใช้พรอมต์ภาพ 2 คน (ท่าทางจาก AI ของทั้งสองบรรทัด)
       for (const L of talk) { const N = stPair(B, L); if (!N) continue; lines[`${L.id}#solo`] = lines[L.id]; B.shots = { ...(B.shots || {}), lines }; lines[L.id] = stTwoPrompt(D, B, L, N); }
-      for (const [k, d] of Object.entries(B.shots?.dir || {})) if (lines[k] && d?.en) lines[k] = stDirApply(lines[k], d.en); // คำกำกับของพี่ไม่หายเมื่อเขียนพรอมต์ใหม่
-      await saveShots(B.id, { ok, lines });
+      const dir = { ...(B.shots?.dir || {}) };
+      for (const [k, d] of Object.entries(dir)) if (lines[k] && d?.en) { dir[k] = { ...d, act: stDirAct(lines[k]) || d.act }; lines[k] = stDirApply(lines[k], d.en); } // คำกำกับของพี่ไม่หายเมื่อเขียนพรอมต์ใหม่ (แทนท่าทางใหม่ด้วย)
+      await saveShots(B.id, { ok, lines, dir });
       return { n: talk.length, left: r.left };
   };
   app.querySelectorAll('[data-stwr]').forEach((b) => b.onclick = async () => {
@@ -1538,9 +1550,11 @@ function stDramaBind(keep = () => {}) {
     try {
       const N = L && stPair(x.B, L); const nm = (l) => D.cast?.find((c) => c.id === l?.c)?.name || '';
       const en = th ? (await api('api/prompts/direct-en', { method: 'POST', body: { text: th, who: L && !stIsNar(L) ? (N ? [{ name: nm(L), as: 'the person on the left' }, { name: nm(N), as: 'the person on the right' }] : [{ name: nm(L), as: 'the person' }]) : [] } })).text : '';
-      const dir = { ...(x.B.shots.dir || {}) }; if (th) dir[lid] = { th, en }; else delete dir[lid];
-      const lines = { ...x.B.shots.lines, [lid]: stDirApply(x.B.shots.lines?.[lid], en) };
-      if (lines[`${lid}#solo`]) lines[`${lid}#solo`] = stDirApply(lines[`${lid}#solo`], en);
+      const dir = { ...(x.B.shots.dir || {}) }; const prev = dir[lid]; const cur = x.B.shots.lines?.[lid];
+      const act = prev?.act ?? stDirAct(cur); // ท่าทางเดิมที่ AI เขียน (เก็บไว้คืนเมื่อลบคำกำกับ)
+      if (th) dir[lid] = { th, en, act }; else delete dir[lid];
+      const lines = { ...x.B.shots.lines, [lid]: th ? stDirApply(cur, en) : stDirRestore(cur, prev?.act) };
+      if (lines[`${lid}#solo`]) lines[`${lid}#solo`] = th ? stDirApply(lines[`${lid}#solo`], en) : stDirRestore(lines[`${lid}#solo`], prev?.act);
       await saveShots(sid, { ok: x.B.shots.ok, lines, dir }); if (ST.dirDraft) delete ST.dirDraft[`${sid}|${lid}`];
       if (x.B.shots.ok) { await runRev(sid, [lid]); } else toast('ใส่คำกำกับในพรอมต์ช็อตแล้ว · อนุมัติพรอมต์ก่อนแล้วกดทำภาพ');
     } catch (e) { toast(e.message); }

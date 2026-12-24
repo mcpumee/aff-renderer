@@ -179,7 +179,7 @@ export function registerPromptLib(app, { q, auth, wrap, onScript }) {
         if (!x || typeof x !== 'object') delete B.shots;
         else {
           // dir = 🎬 คำกำกับของพี่ต่อบรรทัด {th, en} · ไม่ส่งมา = เก็บของเดิมไว้ (บันทึกพรอมต์ช็อตแบบอื่นไม่ลบคำกำกับ)
-          const dir = x.dir && typeof x.dir === 'object' ? Object.fromEntries(Object.entries(x.dir).slice(0, 80).map(([k, v]) => [clean(k, 40), { th: clean(v?.th, 300), en: clean(v?.en, 500) }]).filter(([, v]) => v.th || v.en)) : (B.shots?.dir || {});
+          const dir = x.dir && typeof x.dir === 'object' ? Object.fromEntries(Object.entries(x.dir).slice(0, 80).map(([k, v]) => [clean(k, 40), { th: clean(v?.th, 300), en: clean(v?.en, 500), ...(v?.act ? { act: clean(v.act, 600) } : {}) }]).filter(([, v]) => v.th || v.en)) : (B.shots?.dir || {});
           // รอบภาพรายบรรทัด (lat): ภาพเก่าซ่อนเฉพาะบรรทัดที่พรอมต์เปลี่ยน · บรรทัดอื่นภาพยังอยู่
           // (บั๊ก 22 ธ.ค.: กำกับบรรทัดเดียว → at ใหม่ทั้งฉาก → ภาพบรรทัดอื่นที่โอเคแล้วหายหมด)
           const now = Date.now(); const prev = B.shots; const lines = Object.fromEntries(Object.entries(x.lines && typeof x.lines === 'object' ? x.lines : {}).slice(0, 80).map(([k, v]) => [clean(k, 40), String(v ?? '').slice(0, 4000)]));

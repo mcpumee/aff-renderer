@@ -103,6 +103,8 @@ export function registerPromo(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
     const pick = isTalk(mode) ? main : (full || main); const f = pick && drama.poseFor(uid, slug, pick.id, { anim: true });
     return f ? { file: f.file, fname: f.name, sub: f.sub, slug, name: m.name || slug, full: pick.frame === 'full', voice: /^[\w-]{6,60}$/.test(m.profile?.voiceId || '') ? m.profile.voiceId : '', outfit: clean(m.profile?.outfitEn, 300), speech: clean(m.profile?.speech, 200), traits: clean(m.profile?.traits, 200), animal: m.profile?.kind === 'animal', species: clean([m.profile?.breed, m.profile?.species].filter(Boolean).join(' '), 80) } : null;
   };
+  // 👕 สินค้าเสื้อผ้า: ตัวละครต้อง "ใส่" ไม่ใช่ถือ · ภาพสินค้าร้านมักมีนางแบบ → สั่งชัดว่าใช้ภาพแค่ดูตัวเสื้อ ห้ามเอาคนในภาพมา (บั๊ก 23 ธ.ค.: นางแบบโผล่เป็นคนที่ 2)
+  const isWear = (p) => !!p && (p.uses?.includes('wear') || (/เสื้อ|กางเกง|เดรส|กระโปรง|แจ็คเก็ต|แจ็กเก็ต|ฮู้ด|เบบี้ที|ครอป|ชุดนอน|ชุดเดรส|ชุดเซ็ต/.test(p.title || '') && !/เด็ก|ทารก|ตุ๊กตา|ของเล่น/.test(p.title || '')));
   async function propOf(uid, slug) {
     const r = (await q("SELECT title, data FROM prompt_items WHERE user_id=$1 AND kind='prop' AND data->>'slug'=$2 ORDER BY id DESC LIMIT 1", [uid, slug])).rows[0]; if (!r) return null;
     const d = (typeof r.data === 'string' ? JSON.parse(r.data || '{}') : r.data) || {}; const img = drama?.propFor?.(uid, slug, ''); if (!img) return null;
@@ -286,7 +288,7 @@ ${duo ? `ตัวละคร 2 คนคุยสลับกัน:\n${who}` 
     const id = crypto.randomBytes(6).toString('hex');
     const len = mode === 'chat' ? (LENS.includes(Number(b.len)) ? Number(b.len) : 20) : [15, 30, 45].includes(Number(b.len)) ? Number(b.len) : 30;
     const it = { id, uid: Number(req.uid), at: Date.now(), mode, kind, story: story ? { id: story.id, title: story.title } : null, status: 'writing', len, tone: toneOf(b), note: clean(b.note, 300),
-      chars: chars.map((c) => ({ slug: c.slug, name: c.name, voice: c.voice || '' })), prop: prop ? { slug: prop.slug, title: prop.title, link: prop.link, price: prop.price, rate: prop.rate } : null,
+      chars: chars.map((c) => ({ slug: c.slug, name: c.name, voice: c.voice || '' })), prop: prop ? { slug: prop.slug, title: prop.title, link: prop.link, price: prop.price, rate: prop.rate, wear: isWear(prop) } : null,
       loc: loc ? clean(b.loc, 40) : '', src: src ? { id: src.id, start, end, dur, audio: !!src.audio } : null, dur,
       script: isTalk(mode) ? scriptIn(b.script, chars.length) : [], text: textIn(b.text), cust: custIn(b.cust, chars.map((c) => c.slug)), look: dirIn(b.look), move: isTalk(mode) ? dirIn(b.move) : { th: '', en: '' },
       title: clean(b.title, 80) || `${chars.map((c) => c.name).join(' & ')} · ${prop ? prop.title.slice(0, 30) : story ? `${KINDS[kind]} ${story.title.slice(0, 24)}` : KINDS[kind] || MODES[mode]}`, keys: [], parts: [], segs: [], lines: [], caption: '', tags: [] };
@@ -368,7 +370,7 @@ ${facts}
       const chatPose = { intro: 'standing with a relaxed confident pose, body slightly turned, one hand gesturing naturally, looking straight into the camera with a charismatic smile', interview: 'seated or standing like an actor at a press interview, relaxed, looking just beside the camera as if answering an interviewer, warm natural expression', product: 'casually holding the product in one hand at chest level like in a natural everyday conversation, looking into the camera', free: 'natural relaxed pose, looking into the camera' }[it.kind] || '';
       const chatBg = { interview: 'a stylish press-interview set with soft studio lights, a blurred backdrop and bokeh', intro: 'a cinematic backdrop that suits the character, soft rim light' }[it.kind] || 'a setting that suits the character';
       const cu = Object.fromEntries(Object.entries(it.cust?.[c.slug] || {}).map(([k, v]) => [k, v?.en || ''])); // 🎨 ปรับแต่งตัวละคร
-      const an = c.animal; const sp = c.species || 'animal';
+      const an = c.animal; const sp = c.species || 'animal'; const wear = !!pImg && !an && isWear(prop);
       const text = an ? [
         `The ${sp} from image1 (${c.name}): exact same species, breed, fur/skin colors, markings, face and body proportions from image1${c.outfit ? `, wearing ${c.outfit}` : ''}. Keep it a real ${sp}, not a human, no human clothes unless shown in image1.`,
         cu.mood ? `Expression: ${cu.mood}.` : '',
@@ -377,14 +379,16 @@ ${facts}
         lImg ? `Inside the location from ${locN}: keep its decor, materials and lighting.` : `Background: ${it.scene || (it.mode === 'chat' ? chatBg : 'a cozy bright home setting')}.`,
         `Close-medium shot, the ${sp}'s face large and clearly visible. Exactly 1 animal, no people. Photorealistic, natural light, vertical 9:16, no text, no logos, no watermark.`,
       ].filter(Boolean).join('\n') : [
-        cu.wear ? `The person from image1 (${c.name}): exact same face, hairstyle and body from image1, now wearing ${cu.wear}.` : `The person from image1 (${c.name}): exact same face, hairstyle, body and outfit from image1${c.outfit ? ` (${c.outfit})` : ''}.`,
+        wear ? `The person from image1 (${c.name}): exact same face, hairstyle and body from image1, now WEARING the garment from image2 instead of their own top/outfit (same color, fabric, cut, length and details as in image2)${cu.wear ? `, together with ${cu.wear}` : ''}.`
+          : cu.wear ? `The person from image1 (${c.name}): exact same face, hairstyle and body from image1, now wearing ${cu.wear}.` : `The person from image1 (${c.name}): exact same face, hairstyle, body and outfit from image1${c.outfit ? ` (${c.outfit})` : ''}.`,
+        wear ? `image2 is ONLY a reference for the garment itself: do NOT copy the model, face, hair, skin or body of any person shown in image2. The only person in the picture is ${c.name} from image1.` : '',
         cu.mood ? `Facial expression: ${cu.mood}.` : '',
         cu.pose ? `Pose: ${cu.pose}.` : '',
-        pImg ? `The product from image2: keep its exact shape, colors, materials, labels and real-life size.` : '',
-        lookEn ? `${lookEn}${talk ? ' Mouth closed.' : ' Full body visible from head to feet, arms free.'}` : it.mode === 'chat' ? `${chatPose}, mouth closed.` : talk ? `${it.hold || 'Holding the product up near the chest with one hand, presenting it to the camera'}, looking straight into the camera with a friendly confident smile, mouth closed, like a TikTok product review.`
+        pImg && !wear ? `The product from image2: keep its exact shape, colors, materials, labels and real-life size.` : '',
+        lookEn ? `${lookEn}${talk ? ' Mouth closed.' : ' Full body visible from head to feet, arms free.'}` : it.mode === 'chat' ? `${chatPose}, mouth closed.` : talk ? `${wear ? 'Showing off the outfit they are wearing, one hand lightly touching the garment, body slightly turned' : it.hold || 'Holding the product up near the chest with one hand, presenting it to the camera'}, looking straight into the camera with a friendly confident smile, mouth closed, like a TikTok product review.`
           : `${it.hold || 'Holding the product naturally in one hand'}, standing, full body visible from head to feet, arms relaxed and free, facing the camera.`,
         lImg ? `Inside the location from ${locN}: keep its decor, materials and lighting.` : `Background: ${it.scene || (it.mode === 'chat' ? chatBg : 'a clean bright modern setting that suits the product')}.`,
-        `${talk ? `Medium shot from the waist up${pImg ? ', the product clearly visible in frame' : ''}.` : 'Full body shot, plenty of space around the person.'} Exactly 1 person, no other people. Photorealistic, natural light, vertical 9:16, no text, no logos, no watermark.`,
+        `${talk ? (wear ? 'Medium-full shot from the knees up, the whole garment clearly visible on the body.' : `Medium shot from the waist up${pImg ? ', the product clearly visible in frame' : ''}.`) : 'Full body shot, plenty of space around the person.'} Exactly 1 person, no other people. Photorealistic, natural light, vertical 9:16, no text, no logos, no watermark.`,
       ].filter(Boolean).join('\n');
       const api = qwenGraph({ prompt: text, refs: names, ratio: '9:16', batch: 1, seed: Math.floor(Math.random() * 2 ** 48), prefix: `mcrich/img/${day}/promo` });
       const j = await comfy.submitOrWait({ w: { id: 'imagine', name: '🎨 สร้างภาพ (Qwen Image 2.1)', api, inputs: [] }, uploads,
@@ -409,9 +413,10 @@ ${facts}
       const chatP = it.mode === 'chat' && `Slight natural handheld camera, medium shot. ${it.kind === 'interview' ? 'The person answers an interviewer standing just beside the camera, like an actor at a press interview' : 'The person talks to the camera like a real person, full of personality'}. ${moveEn || 'Natural hand gestures that follow the words, head nods and tilts, shoulders move, leans in on key words, changes expression with emotion'}.${it.prop ? ' The product stays in the hand and keeps its shape.' : ''} Natural breathing and blinking, expressive face. Photorealistic, realistic lighting.`;
       const prompt = chatP || (moveEn ? `Static camera, medium shot. The person talks directly to the camera like a lively TikTok product reviewer. ${moveEn} The product stays in the hand and keeps its shape, natural breathing and blinking, expressive face. Photorealistic, realistic lighting.`
         : 'Static camera, medium shot. The person talks directly to the camera like a friendly TikTok product reviewer, holding the product and showing it: small natural hand and arm gestures, the product stays in the hand and keeps its shape, head nods and tilts with the words, natural breathing and blinking, expressive face. Photorealistic, realistic lighting.');
+      const wearP = (t) => ((it.prop?.wear || isWear(it.prop)) ? t.replace(/holding the product and showing it: /, '').replace(/The product stays in the hand and keeps its shape[.,]?/g, 'The outfit stays the same on the body, fabric moves naturally.') : t); // 👕 ใส่เสื้อ ไม่ได้ถือ
       for (const [i, s] of it.segs.entries()) {
         if (only && !only.has(i)) continue;
-        const md = it.cust?.[it.chars[s.who]?.slug]?.mood?.en; let pr = md ? `${prompt} Facial expression: ${md}.` : prompt; // 🎨 อารมณ์ที่ตั้งไว้
+        const md = it.cust?.[it.chars[s.who]?.slug]?.mood?.en; let pr = wearP(md ? `${prompt} Facial expression: ${md}.` : prompt); // 🎨 อารมณ์ที่ตั้งไว้
         const ac = charOf(it.uid, it.chars[s.who]?.slug, it.mode); // 🐾 สัตว์พูดภาษาคน: ปากงับตามจังหวะเสียง (ไม่ต้องเนียน)
         if (ac?.animal) pr = `Static camera, close-medium shot. The ${ac.species || 'animal'} talks to the camera like a funny talking-animal video: its mouth and jaw open and close clearly in rhythm with the speech, head bobs and tilts, ears and eyes react, expressive face. It stays a real ${ac.species || 'animal'} with the same fur and markings, no human features. Photorealistic.`;
         const j = await comfy.submitOrWait({ w, values: txt ? { [txt.key]: pr } : {}, talkSecs: s.d, files: { [iIn.key]: key(s.who), [aIn.key]: { path: path.join(d, s.f), name: 'line.wav', as: `promo_${it.id}_s${i}.wav`, sub: 'mcrich/promo' } },

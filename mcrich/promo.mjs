@@ -179,7 +179,8 @@ ${polish || draft ? `บทที่ผู้ใช้พิมพ์มา (อ
   };
 
   // บทที่พี่เกลา/แก้เองแล้ว → ใช้ตรงตามนั้น ไม่ผ่าน AI อีก (who 0 = ตัวแรก, 1 = ตัวที่สอง)
-  const scriptIn = (x, n) => (Array.isArray(x) ? x : []).map((l) => ({ who: n === 2 && Number(l?.who) === 1 ? 1 : 0, text: clean(String(l?.text || ''), 200), ...(l?.q ? { q: clean(l.q, 60) } : {}) })).filter((l) => l.text).slice(0, 40);
+  const scriptIn = (x, n) => (Array.isArray(x) ? x : []).map((l) => ({ who: n === 2 && Number(l?.who) === 1 ? 1 : 0, text: clean(String(l?.text || ''), 200), ...(l?.q ? { q: clean(l.q, 60) } : {}), ...(l?.shot ? { shot: clean(l.shot, 200) } : {}) })).filter((l) => l.text).slice(0, 40);
+  const CUTS = { off: 'ไม่ใช้', auto: 'ผสม (AI เลือก)', all: 'พากย์ล้วน' }; // 🎞️ ช็อตเล่าเรื่อง: ช่วงที่ไม่เห็นคนพูด ได้ยินเสียงตัวละครทับ (ลูกศรพุ่ง · สินค้าทำงาน)
   const kindOf = (b) => (b.mode === 'chat' && KINDS[b.kind] ? b.kind : b.mode === 'chat' ? 'intro' : '');
   const toneOf = (b) => (b.mode === 'chat' ? (CHAT_TONES[b.tone] ? b.tone : 'fun') : TONES[b.tone] ? b.tone : 'fun');
   const toneTxt = (it) => (it.mode === 'chat' ? CHAT_TONES[it.tone] || CHAT_TONES.fun : TONES[it.tone] || TONES.fun);
@@ -290,12 +291,38 @@ ${duo ? `ตัวละคร 2 คนคุยสลับกัน:\n${who}` 
     const it = { id, uid: Number(req.uid), at: Date.now(), mode, kind, story: story ? { id: story.id, title: story.title } : null, status: 'writing', len, tone: toneOf(b), note: clean(b.note, 300),
       chars: chars.map((c) => ({ slug: c.slug, name: c.name, voice: c.voice || '' })), prop: prop ? { slug: prop.slug, title: prop.title, link: prop.link, price: prop.price, rate: prop.rate, wear: isWear(prop) } : null,
       loc: loc ? clean(b.loc, 40) : '', src: src ? { id: src.id, start, end, dur, audio: !!src.audio } : null, dur,
-      script: isTalk(mode) ? scriptIn(b.script, chars.length) : [], text: textIn(b.text), cust: custIn(b.cust, chars.map((c) => c.slug)), look: dirIn(b.look), move: isTalk(mode) ? dirIn(b.move) : { th: '', en: '' },
+      script: isTalk(mode) ? scriptIn(b.script, chars.length) : [], cuts: isTalk(mode) && CUTS[b.cuts] ? b.cuts : 'off', text: textIn(b.text), cust: custIn(b.cust, chars.map((c) => c.slug)), look: dirIn(b.look), move: isTalk(mode) ? dirIn(b.move) : { th: '', en: '' },
       title: clean(b.title, 80) || `${chars.map((c) => c.name).join(' & ')} · ${prop ? prop.title.slice(0, 30) : story ? `${KINDS[kind]} ${story.title.slice(0, 24)}` : KINDS[kind] || MODES[mode]}`, keys: [], parts: [], segs: [], lines: [], caption: '', tags: [] };
     saveItem(it);
     res.json({ item: view(it) });
     build(it.id).catch((e) => { const x = readJ(itemF(id)); if (x) fail(x, e.message); log('promo build', id, e.message); });
   }));
+
+  // 🎞️ วางช็อตเล่าเรื่อง (AI): auto = เลือก 30–50% ของประโยคที่เล่าด้วยภาพได้ดีกว่า · all = ทุกประโยค ไม่เห็นหน้าคน (โชว์สินค้า/เหตุการณ์ล้วน)
+  //   บรรทัด "ภาพ: ..." ที่พี่เขียนเอง = บังคับเป็นช็อตเล่าเรื่องตามนั้น (AI แค่แปลอังกฤษ)
+  async function planCuts(it, lines, chars, prop) {
+    const all = it.cuts === 'all'; const auto = it.cuts === 'auto';
+    const o = await geminiJson(`คุณคือผู้กำกับคลิป TikTok ไทย แนวตั้ง 9:16 วางช็อตภาพให้บทพากย์ต่อไปนี้ (เสียงพูดของตัวละครยังอยู่เหมือนเดิม)
+ตัวละคร: ${chars.map((c, i) => `${i ? 'B' : 'A'} = ${c.name}${c.animal ? ` (${c.species || 'สัตว์'})` : ''}`).join(', ')}
+${prop ? `สินค้า: ${prop.title}${prop.pitch ? ` · จุดขาย: ${prop.pitch}` : ''}` : ''}
+บท:
+${lines.map((l, i) => `${i}. ${chars[l.who]?.name || ''}: ${l.text}${l.shot ? `  [ภาพที่ผู้ใช้กำหนด: ${l.shot}]` : ''}`).join('\n')}
+งาน: สำหรับแต่ละประโยค ตัดสินว่าใช้ "ภาพคนพูดหน้ากล้อง" หรือ "ช็อตเล่าเรื่อง" (ไม่เห็นคนพูด ได้ยินเสียงทับ เช่น ลูกศรพุ่งผ่านท้องฟ้าไปโดนอีกฝั่ง, มือกดปุ่มแล้วเครื่องทำงาน, ไอน้ำพุ่ง, ซูมรายละเอียดสินค้า, หมุนโชว์สินค้า)
+${all ? '- ทุกประโยคต้องเป็นช็อตเล่าเรื่อง ห้ามเห็นหน้าคน เห็นได้แค่มือ เน้นสินค้าทำงานจริง/ใช้งานจริง/รายละเอียด ไล่เรื่องให้ต่อเนื่อง' : auto ? '- เลือกเป็นช็อตเล่าเรื่องประมาณ 30–50% ของประโยค เฉพาะประโยคที่ภาพเหตุการณ์/การใช้สินค้าเล่าได้ดีกว่าคนพูด · ประโยคฮุคแรกและประโยคชวนซื้อท้ายสุดให้เห็นคนพูด' : '- ใช้ช็อตเล่าเรื่องเฉพาะประโยคที่ผู้ใช้กำหนดภาพไว้เท่านั้น'}
+- ประโยคที่ผู้ใช้กำหนดภาพไว้ ต้องเป็นช็อตเล่าเรื่องตามที่กำหนด
+- ช็อตเล่าเรื่อง 1 ช็อต = ภาพเดียวที่ขยับได้ 3–6 วินาที บอกให้ชัดว่าอะไรเคลื่อนไหวอย่างไร และกล้องทำอะไร
+- en: ภาษาอังกฤษ 1–2 ประโยค สำหรับสร้างภาพ+ทำให้ขยับ · ถ้ามีสินค้าในภาพ ให้เขียนว่า "the product" · ถ้าเห็นตัวละคร ให้ใส่ชื่อ A หรือ B ใน with (เห็นได้ไม่เกิน 1 คน)
+ตอบ JSON เท่านั้น: {"shots":[{"i":0,"cut":true,"th":"คำอธิบายช็อตภาษาไทยสั้นๆ","en":"...","with":"A|B|none","product":true}]} (ประโยคที่เป็นคนพูด: cut=false ไม่ต้องมี th/en)`).catch((e) => { log('promo cuts', it.id, e.message); return null; });
+    const sh = Array.isArray(o?.shots) ? o.shots : [];
+    for (const [i, l] of lines.entries()) {
+      const x = sh.find((v) => Number(v?.i) === i); const forced = !!l.shot;
+      const en = clean(x?.en, 600) || (all ? (prop ? 'Close-up of the product on a clean surface, the product slowly rotates, soft studio light, shallow depth of field.' : 'Cinematic atmospheric establishing shot of the scene, slow camera push-in.') : '');
+      if (!(x?.cut || forced || all) || !en) { delete l.cut; continue; }
+      const w = String(x.with || '').trim().toUpperCase(); const wi = all ? -1 : w === 'A' ? 0 : w === 'B' && chars[1] ? 1 : -1;
+      l.cut = { th: clean(l.shot || x?.th, 200), en, with: wi, product: !!prop && x?.product !== false };
+    }
+    if (auto && lines.length > 1 && lines.every((l) => l.cut)) delete lines[0].cut; // ผสม = ต้องมีคนพูดอย่างน้อย 1 ช่วง
+  }
 
   // ---- ขั้น 1: บท/เสียง (พูด) หรือ ตัดคลิปต้นแบบ (เต้น/แทนคน) → ขั้น 2: ภาพหลัก ----
   async function build(id) {
@@ -321,7 +348,7 @@ ${facts}
 กฎ: ภาษาพูดไทยธรรมชาติ ประโยคสั้น พูดเป็นตัวละครตามนิสัย · ${rules}
 ตอบเป็น JSON เท่านั้น: {"lines":[{"who":"A","text":"..."}],"caption":"แคปชั่นโพสต์ 1–3 บรรทัด ปิดท้ายด้วย {LINK}","hashtags":["5-7 แท็กภาษาไทย/อังกฤษ ขึ้นต้นด้วย #"],"scene":"ถ้าไม่มีฉาก: บรรยายฉากที่เข้ากับสินค้า เป็นภาษาอังกฤษ 1 ประโยค","hold":"ท่าถือ/ใช้สินค้าตอนรีวิว ภาษาอังกฤษ 1 ประโยค"}`);
       const isB = (w) => { w = String(w || '').trim().toLowerCase(); return w === 'b' || w === String(chars[1]?.name || '').toLowerCase() || w === String(chars[1]?.slug || '').toLowerCase() || /^(b|2)\b/.test(w); };
-      let lines = fixed ? fixed.map((l) => ({ who: duo ? l.who : 0, text: l.text, ...(l.q ? { q: l.q } : {}) })) : chat ? chatLines(o, chars) : (Array.isArray(o.lines) ? o.lines : []).map((l) => ({ who: duo && isB(l?.who) ? 1 : 0, text: clean(String(l?.text || '').replace(/[\u{1F000}-\u{1FFFF}☀-➿*#"[\]{}()]/gu, '').replace(/https?:\/\/\S+/g, ''), 200) })).filter((l) => l.text).slice(0, 40);
+      let lines = fixed ? fixed.map((l) => ({ who: duo ? l.who : 0, text: l.text, ...(l.q ? { q: l.q } : {}), ...(l.shot ? { shot: l.shot } : {}) })) : chat ? chatLines(o, chars) : (Array.isArray(o.lines) ? o.lines : []).map((l) => ({ who: duo && isB(l?.who) ? 1 : 0, text: clean(String(l?.text || '').replace(/[\u{1F000}-\u{1FFFF}☀-➿*#"[\]{}()]/gu, '').replace(/https?:\/\/\S+/g, ''), 200) })).filter((l) => l.text).slice(0, 40);
       if (!lines.length) throw new Error('AI เขียนบทไม่สำเร็จ ลองใหม่');
       if (duo && new Set(lines.map((l) => l.who)).size < 2) lines = lines.map((l, i) => ({ ...l, who: i % 2 })); // AI ระบุคนพูดไม่ได้ → สลับกันพูด
       // เสียงทีละประโยค (ElevenLabs เสียงประจำตัว) → ได้เวลาแต่ละประโยค ใช้ทำซับ
@@ -332,9 +359,11 @@ ${facts}
         const wav = path.join(d, `l${i}.wav`); await ff(['-i', mp3, '-af', 'silenceremove=start_periods=1:start_threshold=-45dB,areverse,silenceremove=start_periods=1:start_threshold=-45dB,areverse', '-ac', '1', '-ar', '44100', wav]);
         l.f = `l${i}.wav`; l.d = Math.round((await secsOf(wav)) * 1000) / 1000;
       }
-      // ช่วงคลิปพูด: ประโยคติดกันของคนเดียวกัน รวมไม่เกิน 13 วิ
+      // 🎞️ ช็อตเล่าเรื่อง: ประโยคไหนไม่ต้องเห็นคนพูด (เสียงพากย์ทับภาพเหตุการณ์/สินค้าทำงาน)
+      if ((it.cuts && it.cuts !== 'off') || lines.some((l) => l.shot)) await planCuts(it, lines, chars, prop);
+      // ช่วงคลิปพูด: ประโยคติดกันของคนเดียวกัน รวมไม่เกิน 13 วิ · ช็อตเล่าเรื่อง = 1 ประโยคต่อช่วง
       const segs = [];
-      for (const [i, l] of lines.entries()) { const s = segs[segs.length - 1]; const add = l.d + GAP; if (s && s.who === l.who && s.d + add <= SEG_MAX) { s.lines.push(i); s.d += add; } else segs.push({ who: l.who, lines: [i], d: l.d }); }
+      for (const [i, l] of lines.entries()) { const s = segs[segs.length - 1]; const add = l.d + GAP; if (l.cut) segs.push({ who: l.who, lines: [i], d: l.d, cut: l.cut }); else if (s && !s.cut && s.who === l.who && s.d + add <= SEG_MAX) { s.lines.push(i); s.d += add; } else segs.push({ who: l.who, lines: [i], d: l.d }); }
       for (const [k, s] of segs.entries()) {
         const list = path.join(d, `s${k}.txt`); const sil = path.join(d, 'gap.wav'); const tail = path.join(d, 'tail.wav');
         if (!fs.existsSync(sil)) { await ff(['-f', 'lavfi', '-i', `anullsrc=r=44100:cl=mono`, '-t', String(GAP), sil]); await ff(['-f', 'lavfi', '-i', `anullsrc=r=44100:cl=mono`, '-t', String(TAIL), tail]); }
@@ -360,8 +389,10 @@ ${facts}
     const loc = it.loc ? drama?.locFor?.(it.uid, it.loc, '') : null;
     const day = new Date().toISOString().slice(2, 10).replace(/-/g, '');
     const lookEn = await dirEn(it.look); if (it.look?.th && lookEn && !it.look.en) it.look.en = lookEn; // 🎬 กำกับภาพหลัก
-    it.keys = []; it.status = 'keys';
+    it.keys = []; it.ckeys = []; it.status = 'keys';
+    const talkKeys = !isTalk(it.mode) || !(it.segs || []).length || it.segs.some((x) => !x.cut); // พากย์ล้วน = ไม่ต้องมีภาพตัวละครพูด
     for (const [k, c] of chars.entries()) {
+      if (!talkKeys) break;
       const pImg = prop ? { path: prop.img.file, as: prop.img.name, sub: prop.img.sub } : null;
       const lImg = loc ? { path: loc.file, as: loc.name, sub: loc.sub } : null;
       const uploads = [{ path: c.file, as: c.fname || path.basename(c.file), sub: c.sub }, ...(pImg ? [pImg] : []), ...(lImg ? [lImg] : [])];
@@ -395,8 +426,28 @@ ${facts}
         ref: { kind: 'promo', id: it.id, step: 'key', k, prompt: text.slice(0, 4000) }, label: `${it.mode === 'chat' ? '💬' : '🛍️'} ภาพหลัก · ${c.name} · ${(prop?.title || KINDS[it.kind] || '').slice(0, 24)}`, uid: it.uid });
       it.keys.push({ job: j.id, char: c.name, status: j.status === 'waiting' ? 'waiting' : 'queued' });
     }
+    // 🎞️ ภาพตั้งต้นของช็อตเล่าเรื่อง (ทีละช่วง): ตัวละครที่เห็น (ถ้ามี) + สินค้า + ฉาก
+    for (const [i, sg] of (it.segs || []).entries()) {
+      if (!sg.cut) continue; const cut = sg.cut; const c = cut.with >= 0 ? chars[cut.with] : null;
+      const pImg = prop && cut.product ? { path: prop.img.file, as: prop.img.name, sub: prop.img.sub } : null;
+      const lImg = loc ? { path: loc.file, as: loc.name, sub: loc.sub } : null;
+      const ups = [...(c ? [{ path: c.file, as: c.fname || path.basename(c.file), sub: c.sub }] : []), ...(pImg ? [pImg] : []), ...(lImg ? [lImg] : [])];
+      const n = (u) => `image${ups.indexOf(u) + 1}`; const wear = pImg && isWear(prop);
+      const text = [
+        `${cut.en}`,
+        c ? (c.animal ? `The ${c.species || 'animal'} is the one from ${n(ups[0])} (${c.name}): same species, fur and markings.` : `The person is ${c.name} from ${n(ups[0])}: exact same face, hairstyle${wear ? '' : ' and outfit'}.`) : 'No faces visible; at most hands or arms of a person.',
+        pImg ? (wear ? `The garment from ${n(pImg)} (only the garment, do not copy any model from ${n(pImg)}).` : `The product is the one from ${n(pImg)}: keep its exact shape, colors, materials, labels and real-life size.`) : '',
+        lImg ? `Setting: the location from ${n(lImg)}, same decor and lighting.` : it.scene ? `Setting: ${it.scene}.` : '',
+        'Cinematic dramatic composition, the first frame of a dynamic shot. Photorealistic, natural light, vertical 9:16, no text, no logos, no watermark.',
+      ].filter(Boolean).join('\n');
+      const api = qwenGraph({ prompt: text, refs: ups.map((u) => `${u.sub}/${u.as}`), ratio: '9:16', batch: 1, seed: Math.floor(Math.random() * 2 ** 48), prefix: `mcrich/img/${day}/promo` });
+      const j = await comfy.submitOrWait({ w: { id: 'imagine', name: '🎨 สร้างภาพ (Qwen Image 2.1)', api, inputs: [] }, uploads: ups,
+        ref: { kind: 'promo', id: it.id, step: 'ckey', s: i, prompt: text.slice(0, 4000) }, label: `🎞️ ภาพช็อต ${i + 1} · ${(cut.th || cut.en).slice(0, 30)}`, uid: it.uid });
+      it.ckeys[i] = { job: j.id, char: '🎞️', status: j.status === 'waiting' ? 'waiting' : 'queued' };
+    }
     saveItem(it);
   }
+  const keysReady = (it) => (it.keys || []).every((x) => x.status === 'done' && x.file) && (it.ckeys || []).every((x) => !x || (x.status === 'done' && x.file));
 
   // ขั้น 3: ภาพหลักครบ → คลิป (พูดทีละช่วง / เต้น / แทนคน)
   // only = Set ของลำดับช่วงที่จะส่งใหม่ (🔁 ทำเฉพาะช่วงที่พัง) · ไม่ระบุ = ส่งทุกช่วง
@@ -414,8 +465,18 @@ ${facts}
       const prompt = chatP || (moveEn ? `Static camera, medium shot. The person talks directly to the camera like a lively TikTok product reviewer. ${moveEn} The product stays in the hand and keeps its shape, natural breathing and blinking, expressive face. Photorealistic, realistic lighting.`
         : 'Static camera, medium shot. The person talks directly to the camera like a friendly TikTok product reviewer, holding the product and showing it: small natural hand and arm gestures, the product stays in the hand and keeps its shape, head nods and tilts with the words, natural breathing and blinking, expressive face. Photorealistic, realistic lighting.');
       const wearP = (t) => ((it.prop?.wear || isWear(it.prop)) ? t.replace(/holding the product and showing it: /, '').replace(/The product stays in the hand and keeps its shape[.,]?/g, 'The outfit stays the same on the body, fabric moves naturally.') : t); // 👕 ใส่เสื้อ ไม่ได้ถือ
+      const mw = it.segs.some((x) => x.cut) ? comfy.role('motion') : null; if (it.segs.some((x) => x.cut) && !mw) throw new Error('ยังไม่ได้ตั้ง workflow "ภาพเคลื่อนไหว (Wan)" ในหน้า ComfyUI (ใช้กับช็อตเล่าเรื่อง)');
+      const mImg = mw?.inputs.find((x) => x.kind === 'image'); const mTxt = mw?.inputs.find((x) => x.kind === 'text' && !/neg/i.test(`${x.input} ${x.title}`));
       for (const [i, s] of it.segs.entries()) {
         if (only && !only.has(i)) continue;
+        if (s.cut) { // 🎞️ ช็อตเล่าเรื่อง: ภาพตั้งต้น → Wan ขยับตามคำอธิบาย (ไม่ทำปาก) · เสียงพากย์ใส่ตอนประกอบ
+          const ck = it.ckeys?.[i]; if (!ck?.file) throw new Error(`ภาพช็อตเล่าเรื่อง ${i + 1} ยังไม่พร้อม`);
+          const mp = `${s.cut.en} Smooth dynamic cinematic motion with realistic physics, the camera follows the action.${s.cut.with >= 0 ? ' The person keeps the same face and outfit.' : ''}${s.cut.product ? ' The product keeps its exact shape, colors and labels.' : ''} Nobody speaks, mouths closed. No text, no subtitles.`;
+          const j = await comfy.submitOrWait({ w: mw, values: mTxt ? { [mTxt.key]: mp } : {}, motionSecs: Math.min(7, Math.max(2, s.d)), files: { [mImg.key]: { path: ck.file, name: `cut${path.extname(ck.file)}`, as: `promo_${it.id}_c${i}${path.extname(ck.file)}`, sub: 'mcrich/promo' } },
+            ref: { kind: 'promo', id: it.id, step: 'part', part: i }, label: `🎞️ ช็อตเล่าเรื่อง ${i + 1}/${it.segs.length} · ${(s.cut.th || s.cut.en).slice(0, 24)}`, uid: it.uid, prefix: `mcrich/promo/${it.id}_${i}` });
+          it.parts[i] = { job: j.id, char: '🎞️', status: j.status === 'waiting' ? 'waiting' : 'queued' };
+          continue;
+        }
         const md = it.cust?.[it.chars[s.who]?.slug]?.mood?.en; let pr = wearP(md ? `${prompt} Facial expression: ${md}.` : prompt); // 🎨 อารมณ์ที่ตั้งไว้
         const ac = charOf(it.uid, it.chars[s.who]?.slug, it.mode); // 🐾 สัตว์พูดภาษาคน: ปากงับตามจังหวะเสียง (ไม่ต้องเนียน)
         if (ac?.animal) pr = `Static camera, close-medium shot. The ${ac.species || 'animal'} talks to the camera like a funny talking-animal video: its mouth and jaw open and close clearly in rhythm with the speech, head bobs and tilts, ears and eyes react, expressive face. It stays a real ${ac.species || 'animal'} with the same fur and markings, no human features. Photorealistic.`;
@@ -441,7 +502,7 @@ ${facts}
   app.post('/api/promo/:id/retry', auth, admin(async (req, res) => {
     const it = getItem(req.uid, req.params.id); if (!it) return res.status(404).json({ error: 'ไม่พบงาน' });
     if (it.status !== 'error') return res.status(409).json({ error: 'งานนี้ไม่ได้ติดข้อผิดพลาด' });
-    if (!(it.keys || []).length || !it.keys.every((k) => k.status === 'done' && k.file) || !(it.parts || []).length) return res.status(409).json({ error: 'ภาพหลักยังไม่ครบ · ใช้ 🔄 ทำภาพ+คลิปใหม่' });
+    if (!((it.keys || []).length || (it.ckeys || []).some(Boolean)) || !keysReady(it) || !(it.parts || []).length) return res.status(409).json({ error: 'ภาพหลักยังไม่ครบ · ใช้ 🔄 ทำภาพ+คลิปใหม่' });
     const redo = new Set();
     for (const [i, p] of it.parts.entries()) {
       const j = p?.job && comfy.jobGet(p.job); const o = j?.status === 'done' && (j.outputs || []).find((x) => x.kind === 'video');
@@ -457,10 +518,10 @@ ${facts}
   comfy.onDone(async (j) => {
     if (j.ref?.kind !== 'promo') return;
     const f = itemF(j.ref.id); const it = f && readJ(f); if (!it || it.status === 'done') return;
-    const step = j.ref.step; const list = step === 'key' ? it.keys : it.parts; const p = list?.[step === 'key' ? j.ref.k : j.ref.part]; if (!p || p.job !== j.id) return;
+    const step = j.ref.step; const isKey = step === 'key' || step === 'ckey'; const list = step === 'key' ? it.keys : step === 'ckey' ? it.ckeys : it.parts; const p = list?.[step === 'key' ? j.ref.k : step === 'ckey' ? j.ref.s : j.ref.part]; if (!p || p.job !== j.id) return;
     if (it.status === 'error') {
       // งานพังไปแล้ว แต่ช่วงที่ค้างบน pod ส่งผลกลับมาทีหลัง → เก็บผลไว้ · ครบทุกช่วงเมื่อไรประกอบคลิปต่อเอง (ไม่ต้องกดทำใหม่/ไม่เปลือง pod)
-      const o = j.status === 'done' && (j.outputs || []).find((x) => x.kind === (step === 'key' ? 'image' : 'video'));
+      const o = j.status === 'done' && (j.outputs || []).find((x) => x.kind === (isKey ? 'image' : 'video'));
       if (!o) return;
       p.status = 'done'; p.file = comfy.outFile(j, o.f); saveItem(it);
       if (step === 'part' && it.parts.every((x) => x.status === 'done' && x.file)) { it.err = ''; it.status = 'clips'; saveItem(it); try { await finish(it.id); } catch (e) { fail(readJ(f) || it, e.message); } }
@@ -468,12 +529,12 @@ ${facts}
     }
     p.status = j.status;
     if (j.status === 'error') return fail(it, `${p.char}: ${clean(j.error, 200) || 'งานบน pod ไม่สำเร็จ'}`);
-    const o = (j.outputs || []).find((x) => x.kind === (step === 'key' ? 'image' : 'video'));
-    if (j.status === 'done' && !o) return fail(it, `pod ไม่ได้ส่ง${step === 'key' ? 'ภาพ' : 'วิดีโอ'}กลับมา`);
+    const o = (j.outputs || []).find((x) => x.kind === (isKey ? 'image' : 'video'));
+    if (j.status === 'done' && !o) return fail(it, `pod ไม่ได้ส่ง${isKey ? 'ภาพ' : 'วิดีโอ'}กลับมา`);
     if (o) p.file = comfy.outFile(j, o.f);
     saveItem(it);
     try {
-      if (step === 'key' && it.keys.every((x) => x.status === 'done' && x.file)) await sendParts(it);
+      if (isKey && keysReady(it)) await sendParts(it);
       if (step === 'part' && it.parts.every((x) => x.status === 'done' && x.file)) await finish(it.id);
     } catch (e) { fail(readJ(f) || it, e.message); log('promo step', it.id, e.message); }
   });
@@ -486,7 +547,9 @@ ${facts}
     if (isTalk(it.mode)) {
       const segs = []; const cues = []; const qs = []; let t = 0;
       for (const [i, s] of it.segs.entries()) {
-        const out = path.join(d, `p${i}.mp4`); await ff(['-i', it.parts[i].file, '-vf', `${FIT(W, H)},${fill(s.d)}`, '-an', ...ENC, out]); segs.push(out);
+        const out = path.join(d, `p${i}.mp4`); let slow = '';
+        if (s.cut) { const vd = await secsOf(it.parts[i].file).catch(() => 0); if (vd > 0 && vd < s.d) slow = `setpts=${Math.min(1.6, s.d / vd).toFixed(3)}*PTS,`; } // ช็อตสั้นกว่าเสียง → สโลว์เล็กน้อย (ไม่เกิน 1.6 เท่า) ที่เหลือค้างเฟรมท้าย
+        await ff(['-i', it.parts[i].file, '-vf', `${slow}${FIT(W, H)},${fill(s.d)}`, '-an', ...ENC, out]); segs.push(out);
         let lt = t; for (const li of s.lines) { const L = it.lines[li]; if (L.q) qs.push({ a: lt, t: L.q }); const pcs = splitText(L.text); const per = L.d / pcs.length; pcs.forEach((x, n) => cues.push({ a: lt + n * per, b: lt + (n + 1) * per, t: x })); lt += L.d + GAP; }
         t += s.d;
       }
@@ -519,14 +582,18 @@ ${facts}
   // ---- ดู/จัดการ ----
   const view = (it) => ({ id: it.id, at: it.at, mode: it.mode, kind: it.kind || '', story: it.story || null, modeLabel: it.mode === 'chat' ? `💬 ${KINDS[it.kind] || MODES.chat}` : MODES[it.mode], title: it.title, tone: it.tone, chars: it.chars.map((c) => ({ slug: c.slug, name: c.name })), prop: it.prop, loc: it.loc, dur: it.dur, len: it.len,
     status: it.status, err: it.err || '', keys: (it.keys || []).map((k, i) => ({ char: k.char, status: k.status, img: k.file ? `api/promo/${it.id}/key/${i}` : '' })), parts: (it.parts || []).map((p) => ({ char: p.char, status: p.status })),
-    lines: (it.lines || []).map((l) => ({ who: it.chars[l.who]?.name || '', text: l.text, ...(l.q ? { q: l.q } : {}) })), look: it.look || null, move: it.move || null, text: it.text || null, out: it.out || null, hd: it.hd || null, caption: it.status === 'done' ? it.caption : '', tags: it.tags || [], planned: it.planned || null,
-    thumb: it.status === 'done' ? `api/promo/${it.id}/file/thumb.jpg` : (it.keys?.[0]?.file ? `api/promo/${it.id}/key/0` : '') });
+    lines: (it.lines || []).map((l) => ({ who: it.chars[l.who]?.name || '', text: l.text, ...(l.q ? { q: l.q } : {}), ...(l.cut ? { cut: l.cut.th || l.cut.en } : {}) })), cuts: it.cuts || 'off', ckeys: (it.ckeys || []).map((k, i) => (k ? { status: k.status, img: k.file ? `api/promo/${it.id}/ckey/${i}` : '' } : null)), look: it.look || null, move: it.move || null, text: it.text || null, out: it.out || null, hd: it.hd || null, caption: it.status === 'done' ? it.caption : '', tags: it.tags || [], planned: it.planned || null,
+    thumb: it.status === 'done' ? `api/promo/${it.id}/file/thumb.jpg` : (it.keys?.[0]?.file ? `api/promo/${it.id}/key/0` : (() => { const i = (it.ckeys || []).findIndex((k) => k?.file); return i >= 0 ? `api/promo/${it.id}/ckey/${i}` : ''; })()) });
   app.get('/api/promo', auth, admin(async (req, res) => {
     const items = fs.readdirSync(ITEMS).filter((f) => f.endsWith('.json')).map((f) => readJ(path.join(ITEMS, f))).filter((it) => it && it.uid === Number(req.uid)).sort((a, b) => b.at - a.at).slice(0, 60);
     res.json({ items: items.map(view) });
   }));
   app.get('/api/promo/:id/key/:k', auth, admin(async (req, res) => {
     const it = getItem(req.uid, req.params.id); const k = it?.keys?.[Number(req.params.k)];
+    if (!k?.file || !fs.existsSync(k.file)) return res.status(404).json({ error: 'ยังไม่มีภาพ' }); res.sendFile(k.file);
+  }));
+  app.get('/api/promo/:id/ckey/:k', auth, admin(async (req, res) => {
+    const it = getItem(req.uid, req.params.id); const k = it?.ckeys?.[Number(req.params.k)];
     if (!k?.file || !fs.existsSync(k.file)) return res.status(404).json({ error: 'ยังไม่มีภาพ' }); res.sendFile(k.file);
   }));
   app.get('/api/promo/:id/file/:name', auth, admin(async (req, res) => {
@@ -538,7 +605,7 @@ ${facts}
   }));
   app.delete('/api/promo/:id', auth, admin(async (req, res) => {
     const it = getItem(req.uid, req.params.id); if (!it) return res.status(404).json({ error: 'ไม่พบ' });
-    for (const x of [...(it.keys || []), ...(it.parts || [])]) if (x.job && x.status !== 'done') await comfy.cancelJob?.(x.job).catch(() => {});
+    for (const x of [...(it.keys || []), ...(it.ckeys || []).filter(Boolean), ...(it.parts || [])]) if (x?.job && x.status !== 'done') await comfy.cancelJob?.(x.job).catch(() => {});
     fs.rmSync(dirOf(it), { recursive: true, force: true }); fs.rmSync(itemF(it.id), { force: true }); res.json({ ok: true });
   }));
   // 🔄 ทำภาพหลัก + คลิปใหม่ (บท/เสียงเดิม) · ใช้ตอนภาพไม่สวยหรืองานล้ม

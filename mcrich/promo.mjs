@@ -14,6 +14,7 @@ import { elTts, geminiJson } from './video.mjs';
 import { qwenGraph } from './comfy.mjs';
 import { fpsOf, fitLen, capOf } from './trend.mjs';
 import { addWorkSource, ym, safeName, DRIVE_ROOT } from './works.mjs';
+import { locGroup } from './drama.mjs';
 
 const W = 720, H = 1280, FPS = 25, SEG_MAX = 13, GAP = 0.18, TAIL = 0.5;
 export const MODES = { talk: 'พูดรีวิวหน้ากล้อง', chat: 'ตัวละครคุยกัน', dance: 'เต้นกับสินค้า', replace: 'แทนคนในคลิป' };
@@ -124,7 +125,7 @@ export function registerPromo(app, { q, auth, wrap, log, DATA_DIR, drama, comfy,
     const CV = await castVoices(req.uid);
     const chars = (drama?.charList?.(req.uid) || []).map((m) => { const P = m.poses || []; const im = P.find((p) => p.id === m.main) || P.find((p) => p.frame === 'full') || P[0];
       return { slug: m.slug, name: m.name || m.slug, full: P.some((p) => p.frame === 'full'), voice: /^[\w-]{6,60}$/.test(m.profile?.voiceId || '') || !!CV[m.slug], voiceName: clean(m.profile?.voiceName, 80) || CV[m.slug]?.name || '', img: im ? `api/drama/chars/${m.slug}/${im.id}` : '' }; }).filter((c) => c.img);
-    const locs = (drama?.locList?.(req.uid) || []).filter((m) => m.imgs?.length).map((m) => { const im = m.imgs.find((x) => x.id === m.main) || m.imgs[0]; return { slug: m.slug, name: m.name || m.slug, group: m.group || (/^pop-/.test(m.slug) ? 'ฉาก_นิยม' : ''), img: `api/drama/locs/${m.slug}/${im.id}?v=${im.at}` }; });
+    const locs = (drama?.locList?.(req.uid) || []).filter((m) => m.imgs?.length).map((m) => { const im = m.imgs.find((x) => x.id === m.main) || m.imgs[0]; return { slug: m.slug, name: m.name || m.slug, group: locGroup(m), img: `api/drama/locs/${m.slug}/${im.id}?v=${im.at}` }; });
     const stories = (await q("SELECT id, title FROM prompt_items WHERE user_id=$1 AND kind='script' ORDER BY id DESC LIMIT 40", [req.uid])).rows.map((r) => ({ id: r.id, title: clean(r.title, 80) || `บท ${r.id}` }));
     res.json({ modes: MODES, roles, chars, locs, tones: TONES, chatTones: CHAT_TONES, kinds: KINDS, stories, image: true, el: !!process.env.ELEVENLABS_API_KEY });
   }));

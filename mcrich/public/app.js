@@ -454,7 +454,7 @@ const PS_GROUPS = () => { const A = !!SCV?.admin; return [
   ['make', 'ผลิต', [A && ['board', 'บอร์ดผลิต'], A && ['comfy', 'ComfyUI']]],
   ['done', 'ผลงาน', [A && ['works', '🗂️ ผลงาน']]],
   ['write', 'เขียน', [['story', 'เขียนเรื่อง'], ['script', 'บทละคร']]],
-  ['lib', 'คลัง', [['char', 'ตัวละคร'], ['scene', 'ฉาก'], A && ['locang', 'มุมฉาก'], A && ['prop', 'สินค้า'], ['lib', 'โฟลเดอร์']]],
+  ['lib', 'คลัง', [['char', 'ตัวละคร'], ['scene', 'ฉาก'], A && ['locang', 'คลังฉาก'], A && ['prop', 'สินค้า'], ['lib', 'โฟลเดอร์']]],
   ['gen', 'สร้าง', [A && ['img', 'สร้างภาพ'], A && ['video', 'สร้างวิดีโอ'], A && ['chat', 'ตัวละครคุยกัน'], A && ['promo', 'ตัวละครขายของ'], A && ['trend', 'คลิปเทรนด์'], A && ['avatar', 'รีวิวอวตาร']]],
 ].map(([k, l, it]) => [k, l, it.filter(Boolean)]).filter((g) => g[2].length); };
 const PS_TABS = (cur) => {
@@ -3000,7 +3000,7 @@ function scStyleHtml(S, B) {
   const opts = [...locs].sort((a, b) => (b.slug === B.locWant) - (a.slug === B.locWant)).flatMap((m) => m.imgs.map((im, i) => [`${m.slug}|${im.id}`, `${m.name || m.slug} · ${(LOC_ANG.find((x) => x[0] === im.angle) || [])[1] || i + 1}${m.slug === B.locWant ? ' · แนะนำจากบท' : ''}`, im.url]));
   const sel = opts.find((o) => o[0] === cur);
   return `<details class="sc-style"${B.style || B.loc || B.prop || B.phone?.on ? ' open' : ''}><summary><b>🎨 สไตล์ฉาก</b> <span class="muted">ภาพฉาก + แสง/สี ใช้กับปุ่ม 🎨 ภาพช็อต ทุกบรรทัดในฉากย่อยนี้</span></summary>
-    <div class="sc-st-row">${sel ? `<img src="${sel[2]}" alt="" class="sc-st-img">` : '<div class="sc-st-img empty">ไม่มีภาพฉาก</div>'}<label class="f" for="bloc" style="flex:1;min-width:0">ภาพฉาก (เป็น image2)<select id="bloc"><option value="">— ไม่ใช้ภาพฉาก —</option>${opts.map((o) => `<option value="${esc(o[0])}"${o[0] === cur ? ' selected' : ''}>${esc(o[1])}</option>`).join('')}</select></label></div>
+    <div class="sc-st-row">${sel ? `<img src="${sel[2]}" alt="" class="sc-st-img">` : '<div class="sc-st-img empty">ไม่มีภาพฉาก</div>'}<label class="f" for="bloc" style="flex:1;min-width:0">ภาพฉาก (เป็น image2)<select id="bloc"><option value="">— ไม่ใช้ภาพฉาก —</option>${((og) => [...(og.get('★') || []), ...locGroups(locs).flatMap((g) => (og.get(g) ? [`<optgroup label="${esc(g)}">${og.get(g).join('')}</optgroup>`] : []))].join(''))(opts.reduce((og, o) => { const m = locs.find((x) => x.slug === o[0].split('|')[0]); const k = m && m.slug === B.locWant ? '★' : locGrp(m); og.set(k, [...(og.get(k) || []), `<option value="${esc(o[0])}"${o[0] === cur ? ' selected' : ''}>${esc(o[1])}</option>`]); return og; }, new Map()))}</select></label></div>
     ${locs.length ? '' : '<span class="muted">คลังฉากยังว่าง · สร้างภาพฉากในแท็บ 🎨 สร้างภาพ แล้วกด ⭐ เก็บเข้าคลังฉาก</span>'}
     <label class="f" for="bsty">แสง / สี / เลนส์ (ต่อท้ายทุกพรอมต์ภาพช็อตของฉากย่อยนี้)<textarea id="bsty" class="ig-ta" rows="3" maxlength="600" placeholder="เช่น Warm late-afternoon light from the window on the left, soft shadows, slightly warm color grade, 35mm lens, shallow depth of field, same lighting as image2.">${esc(B.style || '')}</textarea></label>
     ${(DM.props || []).filter((p) => p.imgs.length).length ? `<label class="f" for="bprop">📦 ของในฉาก (วางในฉากทุกช็อตของฉากย่อยนี้)<select id="bprop"><option value="">— ไม่มี —</option>${(DM.props || []).filter((p) => p.imgs.length).map((p) => `<option value="${esc(p.slug)}"${B.prop === p.slug ? ' selected' : ''}>${esc(p.title)}</option>`).join('')}</select></label>` : ''}
@@ -3167,9 +3167,9 @@ function igRefsHtml() {
   const has = (t, slug, id) => IG.refs.some((r) => r.t === t && r.slug === slug && r.id === id);
   const thumb = (t, slug, id, url, cap) => `<button type="button" class="ig-th" data-ref="${t}|${esc(slug)}|${esc(id)}" aria-pressed="${has(t, slug, id)}" title="${esc(cap)}"><img src="${url}" alt="${esc(cap)}" loading="lazy"><span>${esc(cap)}</span></button>`;
   let body = '';
-  if (IG.pick === 'char') body = chars.length ? chars.map((c) => `<div class="ig-grp"><b>${esc(c.name || c.slug)}</b><div class="ig-row">${[...c.poses].sort((a, b) => (b.id === c.main) - (a.id === c.main)).map((p) => thumb('pose', c.slug, p.id, p.url, `${p.id === c.main ? '⭐ ' : ''}${(DM_FRAMES.find(([k]) => k === p.frame) || [, p.frame])[1]} · ${(DM_VIEWS.find(([k]) => k === p.view) || [, p.view])[1]}`)).join('')}</div></div>`).join('') : '<span class="muted">คลังตัวละครยังว่าง · เพิ่มท่าที่หน้าแรกของบทละคร หรือเก็บจากผลงานด้านล่าง</span>';
+  if (IG.pick === 'char') body = chars.length ? ((gs) => (gs.length > 1 ? `<div class="chips">${gs.map((g) => `<button type="button" class="chip" data-igcg="${esc(g)}" aria-pressed="${(IG.cg || gs[0]) === g}">${CL_ICON[g] || '📁'} ${esc(g)}</button>`).join('')}</div>` : ''))([...new Set(chars.map(clGroup))]) + chars.filter((c) => { const gs = [...new Set(chars.map(clGroup))]; return gs.length < 2 || clGroup(c) === (IG.cg && gs.includes(IG.cg) ? IG.cg : gs[0]); }).map((c) => `<div class="ig-grp"><b>${esc(c.name || c.slug)}</b><div class="ig-row">${[...c.poses].sort((a, b) => (b.id === c.main) - (a.id === c.main)).map((p) => thumb('pose', c.slug, p.id, p.url, `${p.id === c.main ? '⭐ ' : ''}${(DM_FRAMES.find(([k]) => k === p.frame) || [, p.frame])[1]} · ${(DM_VIEWS.find(([k]) => k === p.view) || [, p.view])[1]}`)).join('')}</div></div>`).join('') : '<span class="muted">คลังตัวละครยังว่าง · เพิ่มท่าที่หน้าแรกของบทละคร หรือเก็บจากผลงานด้านล่าง</span>';
   else if (IG.pick === 'prop') body = (DM.props || []).filter((p) => p.imgs.length).length ? (DM.props || []).filter((p) => p.imgs.length).map((p) => `<div class="ig-grp"><b>${esc(p.title)}</b><div class="ig-row">${[...p.imgs].sort((a, b) => (b.id === p.main) - (a.id === p.main)).map((im, i) => thumb('prop', p.slug, im.id, im.url, `${im.id === p.main ? '⭐ ' : ''}${p.slug} ${i + 1}`)).join('')}</div></div>`).join('') : '<span class="muted">คลังสินค้ายังว่าง · เพิ่มในแท็บ 📦 สินค้า</span>';
-  else if (IG.pick === 'loc') body = IG.locs.length ? ((gs) => (gs.length > 1 ? `<div class="chips">${gs.map((g) => `<button type="button" class="chip" data-iglg="${esc(g)}" aria-pressed="${(IG.lg || gs[0]) === g}">📁 ${esc(g)}</button>`).join('')}</div>` : ''))([...new Set(IG.locs.map((m) => m.group || 'อื่นๆ'))]) + IG.locs.filter((m) => { const gs = [...new Set(IG.locs.map((x) => x.group || 'อื่นๆ'))]; return gs.length < 2 || (m.group || 'อื่นๆ') === (IG.lg || gs[0]); }).map((m) => `<div class="ig-grp"><b>${esc(m.name || m.slug)}</b><div class="ig-row">${m.imgs.map((im, i) => thumb('loc', m.slug, im.id, im.url, `${m.slug} ${i + 1}`)).join('')}</div></div>`).join('') : '<span class="muted">คลังฉากยังว่าง · สร้างภาพฉากแล้วกด ⭐ เก็บเข้าคลังฉาก หรืออัปจากเครื่อง</span>';
+  else if (IG.pick === 'loc') body = IG.locs.length ? ((gs) => (gs.length > 1 ? `<div class="chips">${gs.map((g) => `<button type="button" class="chip" data-iglg="${esc(g)}" aria-pressed="${(IG.lg || gs[0]) === g}">📁 ${esc(g)}</button>`).join('')}</div>` : ''))(locGroups(IG.locs)) + IG.locs.filter((m) => { const gs = locGroups(IG.locs); return gs.length < 2 || (m.group || 'อื่นๆ') === (IG.lg || gs[0]); }).map((m) => `<div class="ig-grp"><b>${esc(m.name || m.slug)}</b><div class="ig-row">${m.imgs.map((im, i) => thumb('loc', m.slug, im.id, im.url, `${m.slug} ${i + 1}`)).join('')}</div></div>`).join('') : '<span class="muted">คลังฉากยังว่าง · สร้างภาพฉากแล้วกด ⭐ เก็บเข้าคลังฉาก หรืออัปจากเครื่อง</span>';
   else body = `<label class="btn dark" for="igup" style="cursor:pointer">📷 เลือกภาพจากเครื่อง</label><input id="igup" type="file" accept="image/*" hidden>`;
   return `<div class="ig-sel">${IG.refs.length ? IG.refs.map((r, i) => `<div class="ig-ref"><img src="${r.url}" alt=""><span class="ig-n">image${i + 1}</span><button type="button" class="ig-x" data-unref="${i}" aria-label="เอาออก">✕</button></div>`).join('') : '<span class="muted">ยังไม่ได้เลือก · ไม่ใส่ก็ได้ (สร้างจากข้อความล้วน)</span>'}</div>
     <div class="chips">${[['char', '🧑 คลังตัวละคร'], ['loc', '🏞️ คลังฉาก'], ['prop', '📦 คลังสินค้า'], ['up', '📷 อัปจากเครื่อง']].map(([k, l]) => `<button type="button" class="chip" data-pick="${k}" aria-pressed="${IG.pick === k}">${l}</button>`).join('')}</div>
@@ -3236,6 +3236,7 @@ function igBind() {
   q('[data-undo]').forEach((x) => x.onclick = () => { const c = card(x.dataset.undo); c.text = c.orig; drawImg(); });
   q('[data-pick]').forEach((x) => x.onclick = () => { IG.pick = x.dataset.pick; drawImg(); });
   q('[data-iglg]').forEach((x) => x.onclick = () => { IG.lg = x.dataset.iglg; drawImg(); });
+  q('[data-igcg]').forEach((x) => x.onclick = () => { IG.cg = x.dataset.igcg; drawImg(); });
   q('[data-ref]').forEach((x) => x.onclick = () => {
     const [t, slug, id] = x.dataset.ref.split('|'); const i = IG.refs.findIndex((r) => r.t === t && r.slug === slug && r.id === id);
     if (i >= 0) IG.refs.splice(i, 1); else { if (IG.refs.length >= 4) return toast('ภาพอ้างอิงได้สูงสุด 4 ภาพ'); IG.refs.push({ t, slug, id, url: x.querySelector('img').src }); }
@@ -3684,7 +3685,7 @@ function drawPromo(keep = false) {
       ${props.length ? `<div class="lp-grid">${props.map((p) => { const m = prMain(p); return `<button type="button" class="lp-it" data-pmp="${esc(p.slug)}" aria-pressed="${PM.picks.includes(p.slug)}"><img src="${m.url}" alt="" loading="lazy"><span>${esc(p.title)}</span>${prAffLine(p)}</button>`; }).join('')}</div>` : '<span class="muted">ยังไม่มีสินค้าที่มีภาพ · <a href="#prompts?tab=prop&imp=1">นำเข้าสินค้า Affiliate</a></span>'}
       </details>${PM.picks.length ? `<div class="row between"><span style="font-size:13px">เลือกแล้ว ${PM.picks.length} สินค้า</span><button type="button" class="linkbtn" id="pmclr">ล้าง</button></div>` : ''}</section>` : ''}
     <section class="card" style="gap:10px"><details class="pm-fold" data-pmfold="l"${pmOpen('l', false) ? ' open' : ''}><summary><b>${showP ? 4 : 3}) ฉาก</b> <span class="muted" style="font-size:13px">${PM.loc ? `✓ ${esc(S.locs.find((x) => x.slug === PM.loc)?.name || PM.loc)}` : '✨ AI เลือกให้ (แตะเพื่อเลือกเอง)'}</span></summary>
-      ${(() => { const gs = [...new Set(S.locs.map((l) => l.group || 'อื่นๆ'))]; return gs.length > 1 ? `<div class="chips">${gs.map((g) => `<button type="button" class="chip" data-pmlg="${esc(g)}" aria-pressed="${(PM.lg || gs[0]) === g}">📁 ${esc(g)}</button>`).join('')}</div>` : ''; })()}
+      ${(() => { const gs = locGroups(S.locs); return gs.length > 1 ? `<div class="chips">${gs.map((g) => `<button type="button" class="chip" data-pmlg="${esc(g)}" aria-pressed="${(PM.lg || gs[0]) === g}">📁 ${esc(g)}</button>`).join('')}</div>` : ''; })()}
       <div class="chips"><button type="button" class="chip" data-pml="" aria-pressed="${!PM.loc}">✨ ให้ AI เลือกฉาก${chat && !PM.picks.length ? '' : 'ที่เข้ากับสินค้า'}</button>${S.locs.filter((l) => { const gs = [...new Set(S.locs.map((x) => x.group || 'อื่นๆ'))]; return gs.length < 2 || (l.group || 'อื่นๆ') === (PM.lg || gs[0]); }).map((l) => `<button type="button" class="chip" data-pml="${esc(l.slug)}" aria-pressed="${PM.loc === l.slug}">🏞️ ${esc(l.name)}</button>`).join('')}</div>
       ${PM.loc ? (() => { const l = S.locs.find((x) => x.slug === PM.loc); return l ? `<img src="${l.img}" alt="" style="width:96px;border-radius:10px">` : ''; })() : ''}</details></section>
     ${talk ? `<section class="card" style="gap:10px"><b>${showP ? 5 : 4}) บทพูด</b>
@@ -3860,20 +3861,38 @@ async function locAngQueue(m) {
   }
   return n;
 }
+// 🗂️ หมวดคลังฉาก (ลำดับเดียวกับเซิร์ฟเวอร์ LOC_CATS) · หมวดที่ตั้งเองต่อท้าย · ว่าง = อื่นๆ
+const LOC_CATS = ['💼 ที่ทำงาน', '🏠 บ้าน-ที่พัก', '🛍️ ร้านค้า-ตลาด', '🍜 ร้านกิน-ที่เที่ยว', '🏙️ ถนน-เมือง', '🌳 ธรรมชาติ-ชนบท', '🎬 สตูดิโอ', '📖 ฉากเฉพาะเรื่อง'];
+const locGrp = (m) => m?.group || 'อื่นๆ';
+const locGroups = (L) => { const have = new Set(L.map(locGrp)); return [...LOC_CATS.filter((g) => have.has(g)), ...[...have].filter((g) => !LOC_CATS.includes(g)).sort((a, b) => (a === 'อื่นๆ') - (b === 'อื่นๆ') || a.localeCompare(b, 'th'))]; };
+let LA_G = '', LA_Q = '';
 async function locAngView() {
   app.innerHTML = `${topbar('Studio', 'home')}<main>${PS_TABS('locang')}${LOAD()}</main>${nav('profile')}`;
-  await dmLoad(true); const L = DM.locs || [];
+  await dmLoad(true); const ALL = DM.locs || [];
+  const GS = locGroups(ALL); if (LA_G && !GS.includes(LA_G)) LA_G = '';
+  const q = LA_Q.trim().toLowerCase();
+  const L = ALL.filter((m) => (!LA_G || locGrp(m) === LA_G) && (!q || `${m.name} ${m.slug} ${m.group}`.toLowerCase().includes(q)));
   const done = (m) => LOC_ANG.filter(([k]) => m.imgs.some((x) => x.angle === k)).length;
   const todo = L.filter((m) => m.imgs.length && done(m) < LOC_ANG.length);
   $('main').innerHTML = `${PS_TABS('locang')}
-    <div class="cl-head"><div><h2>📐 มุมฉาก</h2><span class="muted">${L.length} สถานที่ · ครบ ${L.length - todo.length} · ขาด ${todo.length}</span></div></div>
+    <div class="cl-head"><div><h2>🎬 คลังฉาก</h2><span class="muted">${ALL.length} สถานที่ · ${GS.length} หมวด${LA_G || q ? ` · แสดง ${L.length}` : ''} · มุมครบ ${L.length - todo.length} · ขาด ${todo.length}</span></div></div>
+    <div class="chips" role="group" aria-label="หมวดฉาก"><button type="button" class="chip" data-lag="" aria-pressed="${!LA_G}">ทั้งหมด (${ALL.length})</button>${GS.map((g) => `<button type="button" class="chip" data-lag="${esc(g)}" aria-pressed="${LA_G === g}">${esc(g)} (${ALL.filter((m) => locGrp(m) === g).length})</button>`).join('')}</div>
+    <label class="f" for="laq">ค้นหาฉาก<input id="laq" type="search" value="${esc(LA_Q)}" placeholder="เช่น ครัว โรงเรียน ทะเล"></label>
     <p class="muted" style="margin:0">แต่ละสถานที่ได้ ${LOC_ANG.length} มุม (${LOC_ANG.map((a) => a[1]).join(' / ')}) จากภาพหลักเดิม ห้องเหมือนเดิมทุกมุม · เลือกมุมได้ตอนตั้งฉากของฉากย่อย · pod ปิดอยู่ก็สั่งได้ งานรอคิว</p>
     <button type="button" class="btn" id="laall" ${todo.length ? '' : 'disabled'}>${ST_ARM === 'laall' ? `กดอีกครั้ง: สั่ง ${todo.reduce((a, m) => a + LOC_ANG.length - done(m), 0)} ภาพ` : `📐 สร้างมุมให้ทุกสถานที่ที่ยังไม่ครบ (${todo.length})`}</button>
     <div class="la-list">${L.map((m) => { const main = m.imgs.find((x) => x.id === m.main) || m.imgs[0];
       return `<article class="card la-row">${main ? `<img src="${main.url}" alt="" loading="lazy">` : '<span class="cl-noimg">?</span>'}
         <div class="la-meta"><b>${esc(m.name || m.slug)}</b><span class="muted">${esc(m.slug)} · ${m.imgs.length} ภาพ</span>
+          <label class="f" style="margin:0;font-size:13px">หมวด<select data-lagm="${esc(m.slug)}" style="width:auto;max-width:100%;min-height:0;padding:6px 10px;font-size:14px">${[...new Set([...LOC_CATS, ...GS.filter((g) => g !== 'อื่นๆ')])].map((g) => `<option value="${esc(g)}"${locGrp(m) === g ? ' selected' : ''}>${esc(g)}</option>`).join('')}<option value=""${m.group ? '' : ' selected'}>อื่นๆ</option><option value="+">+ หมวดใหม่…</option></select></label>
           <div class="chips">${LOC_ANG.map(([k, th]) => { const im = m.imgs.find((x) => x.angle === k); return `<span class="bd-tag${im ? ' ok' : ''}">${im ? '✓' : '·'} ${th}</span>`; }).join('')}</div>
           ${done(m) < LOC_ANG.length && main ? `<button type="button" class="btn ghost sm" data-la="${esc(m.slug)}">สร้างมุมที่ขาด (${LOC_ANG.length - done(m)})</button>` : ''}</div></article>`; }).join('')}</div>`;
+  app.querySelectorAll('[data-lag]').forEach((b) => b.onclick = () => { LA_G = b.dataset.lag; locAngView(); });
+  { const qi = $('#laq'); let t; qi.oninput = () => { clearTimeout(t); t = setTimeout(() => { LA_Q = qi.value; const pos = qi.selectionStart; locAngView().then(() => { const n = $('#laq'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } }); }, 350); }; }
+  app.querySelectorAll('[data-lagm]').forEach((sel) => sel.onchange = async () => {
+    let g = sel.value; if (g === '+') { g = (prompt('ชื่อหมวดใหม่ (เช่น 🏫 โรงเรียน)') || '').trim().slice(0, 30); if (!g) { locAngView(); return; } }
+    sel.disabled = true;
+    try { await api(`api/drama/locs/${sel.dataset.lagm}/group`, { method: 'PUT', body: { group: g } }); toast(`ย้ายไปหมวด ${g || 'อื่นๆ'} แล้ว`); locAngView(); } catch (e) { toast(e.message); sel.disabled = false; }
+  });
   app.querySelectorAll('[data-la]').forEach((b) => b.onclick = async () => { const m = L.find((x) => x.slug === b.dataset.la); b.disabled = true;
     try { const n = await locAngQueue(m); toast(`สั่ง ${n} มุมแล้ว · ได้ภาพแล้วเก็บเข้าคลังเอง`); } catch (e) { toast(e.message); b.disabled = false; } });
   $('#laall').onclick = async (e) => { if (ST_ARM !== 'laall') { ST_ARM = 'laall'; locAngView(); setTimeout(() => { if (ST_ARM === 'laall') ST_ARM = ''; }, 6000); return; }
@@ -3885,7 +3904,7 @@ let CL_KIND = 'all', CL_SP = '', CL_Q = '';
 // 📚 หมวดในคลังตัวละคร: ตั้งเองในโปรไฟล์ (group) · ว่าง = ระบบจัดให้ (วรรณคดีไทย / เทพเจ้า ตามรายชื่อที่สร้างไว้ · สัตว์ · ทั่วไป)
 const CL_LIT = new Set(['aphai', 'phisuea', 'ngueak', 'sudsakorn', 'nilmangkorn', 'lawaeng', 'sinsamut', 'rama', 'lak', 'sida', 'thotsakan', 'hanuman', 'benyakai', 'suphanmatcha', 'inthorachit', 'chalawan', 'kraithong', 'wimala', 'khunphaen', 'wanthong']);
 const CL_GOD = new Set(['zeus', 'poseidon', 'ares', 'athena', 'aphrodite', 'shiva', 'vishnu', 'indra', 'lakshmi', 'durga']);
-const CL_ICON = { 'วรรณคดีไทย': '📜', 'เทพเจ้า': '✨', 'สัตว์': '🐾', 'ทั่วไป': '🧑' };
+const CL_ICON = { 'วรรณคดีไทย': '📜', 'เทพเจ้า': '✨', 'สัตว์': '🐾', 'ทั่วไป': '🧑', 'อาชีพ': '💼' };
 const clAutoGroup = (c) => (c.profile?.kind === 'animal' ? 'สัตว์' : CL_LIT.has(c.slug) ? 'วรรณคดีไทย' : CL_GOD.has(c.slug) ? 'เทพเจ้า' : 'ทั่วไป');
 const clGroup = (c) => String(c.profile?.group || '').trim() || clAutoGroup(c);
 // โฟลเดอร์สัตว์ตามชนิด (profile.species): หมา / แมว / อื่นๆ ตามที่ตั้ง

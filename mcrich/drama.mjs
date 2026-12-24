@@ -56,6 +56,19 @@ export function poseNames(slug, poses) {
 }
 // คลังฉาก: loc/<slug>/<slug>_<nn>.png เรียงตามลำดับที่เพิ่ม
 // ภาพมุมฉาก: ใส่ชื่อมุมในชื่อไฟล์ (pop-bar_wide_03.png) ให้หาเจอใน Drive/pod · ภาพไม่มีมุม = ชื่อเดิม
+// 🗂️ หมวดคลังฉาก: ตั้งเองได้ (m.group) · ว่าง = ระบบจัดให้ตามชื่ออังกฤษ (ฉากนิยมชุดแรก + ฉากเฉพาะเรื่อง)
+export const LOC_CATS = ['💼 ที่ทำงาน', '🏠 บ้าน-ที่พัก', '🛍️ ร้านค้า-ตลาด', '🍜 ร้านกิน-ที่เที่ยว', '🏙️ ถนน-เมือง', '🌳 ธรรมชาติ-ชนบท', '🎬 สตูดิโอ', '📖 ฉากเฉพาะเรื่อง'];
+const LOC_AUTO = {
+  '💼 ที่ทำงาน': ['office', 'garage', 'hospital-room', 'old-classroom', 'school-yard', 'live-room', 'salon'],
+  '🏠 บ้าน-ที่พัก': ['bathroom', 'condo-room', 'dorm', 'home-kitchen', 'lux-bedroom', 'lux-living', 'mansion-front', 'modern-kitchen', 'rural-home', 'shabby-room', 'thai-wood-house'],
+  '🛍️ ร้านค้า-ตลาด': ['fresh-market', 'grocery', 'mini-mart', 'night-market'],
+  '🍜 ร้านกิน-ที่เที่ยว': ['bar', 'beer-garden', 'cafe', 'noodle-shop', 'street-food', 'rooftop', 'gym'],
+  '🏙️ ถนน-เมือง': ['bus-stop', 'car-interior', 'rainy-street', 'soi-alley', 'park', 'temple'],
+  '🌳 ธรรมชาติ-ชนบท': ['beach', 'camping', 'rice-field', 'rubber-farm'],
+  '🎬 สตูดิโอ': ['white-studio'],
+};
+const LOC_AUTO_MAP = Object.fromEntries(Object.entries(LOC_AUTO).flatMap(([g, xs]) => xs.map((x) => [`pop-${x}`, g])));
+export const locGroup = (m) => String(m?.group || '').trim() || LOC_AUTO_MAP[m?.slug] || (/^pop-/.test(m?.slug || '') ? '🎬 สตูดิโอ' : /^(uncle|etech)-/.test(m?.slug || '') ? '📖 ฉากเฉพาะเรื่อง' : '');
 export const locNames = (slug, imgs) => Object.fromEntries((imgs || []).map((im, i) => [im.id, `${slug}_${/^[a-z]{2,12}$/.test(im.angle || '') ? `${im.angle}_` : ''}${p2(i + 1)}${im.ext || '.png'}`]));
 // ท่าที่ใช้ทำคลิปพูด: ท่าที่เลือกในบรรทัด > หน้าตรง > ท่าแรก
 export const pickPose = (poses, id) => (poses || []).find((p) => p.id === id) || (poses || []).find((p) => p.view === 'front') || (poses || [])[0] || null;
@@ -218,7 +231,7 @@ export function registerDrama(app, { q, auth, wrap, log, DATA_DIR, drive }) {
     const meta = (uid, slug) => readJ(path.join(sDir(uid, slug), 'meta.json'), null) || { slug, name: '', imgs: [] };
     const save = (uid, m) => writeJ(path.join(sDir(uid, m.slug), 'meta.json'), m);
     const list = (uid) => (fs.existsSync(uDir(uid)) ? fs.readdirSync(uDir(uid)) : []).filter((s) => toSlug(s) === s).map((s) => meta(uid, s)).filter((m) => m.imgs.length || m.name || Object.keys(m.assets || {}).length);
-    const view = (m) => { const names = locNames(m.slug, m.imgs); return { slug: m.slug, name: m.name || '', group: m.group || (dir === 'locs' && /^pop-/.test(m.slug) ? 'ฉาก_นิยม' : ''), main: m.imgs.some((x) => x.id === m.main) ? m.main : '', imgs: m.imgs.map((im) => ({ ...im, file: names[im.id], url: `api/drama/${route}/${m.slug}/${im.id}?v=${im.at}` })),
+    const view = (m) => { const names = locNames(m.slug, m.imgs); return { slug: m.slug, name: m.name || '', group: dir === 'locs' ? locGroup(m) : m.group || '', main: m.imgs.some((x) => x.id === m.main) ? m.main : '', imgs: m.imgs.map((im) => ({ ...im, file: names[im.id], url: `api/drama/${route}/${m.slug}/${im.id}?v=${im.at}` })),
       assets: Object.fromEntries(Object.entries(m.assets || {}).map(([k, a]) => [k, { ext: a.ext, at: a.at, size: a.size || 0, url: `api/drama/${route}/${m.slug}/asset/${k}?v=${a.at}` }])) }; };
     const file = (uid, slug, im) => path.join(sDir(uid, slug), `${im.id}${im.ext || '.png'}`);
     function forRef(uid, slug, id) {
@@ -273,6 +286,13 @@ export function registerDrama(app, { q, auth, wrap, log, DATA_DIR, drive }) {
       const role = String(req.body?.role || ''); if (role && !PROP_ROLES.includes(role)) return res.status(400).json({ error: 'หน้าที่ภาพไม่ถูกต้อง' });
       if (role) im.role = role; else delete im.role; save(req.uid, m);
       res.json({ [route === 'locs' ? 'loc' : 'item']: view(m) });
+    }));
+    // 🗂️ ย้ายหมวด (คลังฉาก) · ว่าง = กลับไปให้ระบบจัดเอง
+    if (route === 'locs') app.put(`/api/drama/${route}/:slug/group`, auth, admin(async (req, res) => {
+      const slug = toSlug(req.params.slug); if (!slug || !fs.existsSync(sDir(req.uid, slug))) return res.status(404).json({ error: 'ไม่พบฉากนี้' });
+      const m = meta(req.uid, slug); const g = clean(req.body?.group, 30);
+      if (g) m.group = g; else delete m.group; save(req.uid, m);
+      res.json({ loc: view(m) });
     }));
     app.put(`/api/drama/${route}/:slug/main`, auth, admin(async (req, res) => {
       const slug = toSlug(req.params.slug); const m = meta(req.uid, slug); const id = String(req.body?.img || '');

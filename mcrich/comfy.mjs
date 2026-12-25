@@ -291,7 +291,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
 
   // ---- ตั้งค่า / ทดสอบ ----
   app.get('/api/comfy/config', auth, admin(async (_req, res) => {
-    const c = cfg(); res.json({ base: c.base || '', url: base(), user: c.user || '', hasPass: !!process.env.COMFYUI_PASSWORD, two: c.two || '', autoStop: !!c.autoStop, autoStart: !!c.autoStart, autoNew: c.autoNew !== false, startDelay: c.startDelay || 0, gate: c.gate || null, hasRunpodKey: !!process.env.RUNPOD_API_KEY, idleMin: STOP_IDLE_MIN, stopped: c.stopped || null, lipsync: c.lipsync || '', lipsync2: c.lipsync2 || '', motion: c.motion || '', sfx: c.sfx || '', tdance: c.tdance || '', treplace: c.treplace || '', tmusic: c.tmusic || '', tail: c.tail === undefined ? TAIL_DEF : tailSec(c.tail), hdTile: c.hdTile || 1024, hdHold: c.hdHold !== false, hdRate: hdRate(), podRate: podRate() });
+    const c = cfg(); res.json({ base: c.base || '', url: base(), user: c.user || '', hasPass: !!process.env.COMFYUI_PASSWORD, two: c.two || '', autoStop: !!c.autoStop, autoStart: !!c.autoStart, autoNew: c.autoNew !== false, startDelay: c.startDelay || 0, gate: c.gate || null, hasRunpodKey: !!process.env.RUNPOD_API_KEY, idleMin: STOP_IDLE_MIN, stopped: c.stopped || null, lipsync: c.lipsync || '', lipsync2: c.lipsync2 || '', motion: c.motion || '', sfx: c.sfx || '', tdance: c.tdance || '', treplace: c.treplace || '', tmusic: c.tmusic || '', tail: c.tail === undefined ? TAIL_DEF : tailSec(c.tail), hdTile: c.hdTile || 1024, hdHold: c.hdHold === true, hdRate: hdRate(), podRate: podRate() });
   }));
   app.put('/api/comfy/config', auth, admin(async (req, res) => {
     const b = req.body || {}; const c = cfg();
@@ -309,7 +309,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
     if (b.autoNew !== undefined) c.autoNew = !!b.autoNew;   // 🆕 เปิด pod เดิมไม่ได้เกิน NEW_AFTER นาที → สร้าง pod ใหม่เอง
     if (Array.isArray(b.podGpus)) c.podGpus = b.podGpus.map((x) => clean(x, 80)).filter(Boolean).slice(0, 6);
     if (b.startDelay !== undefined) c.startDelay = [0, 30, 60, 120, 240].includes(Number(b.startDelay)) ? Number(b.startDelay) : 0;   // รอรวมงานกี่นาทีก่อนเปิด
-    if (b.hdHold !== undefined) c.hdHold = !!b.hdHold;   // ⬆️ กด HD = พักไว้ใน "คิว HD" ก่อน (ค่าเริ่ม) · ปิด = ส่งเข้าคิว pod ทันทีแบบเดิม
+    if (b.hdHold !== undefined) c.hdHold = !!b.hdHold;   // ⬆️ กด HD = พักไว้ใน "คิว HD" ก่อน (ต้องเปิดเอง) · ค่าเริ่ม = ส่งเข้าคิว pod ทันทีแบบเดิม
     if (b.hdRate !== undefined) { const v = Number(b.hdRate); if (v >= 5 && v <= 300) c.hdRate = v; }   // วินาทีที่ pod ใช้ต่อวิดีโอ 1 วินาที (วัดจริงแล้วแก้)
     if (b.podRate !== undefined) { const v = Number(b.podRate); if (v > 0 && v <= 20) c.podRate = v; }   // ค่า pod $/ชม.
     if (b.two !== undefined) c.two = ['', 'face', 'face_more'].includes(b.two) ? b.two : '';   // 🎭 ปรับคลิป 2 คน: face = หน้ากากเฉพาะหัว-ไหล่ (ลดปากคนฟังขยับ) · face_more = + ขยับมากขึ้น                    // ⏹️ ปิด pod อัตโนมัติเมื่อคิวหมด (ต้องมี RUNPOD_API_KEY)
@@ -1194,8 +1194,8 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
   // ⬆️ ส่งงานขยาย 1080p: อัปคลิปขึ้น pod (ไว้ชั้นบนสุดของ input เพราะ LoadVideo ของ ComfyUI ไม่อ่านโฟลเดอร์ย่อย) → SeedVR2 → ผลกลับมาเป็น outputs ของงาน (เสียงเดิมให้โมดูลที่เรียกใส่กลับเอง)
   const hdSubmit = ({ file, uid, label, ref, image = false, resolution = 1080 }) => { const as = `hd_${crypto.randomBytes(5).toString('hex')}${path.extname(file) || (image ? '.png' : '.mp4')}`;
     const args = { w: { id: 'hd', name: image ? '⬆️ ขยายภาพ HD (SeedVR2)' : '⬆️ ขยาย 1080p (SeedVR2)', api: seedvrGraph({ ...(image ? { image: as } : { video: as }), resolution, tile: hdTileNow(), prefix: `mcrich/hd/${ref?.id || 'x'}` }), inputs: [] }, uploads: [{ path: file, as, sub: '' }], ref: { ...(ref || {}), ...(image ? { image: true } : {}) }, label, uid };
-    // ค่าเริ่ม: พักไว้ใน "คิว HD" (ไม่ส่งเข้าคิว pod ทันที) → ทำรวดเดียวตอนกดเริ่มรอบ HD · ปิดได้ในตั้งค่า (hdHold=false)
-    if (cfg().hdHold !== false) { const j = park(args, 'รอรอบ HD'); j.status = 'held'; writeJ(path.join(JOBS, `${j.id}.json`), j); return Promise.resolve(j); }
+    // ค่าเริ่ม (25 ธ.ค.): กด HD = เข้าคิวทำจริงทันที (pod ปิด = รอเปิด pod) · ต้องการพักไว้ทำรวดเดียว → เปิดในตั้งค่า (hdHold=true)
+    if (cfg().hdHold === true) { const j = park(args, 'รอรอบ HD'); j.status = 'held'; writeJ(path.join(JOBS, `${j.id}.json`), j); return Promise.resolve(j); }
     return submitOrWait(args); };
   const hdTileNow = () => ([1024, 1536, 2048].includes(Number(cfg().hdTile)) ? Number(cfg().hdTile) : 1024);
   // ⬆️ ปุ่ม HD ของทุกงานในคิว (ภาพ/วิดีโอ ไม่ว่าจากหน้าไหน) · ผลเก็บในงานเดิมเป็น <ชื่อเดิม>_hd · ไฟล์เดิมไม่ถูกแตะ · วิดีโอใส่เสียงเดิมกลับให้

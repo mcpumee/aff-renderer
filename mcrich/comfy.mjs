@@ -180,6 +180,12 @@ export const BOOT_ENTRY = ['bash', '-c'];
 export const BOOT_CMD = ['nohup bash /workspace-global/tools/boot.sh action >/dev/null 2>&1 & exec /start.sh'];
 export const hasBoot = (j) => /boot\.sh/.test(JSON.stringify([j?.cmd, j?.entrypoint, j?.args, j?.dockerStartCmd, j?.dockerArgs].filter(Boolean)));
 // ตั้งคำสั่งเริ่มให้ pod เดิม (PATCH) · คืน true/false (ไม่สำเร็จ = เปิดได้ตามเดิม แต่ต้องรัน boot.sh เอง)
+// 25 ธ.ค.: การแทนคำสั่งเริ่มเครื่อง (entrypoint/cmd) ทำให้ ComfyUI ไม่ขึ้น → ปิดไว้เป็นค่าเริ่ม · เปิดกลับ MCRICH_POD_BOOTCMD=1
+export const BOOTCMD_ON = () => process.env.MCRICH_POD_BOOTCMD === '1';
+// ล้างคำสั่งเริ่มที่เคยแทนไว้ → กลับไปใช้คำสั่งเดิมของ template
+export async function clearPodBoot(pod, key, f = fetch) {
+  try { const r = await f(`https://api.runpod.io/v2/pods/${String(pod).replace(/[^a-z0-9]/gi, '')}`, { method: 'PATCH', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ entrypoint: [], cmd: [] }), signal: AbortSignal.timeout(30000) }); return r.ok; } catch { return false; }
+}
 export async function setPodBoot(pod, key, f = fetch) {
   try { const r = await f(`https://api.runpod.io/v2/pods/${String(pod).replace(/[^a-z0-9]/gi, '')}`, { method: 'PATCH', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ entrypoint: BOOT_ENTRY, cmd: BOOT_CMD }), signal: AbortSignal.timeout(30000) }); return r.ok; } catch { return false; }
 }
@@ -219,7 +225,7 @@ export const POD_GPUS = ['NVIDIA RTX PRO 6000 Blackwell Server Edition MIG 2g.48
 export async function createPod(spec, gpus, env, key, f = fetch) {
   let last = '';
   for (const id of [...new Set(gpus.filter(Boolean))]) {
-    const body = { name: `mcrich-${new Date().toISOString().slice(5, 16).replace(/[-:T]/g, '')}`, templateId: spec.template, entrypoint: BOOT_ENTRY, cmd: BOOT_CMD, gpu: { id, count: 1 }, cloud: spec.cloud || 'SECURE', disk: spec.disk || 150, mounts: { global: [{ volumeId: spec.volumeId, path: spec.path || '/workspace-global' }] }, ports: spec.ports, env };
+    const body = { name: `mcrich-${new Date().toISOString().slice(5, 16).replace(/[-:T]/g, '')}`, templateId: spec.template, ...(BOOTCMD_ON() ? { entrypoint: BOOT_ENTRY, cmd: BOOT_CMD } : {}), gpu: { id, count: 1 }, cloud: spec.cloud || 'SECURE', disk: spec.disk || 150, mounts: { global: [{ volumeId: spec.volumeId, path: spec.path || '/workspace-global' }] }, ports: spec.ports, env };
     try {
       const r = await f('https://api.runpod.io/v2/pods', { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(60000) });
       const j = await r.json().catch(() => ({}));
@@ -1080,7 +1086,9 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
   }
   async function doStart(c, why) {
     const key = process.env.RUNPOD_API_KEY; const pod = podOf(c);
-    let boot = (await podInfo(pod, key)).boot; if (!boot) { boot = await setPodBoot(pod, key); log('comfy boot', `${pod} ตั้งคำสั่งเริ่ม boot.sh: ${boot ? 'สำเร็จ' : 'ไม่สำเร็จ'}`); }
+    let boot = (await podInfo(pod, key)).boot;
+    if (BOOTCMD_ON()) { if (!boot) { boot = await setPodBoot(pod, key); log('comfy boot', `${pod} ตั้งคำสั่งเริ่ม boot.sh: ${boot ? 'สำเร็จ' : 'ไม่สำเร็จ'}`); } }
+    else { if (boot) { const ok = await clearPodBoot(pod, key); log('comfy boot', `${pod} ล้างคำสั่งเริ่มที่แทนไว้: ${ok ? 'สำเร็จ' : 'ไม่สำเร็จ'}`); } boot = false; }
     const r = await startPod(pod, key); r.boot = boot;
     const n = cfg();
     if (r.ok) { n.gate = { at: Date.now(), pod, why, boot }; delete n.pendingStart; n.startAt = Date.now(); delete n.stopped; delete n.noGpuSince; writeJ(CFG, n); log('comfy autostart', `${pod} · ${why}`); }
@@ -1095,7 +1103,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
     const gpus = [...(c.podGpus?.length ? c.podGpus : []), c.podSpec.gpuId, ...POD_GPUS];
     const r = await createPod(c.podSpec, gpus, { COMFYUI_PASSWORD: process.env.COMFYUI_PASSWORD }, key);
     if (!r.ok) return r;
-    const n = cfg(); n.prevPods = [old, ...(n.prevPods || [])].filter(Boolean).slice(0, 5); n.base = r.id; n.gate = { at: Date.now(), pod: r.id, why, created: true, boot: true }; delete n.pendingStart; n.startAt = Date.now(); delete n.noGpuSince; delete n.stopped; delete n.startHold; writeJ(CFG, n);
+    const n = cfg(); n.prevPods = [old, ...(n.prevPods || [])].filter(Boolean).slice(0, 5); n.base = r.id; n.gate = { at: Date.now(), pod: r.id, why, created: true, boot: BOOTCMD_ON() }; delete n.pendingStart; n.startAt = Date.now(); delete n.noGpuSince; delete n.stopped; delete n.startHold; writeJ(CFG, n);
     log('comfy newpod', `${r.id} · ${r.gpu} · แทน ${old}`); return r;
   }
   const gpuShort = (g) => String(g || '').replace(/^NVIDIA (GeForce )?/, '').replace(/ Blackwell Server Edition/, '');
@@ -1104,6 +1112,17 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
     if (!key || !pod) return;
     if (c.gate) { // กำลังเปิด/ตั้งค่า: ตั้งค่าไม่เสร็จนานเกิน → ปิด pod + พักการเปิดเอง 6 ชม.
       if (await bootOk()) { lastCheck = 0; return; }
+      // 🩺 เช็กระหว่างบูต (25 ธ.ค.): ComfyUI ไม่ขึ้นใน 15 นาที = เครื่องเสีย ไม่ต้องรอครบ 50 นาที · ขึ้นแล้วแต่ boot.sh ยังไม่เสร็จ = เตือนให้รันเอง
+      const mins = (now - c.gate.at) / 60000; let up = false; try { up = (await cf('/system_stats', { timeout: 8000 })).ok; } catch {}
+      if (up && !c.gate.upAt) { const n = cfg(); if (n.gate) { n.gate.upAt = now; writeJ(CFG, n); } log('comfy autostart', `ComfyUI ขึ้นแล้ว (${Math.round(mins)} นาที)`); tell(waitingJobs().map((j) => j.uid), `🟡 pod เปิดแล้ว ComfyUI ขึ้นแล้ว (${Math.round(mins)} นาที) · รอ boot.sh ก๊อปโมเดล${c.gate.boot ? '' : ' (ต้องสั่งรัน boot.sh เอง)'}`); }
+      const EARLY = Number(process.env.MCRICH_POD_UP_MAX) || 15;
+      if (!up && !c.gate.upAt && mins >= EARLY) {
+        const ok = await stopPod(pod, key); const n = cfg(); delete n.gate; n.startHold = now + 6 * 3600e3; if (ok) n.stopped = { pod, at: now }; writeJ(CFG, n);
+        log('comfy autostart', `ComfyUI ไม่ขึ้นใน ${EARLY} นาที · ปิด pod (${ok ? 'สำเร็จ' : 'ไม่สำเร็จ'})`);
+        tell(waitingJobs().map((j) => j.uid), `⚠️ เปิด pod ${pod} แล้วแต่ ComfyUI ไม่ขึ้นใน ${EARLY} นาที · ${ok ? 'ปิด pod ให้แล้ว (กันเสียเงินฟรี)' : 'ปิด pod ไม่สำเร็จ · ปิดเองด่วน'} · งานยังรออยู่ครบ`);
+        return;
+      }
+      if (c.gate.upAt && !c.gate.warned && now - c.gate.upAt > 25 * 60000) { const n = cfg(); if (n.gate) { n.gate.warned = now; writeJ(CFG, n); } tell(waitingJobs().map((j) => j.uid), `⚠️ ComfyUI ขึ้นมา 25 นาทีแล้วแต่ boot.sh ยังไม่เสร็จ · ถ้าไม่เสร็จใน ${BOOT_MAX} นาทีหลังเปิด จะปิด pod เอง`); }
       if (now - c.gate.at < BOOT_MAX * 60000) return;
       const ok = await stopPod(pod, key); const n = cfg(); delete n.gate; n.startHold = now + 6 * 3600e3; if (ok) n.stopped = { pod, at: now }; writeJ(CFG, n);
       log('comfy autostart', `ตั้งค่าไม่เสร็จใน ${BOOT_MAX} นาที · ปิด pod (${ok ? 'สำเร็จ' : 'ไม่สำเร็จ'})`);
@@ -1129,7 +1148,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
     }
     else { const n = cfg(); n.startHold = now + 30 * 60000; writeJ(CFG, n); if (now - (c.startErrAt || 0) > 3 * 3600e3) { const m = cfg(); m.startErrAt = now; writeJ(CFG, m); tell(wait.map((j) => j.uid), `❌ เปิด pod ${pod} ไม่ได้: ${r.error} · จะลองใหม่ทุก 30 นาที`); } }
   }
-  setInterval(() => { autoStartTick().catch((e) => log('comfy autostart', String(e.message).slice(0, 120))); }, 60000).unref?.();
+  setInterval(() => { autoStartTick().catch((e) => log('comfy autostart', String(e.message).slice(0, 120))); }, Number(process.env.MCRICH_AUTOSTART_TICK_MS) || 60000).unref?.();
   // 💰 งบต่อรอบ: ใช้เกินงบ → พักงานที่ยังไม่เริ่ม + ปิด pod + แจ้ง LINE · และตั้งเวลาให้ Runpod ปิดเองอีกชั้น (เผื่อ 5 นาที)
   async function budgetTick() {
     const c = cfg(); const R = c.round; const key = process.env.RUNPOD_API_KEY; const pod = podOf(c); if (!R || !key || !pod) return;

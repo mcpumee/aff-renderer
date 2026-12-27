@@ -98,6 +98,8 @@ export function registerPromptLib(app, { q, auth, wrap, onScript }) {
       const ambs = new Map(); const sfxs = new Map(); const outs = new Map();
       for (const E of old.eps || []) for (const S of E.scenes || []) if (S?.outfits) outs.set(S.id, S.outfits);
       for (const E of old.eps || []) for (const S of E.scenes || []) for (const B of S.subs || []) { keep.set(B.id, { plan: B.plan, shots: B.shots, bridge: B.bridge, pass: B.pass }); if (B.amb) ambs.set(B.id, B.amb); for (const L of B.lines || []) { if (L?.clip) clips.set(L.id, L.clip); if (L && Object.prototype.hasOwnProperty.call(L, 'sfx')) sfxs.set(L.id, L.sfx); } }
+      // 🎬 การ์ดเปิดตอน (data.series) แก้ที่บอร์ดผลิต: ใช้ของฐานข้อมูลเสมอ
+      if (old.series) data.series = old.series; else delete data.series;
       // 👗 ชุดต่อฉาก (S.outfits) แก้ที่บอร์ดผลิต: ใช้ของฐานข้อมูลเสมอ
       for (const E of data.eps || []) for (const S of E?.scenes || []) if (S && typeof S === 'object') { if (outs.has(S.id)) S.outfits = outs.get(S.id); else delete S.outfits; }
       for (const E of data.eps || []) for (const S of E?.scenes || []) for (const B of S?.subs || []) {

@@ -11,6 +11,7 @@ import { storyCode, seasonNo, p2, castSlug } from './drama.mjs';
 import { speedFile, lineSpeed } from './scriptvoice.mjs';
 import { addHdSource, hdFileFor, hdState, fileVer } from './hd.mjs';
 import { addWorkSource, safeName, DRIVE_ROOT } from './works.mjs';
+import sharp from 'sharp';
 
 export const W = 720, H = 1280, FPS = 25, FADE = 0.15;
 export const AMB_LV = { low: -34, mid: -30, high: -26 }; // ความดังเสียงบรรยากาศ (LUFS) · เสียงพูดอยู่ที่ -16
@@ -30,6 +31,30 @@ const FIT = `scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:
 // ภาพนิ่ง: เต็มจอ 9:16 ซูมเข้าช้าๆ
 const KB = (frames) => `scale=${W * 2}:${H * 2}:force_original_aspect_ratio=increase,crop=${W * 2}:${H * 2},zoompan=z='min(1+0.0006*on,1.12)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=${W}x${H}:fps=${FPS},trim=end_frame=${frames},setsar=1,format=yuv420p`;
 const srtT = (s) => { const ms = Math.max(0, Math.round(s * 1000)); const h = Math.floor(ms / 3600000), m = Math.floor(ms / 60000) % 60, sec = Math.floor(ms / 1000) % 60; return `${p2(h)}:${p2(m)}:${p2(sec)},${String(ms % 1000).padStart(3, '0')}`; };
+// 🎬 การ์ดเปิดตอน (27 ธ.ค.): ชื่อเรื่อง · EP n/ทั้งหมด · ชื่อตอน บนภาพปกเดียวกันทุก EP (D.series)
+export const CARD_SEC = 3;
+export const seriesOf = (D, it) => { const S = D?.series || {}; return { on: S.on !== false && !!String(S.title || '').trim(), title: String(S.title || it?.title || '').trim(), total: Math.max(0, Math.round(Number(S.total) || 0)), poster: S.poster || null, eps: S.eps || {} }; };
+export const cardText = (D, it, ei) => { const S = seriesOf(D, it); const E = (D?.eps || [])[ei] || {}; const tot = S.total || (D?.eps || []).length || 1;
+  return { title: S.title, ep: `EP ${ei + 1}/${Math.max(tot, ei + 1)}`, name: String(S.eps[E.id] ?? E.title ?? '').trim() }; };
+const xmlE = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+// ตัดบรรทัดยาว (นับตัวอักษรที่กินที่ ไม่นับสระบน/ล่าง)
+const wrapTh = (t, max) => { const vis = (x) => x.replace(/[\u0E31\u0E34-\u0E3A\u0E47-\u0E4E]/g, '').length; const words = String(t).split(/(\s+)/); const out = []; let cur = '';
+  for (const w of words) { if (vis(cur + w) > max && cur.trim()) { out.push(cur.trim()); cur = w.trimStart(); } else cur += w; } if (cur.trim()) out.push(cur.trim());
+  return out.flatMap((l) => { const r = []; let x = l; while (vis(x) > max) { let k = max; while (k < x.length && /[\u0E31\u0E34-\u0E3A\u0E47-\u0E4E]/.test(x[k])) k++; r.push(x.slice(0, k)); x = x.slice(k); } r.push(x); return r; }).slice(0, 3); };
+export async function cardJpg(poster, txt, w, h, out) {
+  const base = poster && fs.existsSync(poster) ? sharp(poster).rotate().resize(w, h, { fit: 'cover', position: 'attention' }) : sharp({ create: { width: w, height: h, channels: 3, background: '#0b0b10' } });
+  const u = w / 720; const fam = 'Kanit, Prompt, Sarabun, Noto Sans Thai, Garuda, Loma, sans-serif';
+  const T = wrapTh(txt.title, 16); const N = txt.name ? wrapTh(`ตอน ${txt.name}`, 22) : [];
+  const fsT = Math.round(64 * u), fsE = Math.round(40 * u), fsN = Math.round(44 * u), gap = Math.round(18 * u);
+  const blockH = T.length * fsT * 1.25 + gap + fsE * 1.3 + (N.length ? gap + N.length * fsN * 1.3 : 0); let y = Math.round(h * 0.80 - blockH);
+  const line = (t, size, weight, fill, yy) => `<text x="${w / 2}" y="${yy}" text-anchor="middle" font-family="${fam}" font-weight="${weight}" font-size="${size}" fill="${fill}" filter="url(#s)">${xmlE(t)}</text>`;
+  const parts = []; for (const t of T) { y += fsT * 1.1; parts.push(line(t, fsT, 800, '#ffffff', y)); y += fsT * 0.15; }
+  y += gap + fsE; const pw = Math.round(fsE * 4.2), ph = Math.round(fsE * 1.5);
+  parts.push(`<rect x="${(w - pw) / 2}" y="${y - fsE * 1.08}" width="${pw}" height="${ph}" rx="${ph / 2}" fill="#e11d48"/>`, line(txt.ep, fsE, 700, '#ffffff', y));
+  y += fsE * 0.3; for (const t of N) { y += gap * 0.6 + fsN; parts.push(line(t, fsN, 600, '#fde68a', y)); }
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0.35" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.85"/></linearGradient><filter id="s" x="-10%" y="-30%" width="120%" height="160%"><feDropShadow dx="0" dy="${Math.max(1, 3 * u)}" stdDeviation="${4 * u}" flood-color="#000" flood-opacity="0.8"/></filter></defs><rect width="${w}" height="${h}" fill="url(#g)"/>${parts.join('')}</svg>`;
+  await base.composite([{ input: Buffer.from(svg) }]).jpeg({ quality: 90 }).toFile(out); return out;
+}
 export const srtOf = (cues) => `${cues.map((c, i) => `${i + 1}\n${srtT(c.a)} --> ${srtT(c.b)}\n${c.t}`).join('\n\n')}\n`;
 
 export function registerAssemble(app, { q, auth, wrap, log, DATA_DIR, drama, notify = null, link = '' }) {
@@ -39,6 +64,8 @@ export function registerAssemble(app, { q, auth, wrap, log, DATA_DIR, drama, not
   const metaF = (itemId, key) => path.join(dirOf(itemId), `${key}.json`);
   const JOBS = path.join(DATA_DIR, 'comfy', 'jobs'); const OUT = path.join(DATA_DIR, 'comfy', 'out');
   const job = (id) => (/^[\w-]{4,40}$/.test(String(id || '')) ? readJ(path.join(JOBS, `${id}.json`)) : null);
+  // ภาพปกเรื่อง = ภาพผลงานบน pod (job + ชื่อไฟล์) ที่พี่เลือก · ใช้ซ้ำทุก EP
+  const posterFile = (P) => { if (!P?.job || !/^[\w.-]+$/.test(String(P.f || ''))) return null; const j = job(P.job); const f = j && path.join(OUT, j.id, P.f); return f && fs.existsSync(f) ? f : null; };
   const tail = () => { const n = Number(readJ(path.join(DATA_DIR, 'comfy', 'config.json'), {})?.tail); return Number.isFinite(n) ? Math.max(0, Math.min(1.5, n)) : 0.6; };
   const isAdmin = async (uid) => !!(await q('SELECT is_admin FROM users WHERE id=$1', [uid])).rows[0]?.is_admin;
   const admin = (fn) => wrap(async (req, res) => { if (!(await isAdmin(req.uid))) return res.status(403).json({ error: 'เฉพาะแอดมิน' }); return fn(req, res); });
@@ -235,6 +262,18 @@ export function registerAssemble(app, { q, auth, wrap, log, DATA_DIR, drama, not
       t += (await probe(fx)).dur;
     }
     if (!parts.length) { const m = { status: 'error', at: Date.now(), err: onlyOk ? 'ยังไม่มีฉากย่อยที่ติ๊ก ✅ ผ่านแล้ว' : 'EP นี้ยังไม่มีฉากย่อยที่ต่อได้ (ต้องมีเสียงอย่างน้อย 1 บรรทัด)', warn }; writeJ(mf, m); return m; }
+    // 🎬 การ์ดเปิดตอน: ขนาดเดียวกับคลิปที่ต่อ (720p / 1080p) · เลื่อนซับตามเวลาการ์ด
+    const ei = (D.eps || []).indexOf(E); const S = seriesOf(D, it);
+    if (S.on) { try {
+      const dims = (await sh('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', parts[0]], 30000)).trim().split(',').map(Number);
+      const [cw, ch] = dims[0] > 0 && dims[1] > 0 ? dims : [W, H]; const txt = cardText(D, it, ei); const pf = posterFile(S.poster);
+      const key = crypto.createHash('sha1').update(JSON.stringify([txt, cw, ch, pf ? fileVer(pf) : '', CARD_SEC, 2])).digest('hex').slice(0, 20);
+      const cv = path.join(SEG, `card_${key}.mp4`);
+      if (!fs.existsSync(cv)) { const jpg = path.join(TMP, `card_${key}.jpg`); await cardJpg(pf, txt, cw, ch, jpg); const fr = CARD_SEC * FPS;
+        await ff(['-loop', '1', '-i', jpg, '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo', '-t', String(CARD_SEC), '-vf', `scale=${cw * 2}:${ch * 2},zoompan=z='min(1+0.0008*on,1.06)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=${cw}x${ch}:fps=${FPS},fade=t=in:st=0:d=0.4,fade=t=out:st=${CARD_SEC - 0.35}:d=0.35,format=yuv420p,setsar=1`, '-frames:v', String(fr), '-shortest', ...ENC, `${cv}.tmp.mp4`]);
+        fs.renameSync(`${cv}.tmp.mp4`, cv); fs.rmSync(jpg, { force: true }); }
+      const cd = (await probe(cv)).dur; parts.unshift(cv); for (const c of cues) { c.a += cd; c.b += cd; } t += cd;
+    } catch (e) { warn.push(`การ์ดเปิดตอน: ${String(e.message).slice(0, 120)}`); } }
     const mp4 = path.join(dirOf(itemId), `ep-${epId}.mp4`); await concat(parts, mp4);
     fs.writeFileSync(path.join(dirOf(itemId), `ep-${epId}.srt`), srtOf(cues));
     const m = { status: 'done', at: Date.now(), ver: crypto.createHash('sha1').update(parts.join('|')).digest('hex').slice(0, 16), dur: Math.round(t * 10) / 10, subs: parts.length, draft, warn, hd: allHd, label: `${E.title || 'EP'}${onlyOk ? ' (เฉพาะฉากที่ผ่าน)' : ''}` };
@@ -297,6 +336,25 @@ export function registerAssemble(app, { q, auth, wrap, log, DATA_DIR, drama, not
     const eid = String(req.body?.epId || ''); if (!(it.data?.eps || []).some((e) => e.id === eid)) return res.status(404).json({ error: 'ไม่พบ EP' });
     if (req.body?.onlyOk && !(it.data.eps.find((e) => e.id === eid).scenes || []).some((S) => (S.subs || []).some((B) => B.pass))) return res.status(400).json({ error: 'ยังไม่มีฉากย่อยที่ติ๊ก ✅ ผ่านแล้ว' });
     enqueue({ type: 'ep', uid: req.uid, itemId: it.id, id: req.body?.onlyOk ? `${eid}-ok` : eid }); res.json({ ok: true });
+  }));
+  // 🎬 ตั้งค่าการ์ดเปิดตอน (ชื่อเรื่อง / จำนวน EP / ภาพปก / ชื่อตอนของแต่ละ EP)
+  app.put('/api/assemble/series', auth, admin(async (req, res) => {
+    const b = req.body || {}; const it = await getItem(req.uid, b.itemId); if (!it) return res.status(404).json({ error: 'ไม่พบบท' });
+    const D = it.data || {}; const S = { ...(D.series || {}) }; const cl = (v, n) => String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
+    if (b.title !== undefined) S.title = cl(b.title, 80);
+    if (b.total !== undefined) S.total = Math.max(0, Math.min(99, Math.round(Number(b.total) || 0)));
+    if (b.on !== undefined) S.on = !!b.on;
+    if (b.poster !== undefined) { if (!b.poster) delete S.poster; else { const P = { job: cl(b.poster.job, 40), f: cl(b.poster.f, 80) }; if (!posterFile(P)) return res.status(400).json({ error: 'ไม่พบภาพนี้แล้ว' }); S.poster = P; } }
+    if (b.epId) { if (!(D.eps || []).some((e) => e.id === b.epId)) return res.status(404).json({ error: 'ไม่พบ EP' }); S.eps = { ...(S.eps || {}), [b.epId]: cl(b.epTitle, 80) }; }
+    D.series = S; await q('UPDATE prompt_items SET data=$1 WHERE id=$2 AND user_id=$3', [D, it.id, req.uid]); drama?.touch?.(req.uid);
+    res.json({ series: S });
+  }));
+  // ภาพตัวอย่างการ์ด (ไว้ดูก่อนต่อ EP)
+  app.get('/api/assemble/card/:itemId/:epId', auth, admin(async (req, res) => {
+    const it = await getItem(req.uid, req.params.itemId); if (!it) return res.status(404).json({ error: 'ไม่พบบท' });
+    const D = it.data || {}; const ei = (D.eps || []).findIndex((e) => e.id === req.params.epId); if (ei < 0) return res.status(404).json({ error: 'ไม่พบ EP' });
+    const S = seriesOf(D, it); const out = path.join(TMP, `cardprev_${crypto.randomBytes(4).toString('hex')}.jpg`);
+    try { await cardJpg(posterFile(S.poster), cardText(D, it, ei), 540, 960, out); res.setHeader('content-type', 'image/jpeg'); res.setHeader('cache-control', 'no-store'); res.send(fs.readFileSync(out)); } finally { fs.rmSync(out, { force: true }); }
   }));
   app.get('/api/assemble/status', auth, admin(async (req, res) => {
     const it = await getItem(req.uid, req.query.itemId); if (!it) return res.status(404).json({ error: 'ไม่พบบท' });

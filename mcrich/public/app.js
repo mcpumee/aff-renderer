@@ -1148,6 +1148,7 @@ function stDramaHtml() {
     ${(D.eps || []).length > 1 ? `<div class="bd-eps" role="tablist">${(D.eps || []).map((e, i) => { const r = epSubs(e); return `<button type="button" role="tab" data-step="${i}" aria-selected="${i === ST.dEp}">${esc(e.title || `EP ${i + 1}`)}<small>${r.filter((x) => x.ready).length}/${r.length}</small></button>`; }).join('')}</div>` : `<h2 class="bd-ep1">${esc(E.title || 'EP 1')}</h2>`}
     <section class="bd-epbox">
       <div class="bd-row"><b>คลิปทั้ง ${esc(E.title || `EP ${ST.dEp + 1}`)}</b>${stAsmLine(em, `ep-${E.id}`, `${code}-e${p2c(ST.dEp + 1)}-full`) || '<span class="muted">ยังไม่ได้ต่อ</span>'}</div>
+      ${stCardHtml(D, E)}
       ${stShopHtml(D, E)}
       ${stTeaserHtml(E)}
       ${em?.warn?.length && !em.pending ? `<details class="bd-more"><summary>หมายเหตุ ${em.warn.length} ข้อ</summary><ul class="st-miss">${em.warn.slice(0, 8).map((w) => `<li>${esc(w)}</li>`).join('')}</ul></details>` : ''}
@@ -1192,6 +1193,32 @@ function stTeaserHtml(E) {
     ${T.out ? `<video controls playsinline preload="metadata" src="api/teaser/${ST.drama.id}/${E.id}/file/${T.out.f}" style="width:100%;max-height:70vh;background:#000;border-radius:10px"></video>
       <div class="grid2"><a class="btn dark sm" href="api/teaser/${ST.drama.id}/${E.id}/file/${T.out.f}?dl=1">⬇️ ดาวน์โหลด</a><button type="button" class="btn ghost sm" data-tzcopy>📋 คัดลอกแคปชัน</button></div>` : ''}`}
   </details>`;
+}
+// 🎬 การ์ดเปิดตอน: ชื่อเรื่อง · EP n/ทั้งหมด · ชื่อตอน บนภาพปกเดียวกันทุก EP (ใส่หน้าสุดของคลิปทั้ง EP ตอนต่อ)
+function stCardShots(D) { const seen = new Set(); const out = [];
+  for (const E of D.eps || []) for (const S of E.scenes || []) for (const B of S.subs || []) for (const L of B.lines || []) { const j = L.clip?.shot; if (j && !seen.has(j)) { seen.add(j); out.push(j); } }
+  return out.slice(0, 40); }
+function stCardHtml(D, E) {
+  const S = D.series || {}; const ei = (D.eps || []).indexOf(E); const on = S.on !== false && !!String(S.title || '').trim();
+  const name = S.eps?.[E.id] ?? E.title ?? ''; const shots = stCardShots(D); const P = S.poster || null; const v = ST.cardV || 0;
+  return `<details class="bd-more" id="stcard"${ST.cardOpen ? ' open' : ''}><summary>🎬 การ์ดเปิดตอน ${on ? `· <b>${esc(S.title)}</b> EP ${ei + 1}/${S.total || (D.eps || []).length}` : '<span class="muted">· ยังไม่ตั้ง</span>'}</summary>
+    <div style="display:grid;gap:8px;margin-top:8px">
+      <span class="bd-hint">ขึ้น 3 วินาทีแรกของคลิปทั้ง EP · ภาพปกเดียวกันทุก EP · ตั้งแล้วกด "ต่อทั้ง EP" ใหม่</span>
+      <label class="f">ชื่อเรื่อง<input id="stcdt" maxlength="80" value="${esc(S.title || '')}" placeholder="เช่น Secrets ความรักซ่อนเงื่อน"></label>
+      <div class="row" style="gap:8px"><label class="f" style="flex:0 0 110px">จำนวน EP ทั้งหมด<input id="stcdn" type="number" min="1" max="99" inputmode="numeric" value="${S.total || (D.eps || []).length || 1}"></label>
+        <label class="f" style="flex:1">ชื่อตอน (EP ${ei + 1})<input id="stcde" maxlength="80" value="${esc(name)}" placeholder="เช่น รักที่ต้องจัดฉาก"></label></div>
+      <label style="display:flex;gap:6px;align-items:center;font-size:14px"><input type="checkbox" id="stcdon" ${S.on !== false ? 'checked' : ''}> ใส่การ์ดเปิดตอนในคลิปทั้ง EP</label>
+      <div><span class="bd-hint">ภาพปก (เลือกจากภาพช็อตของเรื่องนี้ · ใช้ซ้ำทุก EP)</span>
+        <div style="display:flex;gap:6px;overflow-x:auto;padding:4px 0">${shots.length ? shots.map((j) => `<button type="button" data-stcdp="${j}" aria-pressed="${P?.job === j}" aria-label="เลือกภาพนี้เป็นปก" style="flex:0 0 auto;padding:0;border-radius:8px;border:3px solid ${P?.job === j ? 'var(--accent,#e11d48)' : 'transparent'};background:none"><img src="api/comfy/out/${j}/01.png" alt="" loading="lazy" style="height:110px;display:block;border-radius:5px"></button>`).join('') : '<span class="muted">ยังไม่มีภาพช็อต</span>'}</div></div>
+      <div class="row" style="gap:8px;align-items:flex-start"><button type="button" class="btn sm" id="stcdsave">บันทึก</button>${on ? `<img src="api/assemble/card/${ST.drama.id}/${E.id}?v=${v}" alt="ตัวอย่างการ์ดเปิดตอน" style="width:140px;border-radius:8px">` : ''}</div>
+    </div></details>`;
+}
+function stCardBind(D, E, redraw) {
+  const box = $('#stcard'); if (!box) return; box.ontoggle = () => { ST.cardOpen = box.open; };
+  let pick = D.series?.poster || null;
+  box.querySelectorAll('[data-stcdp]').forEach((b) => b.onclick = () => { pick = { job: b.dataset.stcdp, f: '01.png' }; box.querySelectorAll('[data-stcdp]').forEach((x) => { const sel = x === b; x.setAttribute('aria-pressed', sel); x.style.borderColor = sel ? 'var(--accent,#e11d48)' : 'transparent'; }); });
+  $('#stcdsave').onclick = async () => { const body = { itemId: ST.drama.id, title: $('#stcdt').value, total: Number($('#stcdn').value) || 0, on: $('#stcdon').checked, epId: E.id, epTitle: $('#stcde').value, ...(pick ? { poster: pick } : {}) };
+    try { const r = await api('api/assemble/series', { method: 'PUT', body }); D.series = r.series; ST.cardV = Date.now(); ST.cardOpen = true; toast('บันทึกการ์ดเปิดตอนแล้ว · กด "ต่อทั้ง EP" ใหม่เพื่อใส่ในคลิป'); redraw(); } catch (e) { toast(e.message); } };
 }
 async function stTeaserBind(E, redraw) {
   const k = `${ST.drama.id}|${E.id}`; const url = `api/teaser/${ST.drama.id}/${E.id}`;
@@ -1281,7 +1308,7 @@ function stSubHtml(D, S, B, si, bi, code) {
 }
 const stAsmLine = (m, file, dl) => (!m ? '' : m.pending ? `<span>${m.pending === 'running' ? 'กำลังต่อคลิป…' : 'รอคิวต่อคลิป'}</span>`
   : m.status === 'error' ? `<span class="ig-warn">ต่อไม่สำเร็จ: ${esc(m.err || '')}</span>`
-  : `<span>${Math.floor(m.dur / 60)}:${p2c(Math.round(m.dur % 60))} นาที${m.draft ? ' · <b>ร่าง</b>' : ''}${/^ep-/.test(file) ? (m.hd ? ' · <b>⬆️ 1080p</b>' : ' · 720p') : ''} · <a href="api/assemble/file/${ST.drama.id}/${file}.mp4" target="_blank" rel="noopener">ดู</a> · <a href="api/assemble/file/${ST.drama.id}/${file}.srt?dl=${dl}.srt">ซับ .srt</a></span>${/^sub-/.test(file) ? fhdBox('sub', ST.drama.id, file.slice(4)) : ''}`);
+  : `<span>${Math.floor(m.dur / 60)}:${p2c(Math.round(m.dur % 60))} นาที${m.draft ? ' · <b>ร่าง</b>' : ''}${/^ep-/.test(file) ? (m.hd ? ' · <b>⬆️ 1080p</b>' : ' · 720p') : ''} · <a href="api/assemble/file/${ST.drama.id}/${file}.mp4" target="_blank" rel="noopener">ดู</a> · <a href="api/assemble/file/${ST.drama.id}/${file}.mp4?dl=${dl}.mp4" download>⬇️ โหลด</a> · <a href="api/assemble/file/${ST.drama.id}/${file}.srt?dl=${dl}.srt">ซับ .srt</a></span>${/^sub-/.test(file) ? fhdBox('sub', ST.drama.id, file.slice(4)) : ''}`);
 const p2c = (n) => String(n).padStart(2, '0');
 const stSt = (j) => (j ? `${cfStatus(j)}` : '—');
 // งานของฉากย่อย: ภาพช็อต (จากคิว) + คลิปพูด (L.clip หรือที่ต่อจากภาพช็อต)
@@ -1530,7 +1557,7 @@ function stDramaBind(keep = () => {}) {
     ST_ARM = ''; ae.disabled = true;
     try { await api('api/assemble/ep', { method: 'POST', body: { itemId: ST.drama.id, epId: E.id } }); ST_ASM.eps[E.id] = { ...(ST_ASM.eps[E.id] || {}), pending: 'queued' }; toast('เริ่มต่อทั้ง EP · ฉากย่อยที่ยังไม่ได้ต่อจะต่อให้ก่อน'); } catch (e) { toast(e.message); }
     redraw(); stPoll(true); };
-  stTeaserBind(E, redraw);
+  stTeaserBind(E, redraw); stCardBind(D, E, redraw);
   const sh = $('#stshop'); if (sh) { sh.oninput = () => { ST.shop = { ...(ST.shop || {}), [E.id]: sh.value }; };
     $('#stshopcp').onclick = () => copyTxt(sh.value); $('#stshopre').onclick = () => { if (ST.shop) delete ST.shop[E.id]; boardDraw(); }; }
   // 🚀 ส่งผลิตทั้ง EP: ทุกฉากย่อยที่พร้อม (กด 2 ครั้ง)

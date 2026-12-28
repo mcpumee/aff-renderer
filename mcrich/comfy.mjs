@@ -1117,20 +1117,22 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
       if (up && !c.gate.upAt) { const n = cfg(); if (n.gate) { n.gate.upAt = now; writeJ(CFG, n); } log('comfy autostart', `ComfyUI ขึ้นแล้ว (${Math.round(mins)} นาที)`); tell(waitingJobs().map((j) => j.uid), `🟡 pod เปิดแล้ว ComfyUI ขึ้นแล้ว (${Math.round(mins)} นาที) · รอ boot.sh ก๊อปโมเดล${c.gate.boot ? '' : ' (ต้องสั่งรัน boot.sh เอง)'}`); }
       const EARLY = Number(process.env.MCRICH_POD_UP_MAX) || 15;
       if (!up && !c.gate.upAt && mins >= EARLY) {
-        const ok = await stopPod(pod, key); const n = cfg(); delete n.gate; n.startHold = now + 6 * 3600e3; if (ok) n.stopped = { pod, at: now }; writeJ(CFG, n);
+        const ok = await stopPod(pod, key); const n = cfg(); delete n.gate; n.startHold = now + 6 * 3600e3; if (ok) n.stopped = { pod, at: now }; n.autoStart = false; n.autoNew = false; writeJ(CFG, n); // 28 ธ.ค.: ล้มแล้วห้ามวนเปิดเอง (เคยวนทุก ~7 ชม.)
         log('comfy autostart', `ComfyUI ไม่ขึ้นใน ${EARLY} นาที · ปิด pod (${ok ? 'สำเร็จ' : 'ไม่สำเร็จ'})`);
-        tell(waitingJobs().map((j) => j.uid), `⚠️ เปิด pod ${pod} แล้วแต่ ComfyUI ไม่ขึ้นใน ${EARLY} นาที · ${ok ? 'ปิด pod ให้แล้ว (กันเสียเงินฟรี)' : 'ปิด pod ไม่สำเร็จ · ปิดเองด่วน'} · งานยังรออยู่ครบ`);
+        tell(waitingJobs().map((j) => j.uid), `⚠️ เปิด pod ${pod} แล้วแต่ ComfyUI ไม่ขึ้นใน ${EARLY} นาที · ${ok ? 'ปิด pod ให้แล้ว (กันเสียเงินฟรี) · ปิดเปิดอัตโนมัติแล้ว' : 'ปิด pod ไม่สำเร็จ · ปิดเองด่วน'} · งานยังรออยู่ครบ`);
         return;
       }
       if (c.gate.upAt && !c.gate.warned && now - c.gate.upAt > 25 * 60000) { const n = cfg(); if (n.gate) { n.gate.warned = now; writeJ(CFG, n); } tell(waitingJobs().map((j) => j.uid), `⚠️ ComfyUI ขึ้นมา 25 นาทีแล้วแต่ boot.sh ยังไม่เสร็จ · ถ้าไม่เสร็จใน ${BOOT_MAX} นาทีหลังเปิด จะปิด pod เอง`); }
       if (now - c.gate.at < BOOT_MAX * 60000) return;
-      const ok = await stopPod(pod, key); const n = cfg(); delete n.gate; n.startHold = now + 6 * 3600e3; if (ok) n.stopped = { pod, at: now }; writeJ(CFG, n);
+      const ok = await stopPod(pod, key); const n = cfg(); delete n.gate; n.startHold = now + 6 * 3600e3; if (ok) n.stopped = { pod, at: now }; n.autoStart = false; n.autoNew = false; writeJ(CFG, n); // 28 ธ.ค.: ล้มแล้วห้ามวนเปิดเอง (เคยวนทุก ~7 ชม.)
       log('comfy autostart', `ตั้งค่าไม่เสร็จใน ${BOOT_MAX} นาที · ปิด pod (${ok ? 'สำเร็จ' : 'ไม่สำเร็จ'})`);
-      tell(waitingJobs().map((j) => j.uid), `⚠️ เปิด pod ${pod} แล้วแต่ตั้งค่าไม่เสร็จใน ${BOOT_MAX} นาที (boot.sh ไม่ทำงาน?) · ${ok ? 'ปิด pod ให้แล้วกันเสียเงิน' : '❗ปิด pod ไม่สำเร็จ ปิดเองที่หน้า Runpod ด่วน'} · พักการเปิดเอง 6 ชม.`);
+      tell(waitingJobs().map((j) => j.uid), `⚠️ เปิด pod ${pod} แล้วแต่ตั้งค่าไม่เสร็จใน ${BOOT_MAX} นาที (boot.sh ไม่ทำงาน?) · ${ok ? 'ปิด pod ให้แล้วกันเสียเงิน · ปิดเปิดอัตโนมัติแล้ว ต้องกดเปิดเองรอบหน้า' : '❗ปิด pod ไม่สำเร็จ ปิดเองที่หน้า Runpod ด่วน'} · พักการเปิดเอง 6 ชม.`);
       return;
     }
     if (c.pendingStart && now - c.pendingStart > 40 * 60000) { const n = cfg(); delete n.pendingStart; writeJ(CFG, n); tell(waitingJobs().map((j) => j.uid), '❌ เปิด pod ไม่สำเร็จใน 40 นาที (GPU ไม่ว่าง/สร้างใหม่ไม่ได้) · ลองกดเปิดอีกครั้งภายหลัง'); return; }
-    if (!(c.autoStart || c.pendingStart) || now < (c.startHold || 0) || now - (c.startAt || 0) < 10 * 60000) return;
+    // 28 ธ.ค.: เปิดเองอัตโนมัติได้เฉพาะเมื่อ boot.sh รันเองได้ (MCRICH_POD_BOOTCMD=1) · ไม่งั้นเครื่องเปิดแล้วค้างจนหมดเวลา
+    const auto = c.autoStart && BOOTCMD_ON();
+    if (!(auto || c.pendingStart) || now < (c.startHold || 0) || now - (c.startAt || 0) < 10 * 60000) return;
     const wait = waitingJobs(); if (!wait.length) return;
     if (now - Math.min(...wait.map((j) => j.made || j.at || now)) < (c.startDelay || 0) * 60000) return;
     try { const r = await cf('/system_stats', { timeout: 10000 }); if (r.ok) return; } catch {} // ออนไลน์อยู่แล้ว (ระบบส่งงานเอง)

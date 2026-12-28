@@ -1056,7 +1056,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
   }
   setInterval(() => { alertTick().catch((e) => log('comfy alert', String(e.message).slice(0, 120))); }, 60000).unref?.();
   // ⏹️ ปิด pod อัตโนมัติ: เปิดตัวเลือกไว้ + มี RUNPOD_API_KEY + ไม่มีงานรอ/ในคิว/กำลังทำ + ว่างมา STOP_IDLE_MIN นาที (นับจากงานล่าสุดเสร็จ/สั่ง) → สั่ง Runpod stop (ข้อมูลใน Global volume อยู่ครบ)
-  let idleSince = 0;
+  let idleSince = 0; let downSince = 0;
   async function autoStopTick() {
     const c = cfg(); const key = process.env.RUNPOD_API_KEY; const pod = String(c.base || '').match(/^([a-z0-9]{6,40})$/i)?.[1];
     if (!c.autoStop || !key || !pod) { idleSince = 0; return; }
@@ -1065,7 +1065,13 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
     const last = Math.max(0, ...all.map((j) => j.done || j.at || 0));
     if (!idleSince) idleSince = Date.now();
     if (Date.now() - Math.max(idleSince, last) < STOP_IDLE_MIN * 60000) return;
-    try { const r = await cf('/system_stats', { timeout: 10000 }); if (!r.ok) return; } catch { return; } // pod ปิดอยู่แล้ว
+    let up = false; try { up = (await cf('/system_stats', { timeout: 10000 })).ok; } catch {}
+    if (!up) { // 28 ธ.ค.: ComfyUI ไม่ตอบ อาจเพราะ pod ปิดอยู่แล้ว หรือเปิดอยู่แต่ ComfyUI ล่ม → ถาม Runpod · เปิดค้างไม่มีงาน ≥ 20 นาที = ปิด
+      if (c.gate) return; const info = await podInfo(pod, key).catch(() => ({}));
+      if (info.status !== 'RUNNING') { downSince = 0; return; }
+      if (!downSince) downSince = Date.now(); if (Date.now() - downSince < 20 * 60000) return;
+    }
+    downSince = 0;
     const ok = await stopPod(pod, key);
     idleSince = 0;
     if (ok) { c.stopped = { pod, at: Date.now() }; writeJ(CFG, c); log('comfy autostop', pod); const uids = [...new Set(all.map((j) => j.uid).filter(Boolean))].slice(0, 3); for (const u of uids) notify?.(u, `⏹️ ปิด pod ${pod} ให้แล้ว (คิวหมด ว่างมา ${STOP_IDLE_MIN} นาที)${link ? `\n${link}` : ''}`).catch(() => {}); }
@@ -1084,6 +1090,11 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
     tell(waitingJobs().map((j) => j.uid), `✅ pod พร้อมแล้ว · กำลังส่งงานที่รอ ${waitingJobs().length} งาน`);
     return true;
   }
+  // 28 ธ.ค.: ทุกครั้งที่เปิด/สร้าง pod ต้องมีงบรอบ (→ ตั้งให้ Runpod ปิดเองด้วย stopAt + ครบงบปิด) และเปิดปิดอัตโนมัติไว้เสมอ
+  function ensureRound(n, why) {
+    n.autoStop = true;
+    if (!n.round) { const est = podEstimate(waitingJobs(), podRate(), hdRate()); n.round = { capThb: est.autoThb, capUsd: est.autoThb / THB, est: est.min, set: Date.now(), auto: true, why: String(why || '').slice(0, 80) }; }
+  }
   async function doStart(c, why) {
     const key = process.env.RUNPOD_API_KEY; const pod = podOf(c);
     let boot = (await podInfo(pod, key)).boot;
@@ -1091,7 +1102,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
     else { if (boot) { const ok = await clearPodBoot(pod, key); log('comfy boot', `${pod} ล้างคำสั่งเริ่มที่แทนไว้: ${ok ? 'สำเร็จ' : 'ไม่สำเร็จ'}`); } boot = false; }
     const r = await startPod(pod, key); r.boot = boot;
     const n = cfg();
-    if (r.ok) { n.gate = { at: Date.now(), pod, why, boot }; delete n.pendingStart; n.startAt = Date.now(); delete n.stopped; delete n.noGpuSince; writeJ(CFG, n); log('comfy autostart', `${pod} · ${why}`); }
+    if (r.ok) { ensureRound(n, why); n.gate = { at: Date.now(), pod, why, boot }; delete n.pendingStart; n.startAt = Date.now(); delete n.stopped; delete n.noGpuSince; writeJ(CFG, n); log('comfy autostart', `${pod} · ${why}`); }
     return r;
   }
   const NEW_AFTER = Number(process.env.MCRICH_POD_NEW_AFTER) || 5; // เครื่องเดิมไม่ว่าง → รอ 5 นาทีลองเปิดเดิมอีกครั้ง → ยังไม่ได้ = หา GPU ใหม่
@@ -1103,7 +1114,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
     const gpus = [...(c.podGpus?.length ? c.podGpus : []), c.podSpec.gpuId, ...POD_GPUS];
     const r = await createPod(c.podSpec, gpus, { COMFYUI_PASSWORD: process.env.COMFYUI_PASSWORD }, key);
     if (!r.ok) return r;
-    const n = cfg(); n.prevPods = [old, ...(n.prevPods || [])].filter(Boolean).slice(0, 5); n.base = r.id; n.gate = { at: Date.now(), pod: r.id, why, created: true, boot: BOOTCMD_ON() }; delete n.pendingStart; n.startAt = Date.now(); delete n.noGpuSince; delete n.stopped; delete n.startHold; writeJ(CFG, n);
+    const n = cfg(); ensureRound(n, why); n.prevPods = [old, ...(n.prevPods || [])].filter(Boolean).slice(0, 5); n.base = r.id; n.gate = { at: Date.now(), pod: r.id, why, created: true, boot: BOOTCMD_ON() }; delete n.pendingStart; n.startAt = Date.now(); delete n.noGpuSince; delete n.stopped; delete n.startHold; writeJ(CFG, n);
     log('comfy newpod', `${r.id} · ${r.gpu} · แทน ${old}`); return r;
   }
   const gpuShort = (g) => String(g || '').replace(/^NVIDIA (GeForce )?/, '').replace(/ Blackwell Server Edition/, '');

@@ -695,7 +695,10 @@ Dramatic composition, expressive faces. No text, no letters, no subtitles, no wa
 
 // ---------- อวตารพูดได้ (ภาพอวตาร + เสียง AI → HeyGen ขยับปาก) ----------
 const HEYGEN = () => (process.env.HEYGEN_URL || 'https://api.heygen.com').replace(/\/+$/, '');
-const HEYGEN_KEY = () => process.env.HEYGEN_API_KEY || '';
+// 🔕 28 ธ.ค.: ปิดผู้ให้บริการวิดีโอจ่ายตามครั้งที่ไม่ใช้แล้ว (Kling/Seedance ผ่าน fal · OpenRouter · HeyGen) — ใช้ Wan บน pod แทน
+// เปิดกลับ: ตั้ง MCRICH_PAID_VIDEO=1 (คีย์เดิมยังอยู่ ไม่ได้ลบ)
+export const paidVideoOn = () => process.env.MCRICH_PAID_VIDEO === '1';
+const HEYGEN_KEY = () => (paidVideoOn() ? process.env.HEYGEN_API_KEY || '' : '');
 export const avatarReady = () => !!HEYGEN_KEY() || orReady() || klingReady();
 // มาตรฐาน = Kling (ถูก) · พรีเมียม = HeyGen (ท่าทางเป็นธรรมชาติกว่า)
 export const AVATAR_PRICE = { 15: 19, 30: 29, 60: 49 };
@@ -793,7 +796,7 @@ export async function heygenAvatar({ image, audio, outFile, motion, onStage }) {
 }
 
 // ---------- อวตารมาตรฐาน (Kling ผ่าน fal.ai): วิดีโอฐานต่ออวตาร 1 ครั้ง + LipSync ทุกคลิป ----------
-const FAL_KEY = () => process.env.FAL_KEY || '';
+const FAL_KEY = () => (paidVideoOn() ? process.env.FAL_KEY || '' : '');
 const FALQ = () => (process.env.FAL_QUEUE_URL || 'https://queue.fal.run').replace(/\/+$/, '');
 // fal เครดิตหมด ("Exhausted balance") → ปิดงานที่ต้องใช้ fal อัตโนมัติ 30 นาที แล้วลองเปิดใหม่ (ลูกค้าไม่ต้องเจองานล้ม)
 // จำสถานะไว้ในไฟล์ → ติดตั้ง/รีสตาร์ตแล้วยังปิดอยู่ (ไม่ให้ลูกค้าคนแรกหลังรีสตาร์ตเจองานล้ม)
@@ -1008,11 +1011,12 @@ const OR_CACHE = () => path.join(process.env.DATA_DIR || '/data/mcrich', 'or-vid
 const orCache = { get(k) { try { const m = JSON.parse(fs.readFileSync(OR_CACHE(), 'utf8')); const x = m[k]; return x && Date.now() - x.at < 23 * 3600e3 ? x.id : null; } catch { return null; } },
   set(k, id) { try { let m = {}; try { m = JSON.parse(fs.readFileSync(OR_CACHE(), 'utf8')); } catch {} const now = Date.now(); for (const [kk, v] of Object.entries(m)) if (now - v.at > 24 * 3600e3) delete m[kk]; if (id) m[k] = { id, at: now }; else delete m[k]; fs.writeFileSync(OR_CACHE(), JSON.stringify(m)); } catch {} } };
 const OR_URL = () => (process.env.OPENROUTER_URL || 'https://openrouter.ai/api/v1').replace(/\/+$/, '');
-export const orReady = () => !!process.env.OPENROUTER_API_KEY;
+const OR_KEY = () => (paidVideoOn() ? process.env.OPENROUTER_API_KEY || '' : '');
+export const orReady = () => !!OR_KEY();
 /** เครดิต OpenRouter คงเหลือ (USD) · อ่านไม่ได้ = null */
 export async function orCredits() {
   try {
-    const r = await fetch(`${OR_URL()}/credits`, { headers: { authorization: `Bearer ${process.env.OPENROUTER_API_KEY}` }, signal: AbortSignal.timeout(15000) });
+    const r = await fetch(`${OR_URL()}/credits`, { headers: { authorization: `Bearer ${OR_KEY()}` }, signal: AbortSignal.timeout(15000) });
     const d = (await r.json())?.data; if (!r.ok || !d) return null;
     return +(Number(d.total_credits || 0) - Number(d.total_usage || 0)).toFixed(3);
   } catch { return null; }
@@ -1023,7 +1027,7 @@ const orSlot = async () => { const max = Math.max(1, Number(process.env.OR_VIDEO
 const orFree = () => { orBusy--; const n = orWait.shift(); if (n) n(); };
 /** สร้างวิดีโอจากภาพแรก → ดาวน์โหลดลง outFile · คืน { file, cost } (cost = เงินจริงที่ OpenRouter คิด) */
 export async function orVideo({ model, prompt, imageUrl, duration = 5, resolution = '720p', aspect = '9:16', audio = false, outFile, timeoutMs = 15 * 60e3, cacheKey = '', refs = null }) {
-  const H = { authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`, 'content-type': 'application/json', 'x-title': 'Mc Rich' };
+  const H = { authorization: `Bearer ${OR_KEY()}`, 'content-type': 'application/json', 'x-title': 'Mc Rich' };
   // เคยส่งช็อตนี้แล้ว (ลองใหม่) → เช็กงานเดิมก่อน ถ้ายังใช้ได้ไม่ต้องจ่ายใหม่
   const prevId = cacheKey && orCache.get(cacheKey);
   if (prevId) {
@@ -1078,7 +1082,7 @@ async function orFinish(j, H, outFile, timeoutMs, cacheKey) {
 /** สร้างภาพด้วยโมเดลภาพบน OpenRouter (เช่น Seedream) · refs = ภาพอ้างอิง (https/data URL) · คืน { url, cost }
  *  ใช้แก้กรณี Seedance ไม่รับภาพที่ "อาจเป็นคนจริง": ให้ Seedream วาดเฟรมใหม่ แล้วส่ง URL นั้นให้ Seedance ตรงๆ (ห้ามแก้ไฟล์) */
 export async function orImage({ model = 'bytedance-seed/seedream-5-0-lite', prompt, refs = [], aspect = '9:16', b64 = false }) {
-  const H = { authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`, 'content-type': 'application/json', 'x-title': 'Mc Rich' };
+  const H = { authorization: `Bearer ${OR_KEY()}`, 'content-type': 'application/json', 'x-title': 'Mc Rich' };
   const r = await fetch(`${OR_URL()}/images`, { method: 'POST', headers: H, signal: AbortSignal.timeout(180000),
     body: JSON.stringify({ model, prompt, n: 1, aspect_ratio: aspect, response_format: b64 ? 'b64_json' : 'url',
       ...(refs.length ? { input_references: refs.slice(0, 14).map((url) => ({ type: 'image_url', image_url: { url } })) } : {}) }) });

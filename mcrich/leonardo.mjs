@@ -1,7 +1,7 @@
 // Leonardo.Ai (ภาพ) — ใช้เป็นตัววาดสำรอง/ทางเลือกสำหรับอวตาร (Lucid Realism ภาพคนสมจริง · Lucid Origin ภาพสไตล์อาร์ต)
 // คีย์ LEONARDO_API_KEY ตั้งผ่านตัวติดตั้งเท่านั้น · ภาพที่ Leonardo ติดธง nsfw จะถูกทิ้ง ไม่ส่งให้ลูกค้า
 const BASE = () => (process.env.LEONARDO_URL || 'https://cloud.leonardo.ai/api/rest/v1').replace(/\/+$/, '');
-export const leoReady = () => !!process.env.LEONARDO_API_KEY;
+export const leoReady = () => !!process.env.LEONARDO_API_KEY && process.env.MCRICH_PAID_VIDEO === '1'; // 28 ธ.ค.: ปิดไว้ (ไม่ได้ใช้)
 export const LEO_MODELS = { real: '05ce0082-2d80-4a2d-8653-4d1c85e2418e', art: '7b592283-e8a7-4c5a-9ba6-d18c31f258b9' };
 const STYLE = { portrait: '8e2bc543-6ee2-45f9-bcd9-594b6ce84dcd', fashion: '594c4a08-a522-4e0e-b7ff-e4dac4b6b622', film: '85da2dcc-c373-464c-9a7a-5624359be859', dynamic: '111dc692-d470-4eec-b791-3475abac4c46' };
 const SIZES = { '9:16': [864, 1536], '1:1': [1024, 1024], '4:5': [1024, 1280], '16:9': [1536, 864], '3:4': [960, 1280] };

@@ -12,6 +12,8 @@ export const TS_SFX = ['none', 'thud', 'boing', 'wind', 'coins', 'sad'];
 export const LUANG_VOICE = () => process.env.MCRICH_LUANG_VOICE || 'W6njWQRgd4DjcACoXLgi';
 export const TS_STYLE = '3D chibi cartoon render, big head small body, Pixar-like, soft daylight, vivid colors, clean background details, no text, no logos';
 const sum = (a) => a.reduce((x, y) => x + y, 0);
+// เวลาพูดโดยประมาณ (เสียงพี่หลวง ~11 ตัวอักษร/วิ ที่ความเร็ว 1.1×) ไม่นับแท็ก [..]
+export const voSec = (vo) => [...String(vo || '').replace(/\[[^\]]*\]/g, '').replace(/\s+/g, '')].length / 11;
 
 // พรอมต์ให้ Gemini
 export function tsPrompt({ story, news, product, len, narrator, chars }) {
@@ -32,7 +34,7 @@ THE ONLY EXCEPTION (defamation): change a story element ONLY if it points at one
 
 FORMAT:
 - 10-18 shots, vertical 9:16. Each shot sec 3-9. Sum of sec ≈ ${len}.
-- "vo" = พี่หลวง's Thai narration for the shot: natural spoken Thai, fun, short sentences, light southern flavor OK, may include ElevenLabs v3 tags like [laughs] [excited] [whispers] [sighs] [sarcastic]. Speaking pace ~13 Thai characters/sec, so vo length must fit sec.
+- "vo" = พี่หลวง's Thai narration for the shot: natural spoken Thai, fun, short sentences, light southern flavor OK, may include ElevenLabs v3 tags like [laughs] [excited] [whispers] [sighs] [sarcastic]. Real speaking pace is only ~10 Thai characters per second (count every character), so keep each vo SHORT: max about sec × 10 characters. The narration must fit the total length; cut words rather than overflow.
 - "words" = the vo split into 2-5 short on-screen caption chunks (Thai, no tags), in order. "key" = which of those chunks to highlight yellow (the punchline words).
 - "label" = optional short Thai sign shown at top (≤14 chars, e.g. "8 องศา", "เอกสารแสนแผ่น"), or "".
 - "sfx" = one of ${TS_SFX.join(', ')}.
@@ -65,7 +67,8 @@ export function tsNormalize(o, { len = 90, narrator = '' } = {}) {
   const tot = sum(shots.map((s) => s.sec));
   if (tot > 0 && Math.abs(tot - len) > len * 0.05) { const f = len / tot; shots = shots.map((s) => ({ ...s, sec: Math.max(2, Math.min(12, Math.round(s.sec * f * 10) / 10)) })); }
   const tags = (Array.isArray(o?.tags) ? o.tags : []).map((t) => clean(t, 40).replace(/^#?/, '#').replace(/\s+/g, '')).filter((t) => t.length > 1).slice(0, 8);
-  return { title: clean(o?.title, 100) || 'เล่ากระแส', logline: clean(o?.logline, 300), notes: (Array.isArray(o?.notes) ? o.notes : []).map((n) => clean(n, 300)).filter(Boolean).slice(0, 6), narrator, cast, loc, shots, caption: clean(o?.caption, 600), tags, len };
+  const estSec = Math.round(shots.reduce((a, x) => a + voSec(x.vo), 0));
+  return { estSec, title: clean(o?.title, 100) || 'เล่ากระแส', logline: clean(o?.logline, 300), notes: (Array.isArray(o?.notes) ? o.notes : []).map((n) => clean(n, 300)).filter(Boolean).slice(0, 6), narrator, cast, loc, shots, caption: clean(o?.caption, 600), tags, len };
 }
 
 // แปลงตัวแทน {KEY} → ภาพอ้างอิง imageN หรือคำบรรยายหน้าตา
@@ -93,10 +96,16 @@ export function planRefs(D, { narratorPose, productId, locId, castPose }) {
 }
 
 export function buildStory(D, rp) {
-  const shots = D.shots.map((s, i) => ({ shot: i + 1, prompt: `${resolveImg(s.img, rp.map)}. ${TS_STYLE}, vertical 9:16.`.replace(/\.\s*\./g, '.'), motion: resolveImg(s.mo, rp.short) || 'Natural lively cartoon movement, slight camera push in.', sec: s.sec, vo: s.vo, summary: s.note }));
+  const extra = (img) => {
+    const t = []; const hasL = /\{LUANG\}/.test(img);
+    if (!/\{LOC\}/.test(img) && rp.map.LOC) t.push(`Background: ${rp.map.LOC}`);
+    if (rp.refs.some((r) => r.slug === D.narrator)) t.push(hasL ? 'Only ONE man with a red headband in the whole image; every other character looks different (no red headbands, different faces)' : 'The man with the red headband from the reference does NOT appear in this shot; nobody wears a red headband');
+    return t.length ? ` ${t.join('. ')}.` : '';
+  };
+  const shots = D.shots.map((s, i) => ({ shot: i + 1, prompt: `${resolveImg(s.img, rp.map)}.${extra(s.img)} ${TS_STYLE}, vertical 9:16.`.replace(/\.\s*\./g, '.'), motion: resolveImg(s.mo, rp.short) || 'Natural lively cartoon movement, slight camera push in.', sec: s.sec, vo: s.vo, summary: s.note }));
   const data = { title: D.title, logline: D.logline, kind: 'tstory', input: { story: D.story || '', style: '3D chibi cartoon', cast: [{ name: 'พี่หลวง' }, ...D.cast.map((c) => ({ name: c.name }))] }, settings: { aspect: '9:16', narr: 'nar', total: D.len === 120 ? 120 : 90 }, shots, tstory: { ...D, at: Date.now() } };
   const clip = initClip(data);
-  clip.voice = LUANG_VOICE(); clip.fun = true; clip.lead = 0.3; clip.tail = 0.5; clip.refs = rp.refs;
+  clip.voice = LUANG_VOICE(); clip.fun = true; clip.speed = 1.1; clip.lead = 0.3; clip.tail = 0.5; clip.refs = rp.refs;
   clip.shots = clip.shots.map((x, i) => ({ ...x, words: D.shots[i].words, wordsFor: D.shots[i].wordsFor, key: D.shots[i].key, label: D.shots[i].label, sfx: D.shots[i].sfx, part: D.shots[i].part }));
   data.clip = clip; return data;
 }

@@ -3603,6 +3603,7 @@ function drawTstory() {
     <button type="button" class="btn" id="tswrite"${TS.busy ? ' disabled' : ''}>${TS.busy ? 'กำลังเขียนบท…' : D ? '✍️ เขียนบทใหม่' : '✍️ ให้ AI เขียนบท'}</button>
   </section>
   ${D ? `<section class="card" style="gap:10px" id="tsdraft"><h2 style="margin:0">${esc(D.title)}</h2><span class="muted">${esc(D.logline)}</span>
+    ${(() => { const est = Math.round(D.shots.reduce((a, s) => a + [...String(s.vo || '').replace(/\[[^\]]*\]/g, '').replace(/\s+/g, '')].length / 11, 0)); return est > TS.len * 1.1 ? `<div class="card" style="background:#fff3e0;padding:10px;gap:2px"><b style="font-size:13px">⏱️ บทพากย์ยาวเกิน: พูดจริงราว ${est} วิ (ตั้งไว้ ${TS.len} วิ)</b><span style="font-size:12px">ตัดคำในช่องบทพากย์ให้สั้นลง หรือกดเขียนบทใหม่</span></div>` : `<span class="muted" style="font-size:12px">⏱️ พูดจริงราว ${est} วิ</span>`; })()}
     <span style="font-size:13px">รวม <b>${sum.toFixed(0)} วิ</b> · เล่าเรื่อง ${(sum - prodSec).toFixed(0)} วิ · สินค้า ${prodSec.toFixed(0)} วิ (${sum ? Math.round(prodSec / sum * 100) : 0}%)</span>
     ${D.notes?.length ? `<div class="card" style="background:#fff8e1;padding:10px;gap:4px"><b style="font-size:13px">⚠️ AI ปรับบางจุดเพื่อกันโดนฟ้อง/โดนปิดตะกร้า</b>${D.notes.map((n) => `<span style="font-size:13px">• ${esc(n)}</span>`).join('')}</div>` : ''}
     <h3 style="margin:6px 0 0">ตัวละครในเรื่อง</h3>

@@ -641,6 +641,7 @@ function drawStory(folders) {
 // ===== 🎬 สร้างคลิปจากเรื่อง (แอดมิน): ภาพ → คลิป → เสียง → ต่อคลิป · ใช้กับทุกเรื่อง ทุกตัวละคร ทุกสินค้า =====
 // พรอมต์ส่งตามที่แก้ทุกตัวอักษร · AI ปรับเมื่อสั่งเท่านั้น (ย้อนได้) · ช่วงเข้า/ออกคลิปค้างภาพ+เฟด ไม่ตัดดื้อๆ
 let SK = null;
+const SK_LUANG = 'W6njWQRgd4DjcACoXLgi';
 const SK_MODE = [['nar', '🎙️ มีผู้บรรยาย'], ['talk', '🗣️ ตัวละครพูด'], ['none', '🎵 ไม่มีเสียงพูด']];
 const SK_TOT = [[0, 'ไม่กำหนด'], [15, '15 วิ'], [30, '30 วิ'], [45, '45 วิ'], [60, '60 วิ'], [90, '90 วิ'], [120, '120 วิ']];
 const SK_EDGE = [0, 0.3, 0.5, 0.7, 1, 1.5, 2];
@@ -722,7 +723,7 @@ function skDraw(w) {
   const quick = TSK ? `<section class="card" style="gap:8px" id="scquick"><b>⚡ ทำคลิปทีละขั้น (กดจากบนลงล่าง)</b>
     ${qs(1, '🎨 ทำภาพทุกช็อต', cnt.wait ? `กำลังทำ/รอ pod ${cnt.wait} ช็อต · เสร็จ ${cnt.img}/${N}` : `มีภาพแล้ว ${cnt.img}/${N} ช็อต`, cnt.img + cnt.wait < N ? '<button type="button" class="btn sm" data-scall="shot">ส่งทำ</button>' : '', cnt.img === N)}
     ${qs(2, '👆 เลือกภาพ', `เลือกแล้ว ${cnt.pick}/${N} · กดเพื่อใช้ภาพล่าสุดของทุกช็อตที่ยังไม่เลือก (เปลี่ยนเองได้ในรายช็อต)`, cnt.img > cnt.pick ? '<button type="button" class="btn sm" id="scautopick">ใช้ภาพล่าสุด</button>' : '', cnt.pick === N)}
-    ${qs(3, '🎙️ เสียงพี่หลวง', `ทำแล้ว ${cnt.voice}/${N} ช็อต`, cnt.voice < N ? '<button type="button" class="btn sm" data-scall="voice">ทำเสียง</button>' : '', cnt.voice === N)}
+    ${qs(3, '🎙️ เสียงพี่หลวง', `ทำแล้ว ${cnt.voice}/${N} ช็อต`, cnt.voice < N ? `<button type="button" class="btn sm" id="scvoiceall"${SK.vbusy ? ' disabled' : ''}>${SK.vbusy ? `กำลังทำ ${SK.vbusy}` : 'ทำเสียง'}</button>` : '', cnt.voice === N)}
     ${qs(4, '🎬 ให้ภาพขยับ <span class="muted" style="font-weight:400">(ไม่บังคับ)</span>', `ขยับแล้ว ${cnt.clip}/${N} · ไม่ทำ = ใช้ภาพนิ่งซูม`, cnt.pick > cnt.clip ? '<button type="button" class="btn ghost sm" data-scall="motion">ทำคลิป</button>' : '', cnt.clip === N)}
     ${qs(5, '📦 ต่อเป็นคลิป', R?.status === 'working' ? `กำลังต่อคลิป… ${esc(R.step || '')}` : O?.f ? 'ต่อแล้ว · ดูคลิปด้านล่าง' : 'ใส่ซับ ป้าย เสียงประกอบให้อัตโนมัติ', R?.status === 'working' ? '' : '<button type="button" class="btn sm" id="scrender2">ต่อคลิป</button>', !!O?.f && R?.status !== 'working')}
     <span class="muted" style="font-size:12px">ขั้น 1 และ 4 ใช้ pod · ส่งไว้ได้เลย ระบบจะเก็บเข้าคิวรอตอนเปิด pod</span></section>` : '';
@@ -777,6 +778,13 @@ function skDraw(w) {
   w.querySelectorAll('[data-scref]').forEach((b) => b.onclick = () => { const r = refOpts[Number(b.dataset.scref)]; const k = C.refs.findIndex((x) => x.t === r.t && x.slug === r.slug); if (k >= 0) C.refs.splice(k, 1); else { if (C.refs.length >= 4) return toast('ภาพอ้างอิงเต็ม 4 ภาพแล้ว'); C.refs.push({ t: r.t, slug: r.slug, id: r.id, name: r.name, url: r.url }); } skSave(); drawSkclip(); });
   w.querySelectorAll('[data-scunref]').forEach((b) => b.onclick = () => { C.refs.splice(Number(b.dataset.scunref), 1); skSave(); drawSkclip(); });
   w.querySelector('#scautopick')?.addEventListener('click', async (e) => { e.currentTarget.disabled = true; let n = 0; for (const s of C.shots) { if (s.pick) continue; const p = firstImg(s); if (!p) continue; await skAct('/pick', { shotId: s.id, job: p.job, f: p.f }); n++; } toast(`เลือกภาพแล้ว ${n} ช็อต`); });
+  // ทำเสียงทีละช็อต (คำขอสั้น ไม่โดนตัดการเชื่อมต่อ) · เรื่องจากเล่ากระแส = ผู้บรรยายเสียงพี่หลวงเสมอ
+  w.querySelector('#scvoiceall')?.addEventListener('click', async () => {
+    if (C.mode !== 'nar' || !C.voice) { C.mode = 'nar'; C.voice = C.voice || SK_LUANG; SK.dirty = true; await skSaveNow(); }
+    const todo = C.shots.filter((s) => s.vo && !(s.audio?.f && s.audio.text === s.vo)); let i = 0, bad = 0;
+    for (const s of todo) { SK.vbusy = `${++i}/${todo.length}`; drawSkclip(); try { const x = await api(`api/sclip/${SK.id}/voice`, { method: 'POST', body: { shotId: s.id } }); SK.clip = x.clip; SK.jobs = x.jobs; } catch (e) { bad++; if (bad >= 2) { toast(e.message); break; } } }
+    SK.vbusy = ''; drawSkclip(); toast(bad ? `ทำเสียงไม่สำเร็จ ${bad} ช็อต ลองกดอีกครั้ง` : 'ทำเสียงครบแล้ว');
+  });
   w.querySelector('#scrender2')?.addEventListener('click', () => document.getElementById('scrender')?.click());
   const mo = w.querySelector('#scmore'); if (mo) { mo.open = !!SK.moreOpen; mo.addEventListener('toggle', () => { SK.moreOpen = mo.open; }); }
   w.querySelectorAll('[data-scpick]').forEach((b) => b.onclick = () => { const [id, job, f] = b.dataset.scpick.split('|'); const s = sh(id); const un = s.pick?.job === job && s.pick?.f === f; skAct('/pick', { shotId: id, job: un ? '' : job, f }); });

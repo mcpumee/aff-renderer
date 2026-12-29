@@ -12,6 +12,7 @@ import { addHdSource } from './hd.mjs';
 import { elTts } from './video.mjs';
 import { addWorkSource, safeName, DRIVE_ROOT } from './works.mjs';
 import { hdFileFor } from './hd.mjs';
+import { funSeg, punchKB } from './funfx.mjs';
 
 const clean = (v, n) => String(v ?? '').replace(/[\u0000-\u0009\u000b-\u001f]/g, ' ').trim().slice(0, n);
 const num = (v, lo, hi, d) => { const n = Math.round((Number(v) || 0) * 10) / 10; return Number.isFinite(Number(v)) && v !== '' && v !== null ? Math.max(lo, Math.min(hi, n)) : d; };
@@ -36,7 +37,8 @@ export function initClip(D) {
 export function mergeClip(cur, b) {
   const C = { ...cur };
   if (b.mode !== undefined && SC_MODES.includes(b.mode)) C.mode = b.mode;
-  if (b.total !== undefined) C.total = [0, 15, 30, 45, 60, 90].includes(Number(b.total)) ? Number(b.total) : 0;
+  if (b.total !== undefined) C.total = [0, 15, 30, 45, 60, 90, 120].includes(Number(b.total)) ? Number(b.total) : 0;
+  if (b.fun !== undefined) C.fun = !!b.fun;
   if (b.lead !== undefined) C.lead = num(b.lead, 0, 3, 0.7);
   if (b.tail !== undefined) C.tail = num(b.tail, 0, 3, 0.7);
   if (b.xf !== undefined) C.xf = ['cut', 'dip'].includes(b.xf) ? b.xf : 'cut';
@@ -290,7 +292,12 @@ export function registerStoryClip(app, { q, auth, wrap, log, DATA_DIR, drama, co
         const aIn = hasA ? ['-i', sped] : ['-f', 'lavfi', '-t', String(dur), '-i', 'anullsrc=r=48000:cl=stereo'];
         const af = hasA ? `[1:a]aresample=48000,aformat=channel_layouts=stereo,loudnorm=I=-16:TP=-1.5:LRA=11,apad=whole_dur=${dur},atrim=duration=${dur}` : `[1:a]atrim=duration=${dur}`;
         const out = path.join(tmp, `s${String(i).padStart(2, '0')}.mp4`);
-        await ff([...vIn, ...aIn, '-filter_complex', `${vf}${dip ? `,${dip}` : ''}[v];${af}[a]`, '-map', '[v]', '-map', '[a]', '-t', String(dur), ...ENC, out]);
+        if (C.fun) {
+          const F = await funSeg({ s, i, dur, vs, W, H, tmp, sfxDir: path.join(ROOT, '_sfx') });
+          const vf2 = fileOk(vid) ? vf : fileOk(img || img0) ? `[0:v]${punchKB(W, H, FPS, fr)}` : vf;
+          const fc = `${vf2}${dip ? `,${dip}` : ''}[v0]${F.vtail};[${F.vout}]null[v];${af}[va]${F.amix.length ? `;${F.amix.join(';')};[va]${F.amix.map((x) => x.match(/\[(x\d+)\]$/)[0]).join('')}amix=inputs=${F.amix.length + 1}:duration=first:normalize=0,alimiter=limit=0.95[a]` : ';[va]anull[a]'}`;
+          await ff([...vIn, ...aIn, ...F.inputs, '-filter_complex', fc, '-map', '[v]', '-map', '[a]', '-t', String(dur), ...ENC, out]);
+        } else await ff([...vIn, ...aIn, '-filter_complex', `${vf}${dip ? `,${dip}` : ''}[v];${af}[a]`, '-map', '[v]', '-map', '[a]', '-t', String(dur), ...ENC, out]);
         segs.push(out);
         if (s.vo && C.mode !== 'none') cues.push({ a: C.lead + t, b: C.lead + t + Math.min(dur, (vs || dur) + 0.1), t: s.vo });
         t += dur;

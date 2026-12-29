@@ -17,10 +17,10 @@ const sum = (a) => a.reduce((x, y) => x + y, 0);
 export function tsPrompt({ story, news, product, len, narrator, chars }) {
   const P = product || {};
   return `You write fun Thai satire short videos for TikTok/Reels, narrated in first person by "พี่หลวง" (a friendly southern-Thai guy, the narrator AND a character in the story).
-Goal: ${len} seconds total. About 70% = the funny story/social-trend satire the user tells (keep the user's plot, jokes and order). The last 25-30% = the product appears naturally as the solution/punchline of the story (soft sell, NOT a hard sell: no "ลดราคา/ด่วน/รีบซื้อ", just why it fits the situation, 2-3 real features, then ONE short CTA line at the very end like "พิกัดในตะกร้าครับพี่น้อง").
+Goal: ${len} seconds total. About 70% = the funny story/social-trend satire the user tells (keep the user's plot, jokes and order). The last 25-30% = the product appears naturally as the solution/punchline of the story (soft sell, NOT a hard sell: no "ลดราคา/ด่วน/รีบซื้อ", just why it fits the situation, 2-3 real features, then ONE short CTA line at the very end. Product shots total must be 20-30% of the length, never more like "พิกัดในตะกร้าครับพี่น้อง").
 
 USER STORY (Thai): ${clean(story, 4000)}
-${news ? `NEWS CONTEXT (from a link the user gave): ${clean(news, 1500)}\n` : ''}PRODUCT: ${P.title ? clean(P.title, 200) : '(none — then make the whole video story only, no selling)'}${P.pitch ? `\nPRODUCT FACTS (only use these, never invent specs): ${clean(P.pitch, 800)}` : ''}${P.note ? `\nWHAT THE USER WANTS TO SAY ABOUT THE PRODUCT (Thai): ${clean(P.note, 800)}` : ''}
+${news ? `NEWS CONTEXT (from a link the user gave): ${clean(news, 1500)}\n` : ''}PRODUCT: ${P.title ? clean(P.title, 200) : '(none — then make the whole video story only, no selling)'}${P.pitch ? `\nPRODUCT FACTS (only use these, never invent specs): ${clean(P.pitch, 800)}` : P.title ? '\nPRODUCT FACTS: none given — do NOT state any material, spec, number or feature; only say how it solves the story situation (e.g. warm, easy to wear) in general words.' : ''}${P.note ? `\nWHAT THE USER WANTS TO SAY ABOUT THE PRODUCT (Thai): ${clean(P.note, 800)}` : ''}
 
 CHARACTERS IN THE USER'S LIBRARY (reuse when one fits; give its slug in "use"):
 ${(chars || []).slice(0, 60).map((c) => `- ${c.slug}: ${clean(c.name, 40)} ${clean(c.desc, 160)}`).join('\n') || '- (empty)'}
@@ -29,7 +29,10 @@ The narrator พี่หลวง is key "LUANG"${narrator ? ` = library slug "
 SAFETY RULES (must follow — protects the user from defamation and platform bans):
 - Every character is a fictional cartoon caricature identified only by ROLE (e.g. "ท่านผู้ทรงเกียรติ", "เจ้าของดอยข้างๆ"). Never write a real person's name, nickname, family name, party name, or a description that pins one real identifiable person/family.
 - No real faces/likeness, no party colors or logos tied to a real party, no real place names that point at a specific real person's scandal.
-- Do not state a specific crime/allegation as fact about an identifiable real person. Satirize the situation in general, absurd, playful ways. If the user's story has a part that breaks these rules, rewrite that part into a fictional gag that keeps the joke, and list what you changed in "notes" (Thai).
+- Do not state a specific crime/allegation as fact about an identifiable real person. Satirize the situation in general, absurd, playful ways.
+- RENAMING IS NOT ENOUGH: drop completely any story element that maps to one specific real person or family's private life or a known accusation about them (e.g. "the owner of X sent his son abroad to escape"), even with a changed name or a sound-alike place name. Replace it with a harmless generic gag (e.g. a neighbor running with a water bucket). Groups/institutions as a whole may be gently satirized by role only.
+- Clothes: no colors or symbols associated with a real political party; use mixed colorful patterns.
+- If the user's story has a part that breaks these rules, rewrite that part and list what you changed in "notes" (Thai).
 
 FORMAT:
 - 10-18 shots, vertical 9:16. Each shot sec 3-9. Sum of sec ≈ ${len}.
@@ -64,7 +67,7 @@ export function tsNormalize(o, { len = 90, narrator = '' } = {}) {
     return { part: s?.part === 'product' ? 'product' : 'story', note: clean(s?.summary_th || s?.summary, 200), img: noTh(s?.img, 4000), mo: noTh(s?.mo, 1500), sec: Math.max(2, Math.min(12, Math.round((Number(s?.sec) || 5) * 10) / 10)), vo, words, wordsFor: vo, key: (Array.isArray(s?.key) ? s.key : []).map((w) => clean(w, 30)).filter((w) => words.includes(w)), label: clean(s?.label, 16), sfx: TS_SFX.includes(s?.sfx) ? s.sfx : 'none' };
   }).filter((s) => s.img || s.vo);
   const tot = sum(shots.map((s) => s.sec));
-  if (tot > 0 && Math.abs(tot - len) > len * 0.15) { const f = len / tot; shots = shots.map((s) => ({ ...s, sec: Math.max(2, Math.min(12, Math.round(s.sec * f * 10) / 10)) })); }
+  if (tot > 0 && Math.abs(tot - len) > len * 0.05) { const f = len / tot; shots = shots.map((s) => ({ ...s, sec: Math.max(2, Math.min(12, Math.round(s.sec * f * 10) / 10)) })); }
   const tags = (Array.isArray(o?.tags) ? o.tags : []).map((t) => clean(t, 40).replace(/^#?/, '#').replace(/\s+/g, '')).filter((t) => t.length > 1).slice(0, 8);
   return { title: clean(o?.title, 100) || 'เล่ากระแส', logline: clean(o?.logline, 300), notes: (Array.isArray(o?.notes) ? o.notes : []).map((n) => clean(n, 300)).filter(Boolean).slice(0, 6), narrator, cast, loc, shots, caption: clean(o?.caption, 600), tags, len };
 }

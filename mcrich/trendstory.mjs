@@ -17,7 +17,7 @@ const sum = (a) => a.reduce((x, y) => x + y, 0);
 export function tsPrompt({ story, news, product, len, narrator, chars }) {
   const P = product || {};
   return `You write fun Thai satire short videos for TikTok/Reels, narrated in first person by "พี่หลวง" (a friendly southern-Thai guy, the narrator AND a character in the story).
-Goal: ${len} seconds total. About 70% = the funny story/social-trend satire the user tells (keep the user's plot, jokes and order). The last 25-30% = the product appears naturally as the solution/punchline of the story (soft sell, NOT a hard sell: no "ลดราคา/ด่วน/รีบซื้อ", just why it fits the situation, 2-3 real features, then ONE short CTA line at the very end. Product shots total must be 20-30% of the length, never more like "พิกัดในตะกร้าครับพี่น้อง").
+Goal: ${len} seconds total. About 70% = the funny story/social-trend satire the user tells. The last 25-30% = the product appears naturally as the solution/punchline of the story (soft sell, NOT a hard sell: no "ลดราคา/ด่วน/รีบซื้อ", just why it fits the situation, 2-3 real features, then ONE short CTA line at the very end. Product shots total must be 20-30% of the length, never more like "พิกัดในตะกร้าครับพี่น้อง").
 
 USER STORY (Thai): ${clean(story, 4000)}
 ${news ? `NEWS CONTEXT (from a link the user gave): ${clean(news, 1500)}\n` : ''}PRODUCT: ${P.title ? clean(P.title, 200) : '(none — then make the whole video story only, no selling)'}${P.pitch ? `\nPRODUCT FACTS (only use these, never invent specs): ${clean(P.pitch, 800)}` : P.title ? '\nPRODUCT FACTS: none given — do NOT state any material, spec, number or feature; only say how it solves the story situation (e.g. warm, easy to wear) in general words.' : ''}${P.note ? `\nWHAT THE USER WANTS TO SAY ABOUT THE PRODUCT (Thai): ${clean(P.note, 800)}` : ''}
@@ -26,13 +26,9 @@ CHARACTERS IN THE USER'S LIBRARY (reuse when one fits; give its slug in "use"):
 ${(chars || []).slice(0, 60).map((c) => `- ${c.slug}: ${clean(c.name, 40)} ${clean(c.desc, 160)}`).join('\n') || '- (empty)'}
 The narrator พี่หลวง is key "LUANG"${narrator ? ` = library slug "${narrator}"` : ''}.
 
-SAFETY RULES (must follow — protects the user from defamation and platform bans):
-- Every character is a fictional cartoon caricature identified only by ROLE (e.g. "ท่านผู้ทรงเกียรติ", "เจ้าของดอยข้างๆ"). Never write a real person's name, nickname, family name, party name, or a description that pins one real identifiable person/family.
-- No real faces/likeness, no party colors or logos tied to a real party, no real place names that point at a specific real person's scandal.
-- Do not state a specific crime/allegation as fact about an identifiable real person. Satirize the situation in general, absurd, playful ways.
-- RENAMING IS NOT ENOUGH: drop completely any story element that maps to one specific real person or family's private life or a known accusation about them (e.g. "the owner of X sent his son abroad to escape"), even with a changed name or a sound-alike place name. Replace it with a harmless generic gag (e.g. a neighbor running with a water bucket). Groups/institutions as a whole may be gently satirized by role only.
-- Clothes: no colors or symbols associated with a real political party; use mixed colorful patterns.
-- If the user's story has a part that breaks these rules, rewrite that part and list what you changed in "notes" (Thai).
+KEEP THE USER'S SCRIPT (most important): this is the user's own satire. Use the user's own wording, jokes, punchlines, place puns, group names (e.g. "สว."), clothing colors and order of events as written — copy their sentences into "vo" as closely as possible, only splitting them into shots, smoothing grammar for speech and adding minimal bridging lines to reach the length. Do not replace their jokes with your own, do not soften punchlines, do not rename places or groups.
+
+THE ONLY EXCEPTION (defamation): change a story element ONLY if it points at one specific real, identifiable person or family (a real name, or a detail that pins one real person/family such as "the owner of X sent his son abroad to escape") AND implies wrongdoing/a private matter about them. Replace just that element with a harmless gag that keeps the rhythm (e.g. a neighbor running with a water bucket) — renaming it is not enough. Satire of a group/institution as a whole (สว., ศาล, ท่านผู้ทรงเกียรติ) is fine. Characters are cartoon caricatures by role, never a real person's face or name. List every change you made in "notes" (Thai); if you changed nothing, return "notes": [].
 
 FORMAT:
 - 10-18 shots, vertical 9:16. Each shot sec 3-9. Sum of sec ≈ ${len}.
@@ -43,7 +39,7 @@ FORMAT:
 - "img" = ENGLISH still-image prompt for the shot. Write characters/locations ONLY as placeholders in braces: {LUANG}, {LOC}, {PRODUCT} and the cast keys you define (e.g. {OLDMEN}). Describe action, expression, camera framing, lighting. No Thai in img/mo. No text in the image.
 - "mo" = ENGLISH image-to-video motion prompt (body movement, gesture, facial expression, camera move). No new people.
 - "part" = "story" or "product".
-- cast: every character group in the story except LUANG. key = UPPERCASE placeholder; name_th = Thai role name; age = e.g. "60-75"; group = true if it is a crowd of similar people (count = how many); look_en = full English look in the SAME 3D chibi big-head cartoon style as the narrator (age, body, hair, clothes, colors, expression); use = library slug or "".
+- cast: every character group in the story except LUANG. key = UPPERCASE placeholder; name_th = the name the user uses (e.g. "สว."); age = e.g. "60-75"; group = true if it is a crowd of similar people (count = how many); look_en = full English look in the SAME 3D chibi big-head cartoon style as the narrator (age, body, hair, clothes and colors as the user describes, expression), generic invented faces; use = library slug or "".
 - loc = the main location: name_th, look_en (English, same 3D cartoon style), slug_en (a-z0-9-).
 
 Return ONLY JSON:
@@ -111,7 +107,7 @@ export function registerTrendStory(app, { q, auth, wrap, log, drama }) {
   async function ai(prompt) {
     const { gpost, findText, TEXT_MODEL_ID } = await import('./create.mjs');
     const j = await gpost(`${(process.env.GEMINI_URL || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '')}/v1beta/models/${TEXT_MODEL_ID || 'gemini-flash-latest'}:generateContent`,
-      { contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { responseMimeType: 'application/json', temperature: 0.8 } }, 120000);
+      { contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { responseMimeType: 'application/json', temperature: 0.5 } }, 120000);
     return JSON.parse(findText(j.candidates?.[0]?.content || j).replace(/^```(json)?|```$/g, '').trim());
   }
 

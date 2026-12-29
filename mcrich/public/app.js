@@ -721,7 +721,7 @@ function skDraw(w) {
   const cnt = { img: C.shots.filter((s) => firstImg(s)).length, pick: C.shots.filter((s) => s.pick).length, voice: C.shots.filter((s) => s.audio?.f && s.audio.text === s.vo).length, clip: C.shots.filter((s) => s.clip && skJob(s.clip)?.status === 'done').length, wait: C.shots.filter((s) => (s.tries || []).some((id) => ['waiting', 'queued', 'running'].includes(skJob(id)?.status))).length };
   const qs = (n, t, sub, btn, done) => `<div class="row" style="gap:10px;align-items:center;padding:10px;border-radius:14px;background:${done ? '#e9f7ee' : 'var(--s2)'}"><b style="width:28px;height:28px;border-radius:50%;background:${done ? '#1a7f37' : 'var(--ink,#1F2A44)'};color:#fff;display:grid;place-items:center;flex:none">${done ? '✓' : n}</b><div style="flex:1;min-width:0"><b style="font-size:14px">${t}</b><div class="muted" style="font-size:12px">${sub}</div></div>${btn}</div>`;
   const quick = TSK ? `<section class="card" style="gap:8px" id="scquick"><b>⚡ ทำคลิปทีละขั้น (กดจากบนลงล่าง)</b>
-    ${qs(1, '🎨 ทำภาพทุกช็อต', cnt.wait ? `กำลังทำ/รอ pod ${cnt.wait} ช็อต · เสร็จ ${cnt.img}/${N}` : `มีภาพแล้ว ${cnt.img}/${N} ช็อต`, cnt.img + cnt.wait < N ? '<button type="button" class="btn sm" data-scall="shot">ส่งทำ</button>' : '', cnt.img === N)}
+    ${qs(1, '🎨 ทำภาพทุกช็อต', cnt.wait ? `กำลังทำ/รอ pod ${cnt.wait} ช็อต · เสร็จ ${cnt.img}/${N}` : `มีภาพแล้ว ${cnt.img}/${N} ช็อต`, C.shots.some((s) => !(s.tries || []).length) ? `<button type="button" class="btn sm" id="scshotall"${SK.sbusy ? ' disabled' : ''}>${SK.sbusy ? `กำลังส่ง ${SK.sbusy}` : 'ส่งทำ'}</button>` : '', cnt.img === N)}
     ${qs(2, '👆 เลือกภาพ', `เลือกแล้ว ${cnt.pick}/${N} · กดเพื่อใช้ภาพล่าสุดของทุกช็อตที่ยังไม่เลือก (เปลี่ยนเองได้ในรายช็อต)`, cnt.img > cnt.pick ? '<button type="button" class="btn sm" id="scautopick">ใช้ภาพล่าสุด</button>' : '', cnt.pick === N)}
     ${qs(3, '🎙️ เสียงพี่หลวง', `ทำแล้ว ${cnt.voice}/${N} ช็อต`, cnt.voice < N ? `<button type="button" class="btn sm" id="scvoiceall"${SK.vbusy ? ' disabled' : ''}>${SK.vbusy ? `กำลังทำ ${SK.vbusy}` : 'ทำเสียง'}</button>` : '', cnt.voice === N)}
     ${qs(4, '🎬 ให้ภาพขยับ <span class="muted" style="font-weight:400">(ไม่บังคับ)</span>', `ขยับแล้ว ${cnt.clip}/${N} · ไม่ทำ = ใช้ภาพนิ่งซูม`, cnt.pick > cnt.clip ? '<button type="button" class="btn ghost sm" data-scall="motion">ทำคลิป</button>' : '', cnt.clip === N)}
@@ -779,6 +779,12 @@ function skDraw(w) {
   w.querySelectorAll('[data-scunref]').forEach((b) => b.onclick = () => { C.refs.splice(Number(b.dataset.scunref), 1); skSave(); drawSkclip(); });
   w.querySelector('#scautopick')?.addEventListener('click', async (e) => { e.currentTarget.disabled = true; let n = 0; for (const s of C.shots) { if (s.pick) continue; const p = firstImg(s); if (!p) continue; await skAct('/pick', { shotId: s.id, job: p.job, f: p.f }); n++; } toast(`เลือกภาพแล้ว ${n} ช็อต`); });
   // ทำเสียงทีละช็อต (คำขอสั้น ไม่โดนตัดการเชื่อมต่อ) · เรื่องจากเล่ากระแส = ผู้บรรยายเสียงพี่หลวงเสมอ
+  // ส่งทำภาพทีละช็อต (ข้ามช็อตที่ส่งแล้ว · กันกดซ้ำ)
+  w.querySelector('#scshotall')?.addEventListener('click', async () => {
+    if (SK.sbusy) return; const todo = C.shots.filter((s) => !(s.tries || []).length); let i = 0, bad = 0;
+    for (const s of todo) { SK.sbusy = `${++i}/${todo.length}`; drawSkclip(); try { const x = await api(`api/sclip/${SK.id}/shot`, { method: 'POST', body: { shotId: s.id } }); if (x.clip) { SK.clip = x.clip; SK.jobs = x.jobs; } } catch (e) { bad++; if (bad >= 2) { toast(e.message); break; } } }
+    SK.sbusy = ''; drawSkclip(); skPoll(); toast(bad ? `ส่งไม่สำเร็จ ${bad} ช็อต ลองกดอีกครั้ง` : `ส่งทำภาพ ${i} ช็อตแล้ว`);
+  });
   w.querySelector('#scvoiceall')?.addEventListener('click', async () => {
     if (C.mode !== 'nar' || !C.voice) { C.mode = 'nar'; C.voice = C.voice || SK_LUANG; SK.dirty = true; await skSaveNow(); }
     const todo = C.shots.filter((s) => s.vo && !(s.audio?.f && s.audio.text === s.vo)); let i = 0, bad = 0;

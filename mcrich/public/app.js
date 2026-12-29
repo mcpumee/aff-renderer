@@ -538,6 +538,20 @@ async function storyView() {
 }
 function drawStory(folders) {
   const r = ST.res;
+  // 🎭 เรื่องจากเล่ากระแส: หน้าเดียวจบ (ไม่ต้องเลื่อนผ่านฟอร์ม/พรอมต์) → เปิดหน้าทำคลิปให้เลย
+  if (r?.kind === 'tstory' && SCV?.admin && ST.itemId) {
+    const T = r.tstory || {};
+    app.innerHTML = `${topbar('Studio', 'home')}<main>${PS_TABS('story')}
+      <section class="card" style="gap:6px"><div class="row between" style="gap:8px"><b style="font-size:17px">🎭 ${esc(r.title || 'เล่ากระแส')}</b><button type="button" class="btn ghost sm" id="tsback">✍️ แก้บท</button></div>
+        <span class="muted" style="font-size:13px">${r.shots.length} ช็อต · ${Math.round(r.shots.reduce((a, x) => a + Number(x.sec || 0), 0))} วิ · เสียงพี่หลวง · ลูกเล่นสายฮาเปิดอยู่</span>
+        ${T.caption ? `<details><summary class="muted" style="font-size:13px">แคปชั่นโพสต์</summary><div style="white-space:pre-wrap;font-size:13px;margin-top:4px">${esc(T.caption)}\n${esc((T.tags || []).join(' '))}</div><button type="button" class="btn ghost sm" id="tscap" style="margin-top:6px">📋 คัดลอกแคปชั่น</button></details>` : ''}
+        <details><summary class="muted" style="font-size:13px">พรอมต์ภาพทั้งหมด (สำหรับตรวจ)</summary>${stItems(r).map(([l, v]) => `<div style="margin-top:8px"><b style="font-size:13px">${esc(l)}</b><div style="white-space:pre-wrap;font-size:12px;font-family:ui-monospace,monospace">${esc(v)}</div></div>`).join('')}</details></section>
+      <div id="scw"></div></main>${nav('profile')}`;
+    $('#tsback').onclick = () => go('prompts?tab=tstory');
+    $('#tscap')?.addEventListener('click', () => navigator.clipboard?.writeText(`${T.caption}\n${(T.tags || []).join(' ')}`).then(() => toast('คัดลอกแล้ว'), () => toast('คัดลอกไม่ได้')));
+    if (!SK || SK.id !== ST.itemId) skStart(); else { drawSkclip(); skPoll(); }
+    return;
+  }
   const tog = (k, opts) => `<div class="chips">${opts.map(([v, l]) => `<button type="button" class="chip" data-stt="${k}" data-v="${v}" aria-pressed="${String(ST[k]) === String(v)}">${l}</button>`).join('')}</div>`;
   const inCast = (id) => ST.cast.some((c) => String(c.id) === String(id));
   const inScene = (id) => ST.scenes.some((c) => String(c.id) === String(id));
@@ -701,7 +715,18 @@ function skDraw(w) {
   const refOpts = [...Object.values(DM.chars || {}).map((ch) => { const p = ch.poses.find((x) => x.id === ch.main) || ch.poses[0]; return p && { t: 'pose', slug: ch.slug, id: p.id, name: ch.name || ch.slug, url: p.url, ic: '🧑' }; }),
     ...(DM.locs || []).map((m) => { const im = m.imgs.find((x) => x.id === m.main) || m.imgs[0]; return im && { t: 'loc', slug: m.slug, id: im.id, name: m.name || m.slug, url: im.url, ic: '🎬' }; }),
     ...(DM.props || []).map((p) => { const im = prMain(p); return im && { t: 'prop', slug: p.slug, id: im.id, name: p.title || p.slug, url: im.url, ic: '📦' }; })].filter(Boolean);
-  w.innerHTML = `<section class="card" style="gap:12px" id="scbox"><div class="row between"><b>🎬 สร้างคลิปจากเรื่องนี้</b>${skBusy() ? '<span class="bd-tag">กำลังทำ</span>' : ''}</div>
+  const TSK = ST.res?.kind === 'tstory'; const N = C.shots.length;
+  const firstImg = (s) => { for (const id of [...(s.tries || [])].reverse()) { const j = skJob(id); const o = j?.status === 'done' && (j.outputs || []).find((x) => x.kind === 'image'); if (o) return { job: j.id, f: o.f }; } return null; };
+  const cnt = { img: C.shots.filter((s) => firstImg(s)).length, pick: C.shots.filter((s) => s.pick).length, voice: C.shots.filter((s) => s.audio?.f && s.audio.text === s.vo).length, clip: C.shots.filter((s) => s.clip && skJob(s.clip)?.status === 'done').length, wait: C.shots.filter((s) => (s.tries || []).some((id) => ['waiting', 'queued', 'running'].includes(skJob(id)?.status))).length };
+  const qs = (n, t, sub, btn, done) => `<div class="row" style="gap:10px;align-items:center;padding:10px;border-radius:14px;background:${done ? '#e9f7ee' : 'var(--s2)'}"><b style="width:28px;height:28px;border-radius:50%;background:${done ? '#1a7f37' : 'var(--ink,#1F2A44)'};color:#fff;display:grid;place-items:center;flex:none">${done ? '✓' : n}</b><div style="flex:1;min-width:0"><b style="font-size:14px">${t}</b><div class="muted" style="font-size:12px">${sub}</div></div>${btn}</div>`;
+  const quick = TSK ? `<section class="card" style="gap:8px" id="scquick"><b>⚡ ทำคลิปทีละขั้น (กดจากบนลงล่าง)</b>
+    ${qs(1, '🎨 ทำภาพทุกช็อต', cnt.wait ? `กำลังทำ/รอ pod ${cnt.wait} ช็อต · เสร็จ ${cnt.img}/${N}` : `มีภาพแล้ว ${cnt.img}/${N} ช็อต`, cnt.img + cnt.wait < N ? '<button type="button" class="btn sm" data-scall="shot">ส่งทำ</button>' : '', cnt.img === N)}
+    ${qs(2, '👆 เลือกภาพ', `เลือกแล้ว ${cnt.pick}/${N} · กดเพื่อใช้ภาพล่าสุดของทุกช็อตที่ยังไม่เลือก (เปลี่ยนเองได้ในรายช็อต)`, cnt.img > cnt.pick ? '<button type="button" class="btn sm" id="scautopick">ใช้ภาพล่าสุด</button>' : '', cnt.pick === N)}
+    ${qs(3, '🎙️ เสียงพี่หลวง', `ทำแล้ว ${cnt.voice}/${N} ช็อต`, cnt.voice < N ? '<button type="button" class="btn sm" data-scall="voice">ทำเสียง</button>' : '', cnt.voice === N)}
+    ${qs(4, '🎬 ให้ภาพขยับ <span class="muted" style="font-weight:400">(ไม่บังคับ)</span>', `ขยับแล้ว ${cnt.clip}/${N} · ไม่ทำ = ใช้ภาพนิ่งซูม`, cnt.pick > cnt.clip ? '<button type="button" class="btn ghost sm" data-scall="motion">ทำคลิป</button>' : '', cnt.clip === N)}
+    ${qs(5, '📦 ต่อเป็นคลิป', R?.status === 'working' ? `กำลังต่อคลิป… ${esc(R.step || '')}` : O?.f ? 'ต่อแล้ว · ดูคลิปด้านล่าง' : 'ใส่ซับ ป้าย เสียงประกอบให้อัตโนมัติ', R?.status === 'working' ? '' : '<button type="button" class="btn sm" id="scrender2">ต่อคลิป</button>', !!O?.f && R?.status !== 'working')}
+    <span class="muted" style="font-size:12px">ขั้น 1 และ 4 ใช้ pod · ส่งไว้ได้เลย ระบบจะเก็บเข้าคิวรอตอนเปิด pod</span></section>` : '';
+  w.innerHTML = `${quick}<section class="card" style="gap:12px" id="scbox"><div class="row between"><b>🎬 ${TSK ? 'ตั้งค่าและแก้ทีละช็อต' : 'สร้างคลิปจากเรื่องนี้'}</b>${skBusy() ? '<span class="bd-tag">กำลังทำ</span>' : ''}</div>${TSK ? '<details id="scmore"><summary class="muted" style="font-size:13px">เปิดดู (ไม่ต้องแตะก็ได้ ถ้าใช้ตามขั้นด้านบน)</summary><div style="display:flex;flex-direction:column;gap:12px;margin-top:10px">' : ''}
     <div class="f"><b style="font-size:14px">วิธีเล่าเรื่อง</b><div class="chips">${SK_MODE.map(([v, l]) => chip('mode', v, l, C.mode)).join('')}</div></div>
     ${C.mode === 'nar' ? `<label class="f">เสียงผู้บรรยาย${vsel(C.voice, 'id="scvoice"')}</label>` : ''}
     ${C.mode === 'talk' ? `<div class="f"><b style="font-size:14px">เสียงตัวละคร</b>${cast.length ? cast.map((n) => `<label class="row" style="gap:6px"><span style="min-width:80px">${esc(n)}</span>${vsel(C.voices?.[n] || '', `data-scvc="${esc(n)}"`)}</label>`).join('') : '<span class="muted" style="font-size:13px">ยังไม่มีผู้พูด · เลือกผู้พูดในแต่ละช็อต</span>'}</div>` : ''}
@@ -721,6 +746,7 @@ function skDraw(w) {
     ${C.shots.map((s, i) => skShotHtml(C, s, i)).join('')}
     <button type="button" class="btn ghost sm" id="scadd">+ เพิ่มช็อต</button>
     <div class="grid2"><button type="button" class="btn ghost" data-scall="shot">🎨 ภาพทุกช็อตที่ยังไม่มี</button>${C.mode !== 'none' ? '<button type="button" class="btn ghost" data-scall="voice">🎙️ เสียงทุกช็อต</button>' : ''}<button type="button" class="btn ghost" data-scall="motion">🎬 คลิปทุกช็อตที่เลือกภาพแล้ว</button></div>
+    ${TSK ? '</div></details>' : ''}
     <button type="button" class="btn" id="scrender" ${R?.status === 'working' ? 'disabled' : ''}>${R?.status === 'working' ? `กำลังต่อคลิป… ${esc(R.step || '')}` : '📦 ต่อเป็นคลิป'}</button>
     ${R?.status === 'error' ? `<span style="color:var(--bad,#c00);font-size:13px">ต่อคลิปไม่สำเร็จ: ${esc(R.error)}</span>` : ''}
     ${O?.f ? `<div class="card" style="gap:8px;padding:12px"><b>คลิปล่าสุด · ${O.sec?.toFixed?.(1) || ''} วิ</b><video controls playsinline preload="metadata" src="api/sclip/${SK.id}/file/${O.f}" style="width:100%;max-height:70vh;background:#000;border-radius:10px"></video>
@@ -750,6 +776,9 @@ function skDraw(w) {
   $('#scadd').onclick = () => { C.shots.push({ id: Math.random().toString(36).slice(2, 10), img: '', mo: '', sec: 3, vo: '', who: '' }); skSave(); drawSkclip(); };
   w.querySelectorAll('[data-scref]').forEach((b) => b.onclick = () => { const r = refOpts[Number(b.dataset.scref)]; const k = C.refs.findIndex((x) => x.t === r.t && x.slug === r.slug); if (k >= 0) C.refs.splice(k, 1); else { if (C.refs.length >= 4) return toast('ภาพอ้างอิงเต็ม 4 ภาพแล้ว'); C.refs.push({ t: r.t, slug: r.slug, id: r.id, name: r.name, url: r.url }); } skSave(); drawSkclip(); });
   w.querySelectorAll('[data-scunref]').forEach((b) => b.onclick = () => { C.refs.splice(Number(b.dataset.scunref), 1); skSave(); drawSkclip(); });
+  w.querySelector('#scautopick')?.addEventListener('click', async (e) => { e.currentTarget.disabled = true; let n = 0; for (const s of C.shots) { if (s.pick) continue; const p = firstImg(s); if (!p) continue; await skAct('/pick', { shotId: s.id, job: p.job, f: p.f }); n++; } toast(`เลือกภาพแล้ว ${n} ช็อต`); });
+  w.querySelector('#scrender2')?.addEventListener('click', () => document.getElementById('scrender')?.click());
+  const mo = w.querySelector('#scmore'); if (mo) { mo.open = !!SK.moreOpen; mo.addEventListener('toggle', () => { SK.moreOpen = mo.open; }); }
   w.querySelectorAll('[data-scpick]').forEach((b) => b.onclick = () => { const [id, job, f] = b.dataset.scpick.split('|'); const s = sh(id); const un = s.pick?.job === job && s.pick?.f === f; skAct('/pick', { shotId: id, job: un ? '' : job, f }); });
   w.querySelectorAll('[data-scai]').forEach((b) => b.onclick = async () => { b.disabled = true; b.textContent = 'AI กำลังปรับ…'; const x = await skAct('/ai', { shotId: b.dataset.scai, ask: SK.ask[b.dataset.scai] || '', clip: skUser(C) }, 'AI ปรับแล้ว · แก้ต่อได้ / ↩️ ย้อนได้'); if (x) SK.ask[b.dataset.scai] = ''; });
   w.querySelectorAll('[data-scundo]').forEach((b) => b.onclick = () => skAct('/undo', { shotId: b.dataset.scundo }, 'ย้อนแล้ว'));
@@ -1771,7 +1800,7 @@ async function stPoll(again) {
   } catch {}
 }
 const stItems = (r) => [
-  ...r.shots.map((x) => [`Shot ${x.shot}${x.summary ? ` — ${x.summary}` : ''}`, `${x.prompt}${x.motion ? `\n\nMotion: ${x.motion}` : ''}`]),
+  ...r.shots.map((x, i) => [`Shot ${x.shot ?? i + 1}${x.summary ? ` — ${x.summary}` : ''}`, `${x.prompt}${x.motion ? `\n\nMotion: ${x.motion}` : ''}`]),
   ...(r.negative ? [['Negative prompt', r.negative]] : []),
   ...(r.full_story_prompt ? [['Full story prompt', r.full_story_prompt]] : []),
 ];

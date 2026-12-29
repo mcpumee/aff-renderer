@@ -82,15 +82,18 @@ export function planRefs(D, { narratorPose, productId, locId, castPose }) {
   else map.PRODUCT = D.product?.title ? `the product (${noTh(D.product.title, 80) || 'the product'})` : 'the product';
   if (D.loc?.use && locId) add({ t: 'loc', slug: D.loc.use, id: locId, name: D.loc.name }, 'LOC', (n) => `the location from image${n}`);
   else map.LOC = D.loc?.look || 'the location';
+  const short = { LUANG: 'the man with the red headband', PRODUCT: 'the product', LOC: 'the scene' };
+  const bare = (c) => String(c.look || '').replace(/^(a\s+)?(group\s+of\s+)?(\d+\s+)?/i, '');
   for (const c of D.cast || []) {
+    short[c.key] = c.group ? 'the group of characters' : 'the other character';
     const pose = castPose?.[c.key];
-    if (!(c.use && pose && add({ t: 'pose', slug: c.use, id: pose, name: c.name }, c.key, (n) => (c.group ? `a group of ${c.count} cartoon characters who all look like the character from image${n} (same style, small variations)` : `the character from image${n}`)))) map[c.key] = c.group ? `a group of ${c.count} ${c.look}` : c.look;
+    if (!(c.use && pose && add({ t: 'pose', slug: c.use, id: pose, name: c.name }, c.key, (n) => (c.group ? `a group of ${c.count} cartoon characters who all look like the character from image${n} (same style, small variations)` : `the character from image${n}`)))) map[c.key] = c.group ? `a group of ${c.count} ${bare(c)}` : c.look;
   }
-  return { refs, map };
+  return { refs, map, short };
 }
 
 export function buildStory(D, rp) {
-  const shots = D.shots.map((s) => ({ prompt: `${resolveImg(s.img, rp.map)}. ${TS_STYLE}, vertical 9:16.`, motion: s.mo || 'Natural lively cartoon movement, slight camera push in.', sec: s.sec, vo: s.vo, summary: s.note }));
+  const shots = D.shots.map((s, i) => ({ shot: i + 1, prompt: `${resolveImg(s.img, rp.map)}. ${TS_STYLE}, vertical 9:16.`.replace(/\.\s*\./g, '.'), motion: resolveImg(s.mo, rp.short) || 'Natural lively cartoon movement, slight camera push in.', sec: s.sec, vo: s.vo, summary: s.note }));
   const data = { title: D.title, logline: D.logline, kind: 'tstory', input: { story: D.story || '', style: '3D chibi cartoon', cast: [{ name: 'พี่หลวง' }, ...D.cast.map((c) => ({ name: c.name }))] }, settings: { aspect: '9:16', narr: 'nar', total: D.len === 120 ? 120 : 90 }, shots, tstory: { ...D, at: Date.now() } };
   const clip = initClip(data);
   clip.voice = LUANG_VOICE(); clip.fun = true; clip.lead = 0.3; clip.tail = 0.5; clip.refs = rp.refs;

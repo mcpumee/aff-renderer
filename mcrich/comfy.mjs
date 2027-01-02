@@ -1247,7 +1247,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
         return res.json({ ok: true, retrying: true, capThb, msg: `เครื่องเดิมไม่มี GPU ว่าง · จะลองใหม่ใน ${NEW_AFTER} นาที ถ้ายังไม่ว่างจะสร้าง pod ใหม่ให้เอง (งบ ${capThb} บาท)` }); }
       return res.status(502).json({ error: r.error, noGpu: !!r.noGpu });
     }
-    const n = cfg(); delete n.startHold; writeJ(CFG, n); res.json({ ok: true, capThb, boot: r.boot });
+    const n = cfg(); delete n.startHold; writeJ(CFG, n); res.json({ ok: true, capThb, boot: r.boot, switched: r.switched || '' });
   }));
   app.post('/api/comfy/pod/new', auth, admin(async (_req, res) => {
     if (!process.env.RUNPOD_API_KEY) return res.status(400).json({ error: 'ยังไม่ได้ใส่ Runpod API key' });

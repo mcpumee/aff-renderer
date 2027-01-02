@@ -1161,7 +1161,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
           log('comfy autostart', `สั่ง boot.sh ผ่าน Jupyter แล้ว (${Math.round(mins)} นาที)`);
         } catch (e) { log('comfy autostart', `สั่ง boot.sh ยังไม่ได้: ${String(e.message || e).slice(0, 100)}`); }
       }
-      const EARLY = Number(process.env.MCRICH_POD_UP_MAX) || 15;
+      const EARLY = (Number(process.env.MCRICH_POD_UP_MAX) || 15) * (c.gate.created ? 2 : 1); // 2 ม.ค.: pod ใหม่ต้องติดตั้ง ComfyUI ครั้งแรก (เคยเกิน 15 นาที) → ให้ 30 นาที
       if (!up && !c.gate.upAt && mins >= EARLY) {
         const ok = await stopPod(pod, key); const n = cfg(); delete n.gate; n.startHold = now + 6 * 3600e3; if (ok) n.stopped = { pod, at: now }; n.autoStart = false; n.autoNew = false; writeJ(CFG, n); // 28 ธ.ค.: ล้มแล้วห้ามวนเปิดเอง (เคยวนทุก ~7 ชม.)
         log('comfy autostart', `ComfyUI ไม่ขึ้นใน ${EARLY} นาที · ปิด pod (${ok ? 'สำเร็จ' : 'ไม่สำเร็จ'})`);

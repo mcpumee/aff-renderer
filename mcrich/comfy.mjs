@@ -1111,7 +1111,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
   async function bootOk() {
     const c = cfg(); if (!c.gate) return true;
     try { const r = await cf('/view?filename=mcrich_ready.txt&type=temp', { timeout: 10000 }); if (!r.ok) return false; } catch { return false; }
-    const n = cfg(); const g = n.gate; delete n.gate; writeJ(CFG, n);
+    const n = cfg(); const g = n.gate; delete n.gate; const okPod = podOf(n); if (okPod) n.goodPods = [okPod, ...(n.goodPods || []).filter((x) => x !== okPod)].slice(0, 4); writeJ(CFG, n);
     log('comfy autostart', `pod พร้อม (ตั้งค่าเสร็จใน ${Math.round((Date.now() - (g?.at || Date.now())) / 60000)} นาที)`);
     tell(waitingJobs().map((j) => j.uid), `✅ pod พร้อมแล้ว · กำลังส่งงานที่รอ ${waitingJobs().length} งาน`);
     return true;
@@ -1126,8 +1126,18 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
     let boot = (await podInfo(pod, key)).boot;
     if (BOOTCMD_ON()) { if (!boot) { boot = await setPodBoot(pod, key); log('comfy boot', `${pod} ตั้งคำสั่งเริ่ม boot.sh: ${boot ? 'สำเร็จ' : 'ไม่สำเร็จ'}`); } }
     else { if (boot) { const ok = await clearPodBoot(pod, key); log('comfy boot', `${pod} ล้างคำสั่งเริ่มที่แทนไว้: ${ok ? 'สำเร็จ' : 'ไม่สำเร็จ'}`); } boot = false; }
-    const r = await startPod(pod, key); r.boot = boot;
+    let r = await startPod(pod, key); r.boot = boot; let use = pod;
+    if (!r.ok && r.noGpu) { // 2 ม.ค.: เครื่องนี้ไม่มี GPU ว่าง → ลอง pod อื่นที่เคยใช้ (ติดตั้ง ComfyUI ไว้แล้ว บูตเร็วกว่าสร้างใหม่) · pod ที่ลบไปแล้ว/เปิดอยู่ข้าม
+      const cc = cfg(); const cands = [...new Set([...(cc.goodPods || []), ...(cc.prevPods || [])])].filter((x) => x && x !== pod).slice(0, 6);
+      for (const alt of cands) {
+        const info = await podInfo(alt, key); if (info.error || !info.status || ['RUNNING', 'STARTING', 'PROVISIONING'].includes(info.status)) continue;
+        if (!BOOTCMD_ON() && info.boot) await clearPodBoot(alt, key);
+        const r2 = await startPod(alt, key); log('comfy autostart', `ลองเครื่องเดิม ${alt}: ${r2.ok ? 'เปิดได้' : (r2.error || 'ไม่ได้').slice(0, 60)}`);
+        if (r2.ok) { r = { ...r2, boot: false, switched: alt }; use = alt; const n = cfg(); n.prevPods = [pod, ...(n.prevPods || []).filter((x) => x !== alt && x !== pod)].slice(0, 6); n.base = alt; writeJ(CFG, n); break; }
+      }
+    }
     const n = cfg();
+    if (r.ok && use !== pod) { ensureRound(n, why); n.gate = { at: Date.now(), pod: use, why: `${why} · ใช้เครื่องเดิม ${use}`, boot: false }; delete n.pendingStart; n.startAt = Date.now(); delete n.stopped; delete n.noGpuSince; writeJ(CFG, n); log('comfy autostart', `${use} · ${why} (แทน ${pod} ที่ไม่มี GPU)`); return r; }
     if (r.ok) { ensureRound(n, why); n.gate = { at: Date.now(), pod, why, boot }; delete n.pendingStart; n.startAt = Date.now(); delete n.stopped; delete n.noGpuSince; writeJ(CFG, n); log('comfy autostart', `${pod} · ${why}`); }
     return r;
   }

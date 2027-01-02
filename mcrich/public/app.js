@@ -7470,7 +7470,8 @@ async function stuHome() {
 }
 function stuHomeDraw() {
   if (!location.hash.startsWith('#studio') || /v=/.test(location.hash)) return;
-  const all = STU.items.filter((r) => r.st.N || r.x); const T = [['all', 'ทั้งหมด'], ['wait', 'รอพี่'], ['doing', 'กำลังทำ'], ['done', 'เสร็จแล้ว']];
+  const best = {}; for (const r of STU.items) { const k = `${(r.it.title || '').trim()}|${r.st.N}`; const sc = (r) => r.st.cur * 100 + r.st.nImg; if (!best[k] || sc(r) > sc(best[k])) best[k] = r; } // เรื่องซ้ำ (ชื่อ+จำนวนช็อตเดียวกัน) โชว์แค่อันที่คืบหน้าสุด
+  const all = STU.items.filter((r) => (r.st.N || r.x) && best[`${(r.it.title || '').trim()}|${r.st.N}`] === r); const T = [['all', 'ทั้งหมด'], ['wait', 'รอพี่'], ['doing', 'กำลังทำ'], ['done', 'เสร็จแล้ว']];
   const show = STU.tab === 'all' ? [...all].sort((a, b) => ({ wait: 0, doing: 1, done: 2 }[a.st.grp] - { wait: 0, doing: 1, done: 2 }[b.st.grp])) : all.filter((r) => r.st.grp === STU.tab);
   const jb = STU.jobs; const since = Date.now() - 3 * 864e5;
   const other = jb.filter((x) => x.ref?.hint !== 'sclip');
@@ -7534,7 +7535,7 @@ async function stuPodView() {
   app.innerHTML = stuShell(`
     <div class="card"><div style="display:flex;align-items:center;gap:12px"><span class="dot" style="width:14px;height:14px;background:${s.dot}"></span><b style="font-size:20px">${esc(s.label)}</b></div>
       <span class="sub" style="font-size:14px;line-height:1.5">${s.on ? `${p.upMin ? `เปิดมา ${p.upMin} นาที · ` : ''}ใช้ไป ~${Math.round((p.cost || 0) * 35)} บาท${p.round ? ` จากงบ ${p.round.capThb} บาท` : ''}${p.info?.gpu ? ` · ${esc(p.info.gpu)}` : ''}` : 'ไม่เสียค่าเครื่อง · กดเปิดเมื่อพร้อม ระบบส่งงานที่รอให้เอง'}</span>
-      ${boot.length ? `<div style="display:flex;flex-direction:column;gap:8px">${boot.map(([l, k]) => `<div style="display:flex;align-items:center;gap:10px;font-size:14px"><span class="sdot ${k === 2 ? 'd' : k === 1 ? 'c' : ''}" style="width:22px;height:22px;font-size:12px">${k === 2 ? '✓' : k === 1 ? '…' : ''}</span><span style="color:${k ? 'var(--ink)' : 'var(--mu)'}">${l}</span></div>`).join('')}</div>` : ''}</div>
+      ${g?.logLast?.length ? `<pre style="margin:0;white-space:pre-wrap;font-size:12px;background:#F3F0EF;border-radius:10px;padding:8px">${esc(g.logLast.join('\n'))}</pre>` : ''}${!g && p?.lastBootFail && Date.now() - p.lastBootFail.at < 864e5 ? `<span style="font-size:13px;color:#B3261E">รอบล่าสุดล้ม: ${esc(p.lastBootFail.why)}</span>` : ''}${boot.length ? `<div style="display:flex;flex-direction:column;gap:8px">${boot.map(([l, k]) => `<div style="display:flex;align-items:center;gap:10px;font-size:14px"><span class="sdot ${k === 2 ? 'd' : k === 1 ? 'c' : ''}" style="width:22px;height:22px;font-size:12px">${k === 2 ? '✓' : k === 1 ? '…' : ''}</span><span style="color:${k ? 'var(--ink)' : 'var(--mu)'}">${l}</span></div>`).join('')}</div>` : ''}</div>
     <div class="card grid3" style="display:grid"><span><span class="sub">งานรอ</span><br><b style="font-size:20px">${p?.waiting || 0} งาน</b></span><span><span class="sub">ใช้เวลา</span><br><b style="font-size:20px">~${est.min || 0} นาที</b></span><span><span class="sub">ประมาณ</span><br><b style="font-size:20px">~${est.thb || 0} บาท</b></span></div>
     ${!s.on ? `<b style="font-size:14px">งบสูงสุดรอบนี้ (ครบแล้วปิดเอง)</b>
       <div class="pills" style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:8px 0 12px">${[50, 100, 200, 300].map((b) => `<button type="button" data-sbud="${b}" aria-pressed="${STU.bud === b}" style="border-radius:12px;min-height:44px;font-size:15px">${b}</button>`).join('')}</div>

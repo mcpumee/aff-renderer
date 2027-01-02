@@ -1137,9 +1137,10 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
     if (!c.podSpec) return { ok: false, error: 'ยังไม่รู้ค่าตั้งของ pod เดิม (template/volume) · เปิดหน้าสถานะ pod ตอนมี Pod ID เดิมก่อน 1 ครั้ง' };
     if (!process.env.COMFYUI_PASSWORD) return { ok: false, error: 'Mc Rich ไม่มี COMFYUI_PASSWORD · ตั้งตอนติดตั้งก่อน' };
     const gpus = [...(c.podGpus?.length ? c.podGpus : []), c.podSpec.gpuId, ...POD_GPUS];
-    const r = await createPod(c.podSpec, gpus, { COMFYUI_PASSWORD: process.env.COMFYUI_PASSWORD }, key);
+    const jt = crypto.randomBytes(18).toString('hex'); // token Jupyter ของ pod ใหม่ (ใช้สั่ง boot.sh เอง · เก็บฝั่งเซิร์ฟเวอร์เท่านั้น)
+    const r = await createPod(c.podSpec, gpus, { COMFYUI_PASSWORD: process.env.COMFYUI_PASSWORD, JUPYTER_PASSWORD: jt }, key);
     if (!r.ok) return r;
-    const n = cfg(); ensureRound(n, why); n.prevPods = [old, ...(n.prevPods || [])].filter(Boolean).slice(0, 5); n.base = r.id; n.gate = { at: Date.now(), pod: r.id, why, created: true, boot: BOOTCMD_ON() }; delete n.pendingStart; n.startAt = Date.now(); delete n.noGpuSince; delete n.stopped; delete n.startHold; writeJ(CFG, n);
+    const n = cfg(); n.jupTok = { ...(n.jupTok || {}), [r.id]: jt }; ensureRound(n, why); n.prevPods = [old, ...(n.prevPods || [])].filter(Boolean).slice(0, 5); n.base = r.id; n.gate = { at: Date.now(), pod: r.id, why, created: true, boot: BOOTCMD_ON() }; delete n.pendingStart; n.startAt = Date.now(); delete n.noGpuSince; delete n.stopped; delete n.startHold; writeJ(CFG, n);
     log('comfy newpod', `${r.id} · ${r.gpu} · แทน ${old}`); return r;
   }
   const gpuShort = (g) => String(g || '').replace(/^NVIDIA (GeForce )?/, '').replace(/ Blackwell Server Edition/, '');
@@ -1154,7 +1155,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
       if (!BOOTCMD_ON() && !c.gate.bootSent && (!c.gate.bootTry || now - c.gate.bootTry > 60000)) { // 🟢 สั่ง boot.sh เองทุก 1 นาทีจนสำเร็จ (Jupyter ขึ้นก่อน ComfyUI)
         { const n = cfg(); if (n.gate) { n.gate.bootTry = now; writeJ(CFG, n); } }
         try {
-          const tok = await jupyterToken(pod, key); await jupyterRun(pod, tok, BOOT_SH);
+          const tok = (await jupyterToken(pod, key)) || cfg().jupTok?.[pod] || ''; await jupyterRun(pod, tok, BOOT_SH);
           const n = cfg(); if (n.gate) { n.gate.bootSent = now; n.gate.boot = true; writeJ(CFG, n); }
           log('comfy autostart', `สั่ง boot.sh ผ่าน Jupyter แล้ว (${Math.round(mins)} นาที)`);
         } catch (e) { log('comfy autostart', `สั่ง boot.sh ยังไม่ได้: ${String(e.message || e).slice(0, 100)}`); }

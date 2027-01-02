@@ -1087,6 +1087,7 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
     if (!c.autoStop || !key || !pod) { idleSince = 0; return; }
     const all = fs.readdirSync(JOBS).filter((f) => f.endsWith('.json')).map((f) => readJ(path.join(JOBS, f))).filter(Boolean);
     if (all.some((j) => ['waiting', 'queued', 'running'].includes(j.status))) { idleSince = 0; return; }
+    if (c.gate) { idleSince = 0; return; } // 2 ม.ค.: ระหว่างบูต (boot.sh ยังก๊อปโมเดล) ห้ามนับว่าว่าง · เคยปิดเครื่องกลางบูตเพราะไม่มีงานรอ (งบรอบ + BOOT_MAX ยังคุมเงินอยู่)
     const last = Math.max(0, ...all.map((j) => j.done || j.at || 0));
     if (!idleSince) idleSince = Date.now();
     if (Date.now() - Math.max(idleSince, last) < STOP_IDLE_MIN * 60000) return;

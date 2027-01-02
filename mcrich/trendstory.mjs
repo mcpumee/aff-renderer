@@ -17,9 +17,9 @@ const sum = (a) => a.reduce((x, y) => x + y, 0);
 export const voSec = (vo) => [...String(vo || '').replace(/\[[^\]]*\]/g, '').replace(/\s+/g, '')].length / 11;
 
 // พรอมต์ให้ Gemini
-export function tsPrompt({ story, news, product, len, narrator, chars }) {
+export function tsPrompt({ story, news, product, len, narrator, chars, prep, only }) {
   const P = product || {};
-  return `You write fun Thai satire short videos for TikTok/Reels, narrated in first person by "พี่หลวง" (a friendly southern-Thai guy, the narrator AND a character in the story).
+  return `${prep ? prepBlock(prep, only) : ''}You write fun Thai satire short videos for TikTok/Reels, narrated in first person by "พี่หลวง" (a friendly southern-Thai guy, the narrator AND a character in the story).
 Goal: ${len} seconds total. About 70% = the funny story/social-trend satire the user tells. The last 25-30% = the product appears naturally as the solution/punchline of the story (soft sell, NOT a hard sell: no "ลดราคา/ด่วน/รีบซื้อ", just why it fits the situation, 2-3 real features, then ONE short CTA line at the very end. Product shots total must be 20-30% of the length, never more like "พิกัดในตะกร้าครับพี่น้อง").
 
 USER STORY (Thai): ${clean(story, 4000)}
@@ -47,6 +47,65 @@ FORMAT:
 
 Return ONLY JSON:
 {"title":"Thai title","logline":"Thai one line","notes":["Thai"],"cast":[{"key":"","name_th":"","age":"","group":false,"count":1,"look_en":"","use":""}],"loc":{"name_th":"","look_en":"","slug_en":""},"shots":[{"part":"story","summary_th":"","img":"","mo":"","sec":0,"vo":"","words":[""],"key":[""],"label":"","sfx":"none"}],"caption":"Thai post caption (1-2 lines)","tags":["#..."]}`;
+}
+
+
+// 📋 2 ม.ค. เตรียมเรื่อง: แตกไกด์ไลน์เป็นองค์ประกอบ (ยังไม่มีบทพูด) → พี่แก้/ล็อก → ค่อยเขียนบทพูดตามแผน
+export function prepPrompt({ story, news, product, len, narrator, chars }) {
+  const P = product || {};
+  return `You are the story editor for a Thai satire short video (TikTok/Reels, vertical) narrated in first person by "พี่หลวง" (key LUANG${narrator ? `, library slug "${narrator}"` : ''}).
+DO NOT WRITE ANY DIALOGUE OR NARRATION YET. Your job is only to break the user's guideline into a production plan the user will check and lock before any script is written.
+Length goal: ${len} seconds. About 70% story, last 25-30% the product appears naturally as the solution/punchline (soft sell). If there is no product, all story.
+
+USER GUIDELINE (Thai): ${clean(story, 4000)}
+${news ? `NEWS CONTEXT: ${clean(news, 1500)}\n` : ''}PRODUCT: ${P.title ? clean(P.title, 200) : '(none)'}${P.pitch ? `\nPRODUCT FACTS: ${clean(P.pitch, 800)}` : ''}${P.note ? `\nWHAT THE USER WANTS TO SAY ABOUT THE PRODUCT: ${clean(P.note, 800)}` : ''}
+
+CHARACTERS IN THE USER'S LIBRARY (reuse when one fits; give its slug in "use"):
+${(chars || []).slice(0, 60).map((c) => `- ${c.slug}: ${clean(c.name, 40)} ${clean(c.desc, 160)}`).join('\n') || '- (empty)'}
+
+RULES:
+- Stay faithful: keep the user's events, order, jokes, names, group names, places, colors. Do not invent a new plot. Only fill small gaps needed to make it flow, and say so in "notes".
+- "keep" = 3-8 short Thai items the user clearly wants (exact punchlines, key events, names, the ending). Quote the user's own words where possible.
+- beats = 6-12 events in order. Each: what_th (Thai, what happens, no dialogue), who (cast keys incl. LUANG/PRODUCT if present), sec (sum ≈ ${len}), part "story"/"product".
+- cast: every character group except LUANG (same schema as below, English look in 3D chibi big-head cartoon style). loc = the main location.
+- props: Thai list of objects that must appear (besides the product), max 6.
+- Defamation only: if an element pins one real identifiable person/family and implies wrongdoing, replace just that element with a harmless gag and explain in notes.
+
+Return ONLY JSON:
+{"title":"Thai","logline":"Thai one line","keep":["Thai"],"notes":["Thai"],"cast":[{"key":"","name_th":"","age":"","group":false,"count":1,"look_en":"","use":""}],"loc":{"name_th":"","look_en":"","slug_en":""},"props":["Thai"],"beats":[{"what_th":"","who":["LUANG"],"sec":0,"part":"story"}]}`;
+}
+export function prepNormalize(o, { len = 90, narrator = '' } = {}) {
+  const D = tsNormalize({ ...o, shots: [] }, { len, narrator });
+  const keys = new Set(['LUANG', 'PRODUCT', ...D.cast.map((c) => c.key)]);
+  let beats = (Array.isArray(o?.beats) ? o.beats : []).slice(0, 14).map((b) => ({ what: clean(b?.what_th || b?.what, 300), who: (Array.isArray(b?.who) ? b.who : []).map((k) => String(k).toUpperCase()).filter((k) => keys.has(k)).slice(0, 6), sec: Math.max(3, Math.min(30, Math.round(Number(b?.sec) || 8))), part: b?.part === 'product' ? 'product' : 'story' })).filter((b) => b.what);
+  const tot = sum(beats.map((b) => b.sec)); if (tot > 0 && Math.abs(tot - len) > len * 0.05) beats = beats.map((b) => ({ ...b, sec: Math.max(3, Math.round(b.sec * len / tot)) }));
+  const list = (a, n, m) => (Array.isArray(a) ? a : []).map((x) => clean(x, m)).filter(Boolean).slice(0, n);
+  return { title: D.title === 'เล่ากระแส' ? clean(o?.title, 100) || 'เรื่องใหม่' : D.title, logline: D.logline, keep: list(o?.keep, 10, 200), notes: D.notes, cast: D.cast, loc: D.loc, props: list(o?.props, 8, 80), beats, len, narrator };
+}
+// แผนที่พี่ล็อกแล้ว → แนบหน้าพรอมต์เขียนบท (บังคับลำดับ/ตัวละคร/ฉาก) · only = เขียนใหม่เฉพาะเหตุการณ์นั้น
+export function prepBlock(P, only) {
+  const b = (P.beats || []).map((x, i) => `B${i + 1}. [${x.part}, ~${x.sec}s, who: ${(x.who || []).join(',') || '-'}] ${clean(x.what, 300)}`).join('\n');
+  return `LOCKED PLAN — the user already checked and locked this. It overrides your own ideas.
+Title: ${clean(P.title, 100)}
+Must keep (the user's own words): ${(P.keep || []).map((k) => `"${clean(k, 200)}"`).join('; ') || '-'}
+Cast (use EXACTLY these keys and looks, copy them into "cast" unchanged): ${(P.cast || []).map((c) => `${c.key}=${clean(c.name, 40)}: ${clean(c.look, 300)}`).join(' | ') || '-'}
+Location: ${clean(P.loc?.name, 40)}: ${clean(P.loc?.look, 300)}
+Props that must appear: ${(P.props || []).join(', ') || '-'}
+Beats in order:
+${b}
+PLAN RULES: write shots that follow the beats exactly in order. Each beat becomes 1-3 shots whose sec add up to about that beat's sec. Do not add, remove, merge or reorder events, do not invent new characters. Start every shot's "summary_th" with the beat tag, e.g. "B3: ...".${only ? `
+ONLY WRITE BEAT B${only.n}: return shots for B${only.n} only (same JSON format, "shots" holds just those), keep it consistent with the neighbours.${only.note ? ` The user's note for this rewrite: ${clean(only.note, 400)}` : ''}
+Current script around it (do not rewrite these): ${clean(only.ctx, 1500)}` : ''}
+
+`;
+}
+const beatOf = (s) => { const m = /^\s*B(\d{1,2})\s*[:.]\s*/.exec(s?.summary_th || s?.summary || ''); return m ? Number(m[1]) : 0; };
+// หลัง AI เขียน: บังคับตัวละคร/ฉาก/ชื่อเรื่องตามแผน + ติดเลขเหตุการณ์ให้ทุกช็อต
+export function applyPrep(D, o, P) {
+  const raw = Array.isArray(o?.shots) ? o.shots : []; let last = 1;
+  D.shots.forEach((s, i) => { const n = beatOf(raw[i]) || last; last = n; s.beat = Math.min(Math.max(1, n), (P.beats || []).length || 1); s.note = s.note.replace(/^\s*B\d{1,2}\s*[:.]\s*/, ''); });
+  D.cast = (P.cast || []).map((c) => ({ ...c })); D.loc = { ...(P.loc || D.loc) }; if (P.title) D.title = clean(P.title, 100);
+  return D;
 }
 
 const slugOf = (s, d = 'x') => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30) || d;
@@ -128,7 +187,34 @@ export function registerTrendStory(app, { q, auth, wrap, log, drama }) {
   app.get('/api/tstory/setup', auth, admin(async (req, res) => {
     res.json({ chars: chars(req.uid), locs: (drama?.locList?.(req.uid) || []).map((m) => ({ slug: m.slug, name: m.name || m.slug, imgs: (m.imgs || []).length })), lens: TS_LENS, sfx: TS_SFX, voice: LUANG_VOICE(), narrator: chars(req.uid).find((c) => c.slug === 'luang3d') ? 'luang3d' : '' });
   }));
-  // ✍️ เขียนบท (ยังไม่บันทึก)
+  const prodOf = (b) => (b.product && typeof b.product === 'object' ? { slug: /^[a-z0-9][a-z0-9-]{0,39}$/.test(String(b.product.slug || '')) ? String(b.product.slug) : '', title: clean(b.product.title, 200), pitch: clean(b.product.pitch, 800), note: clean(b.product.note, 800) } : null);
+  const prepIn = (x) => { if (!x || typeof x !== 'object' || !Array.isArray(x.beats) || !x.beats.length) return null; const len = TS_LENS.includes(Number(x.len)) ? Number(x.len) : 90; const P = prepNormalize({ ...x, cast: (x.cast || []).map((c) => ({ ...c, name_th: c.name, look_en: c.look })), loc: { name_th: x.loc?.name, look_en: x.loc?.look, slug_en: x.loc?.slug }, beats: x.beats.map((b) => ({ ...b, what_th: b.what })) }, { len, narrator: x.narrator }); P.title = clean(x.title, 100) || P.title; P.cast.forEach((c, i) => { c.use = /^[a-z0-9][a-z0-9-]{0,39}$/.test(String(x.cast?.[i]?.use || '')) ? String(x.cast[i].use) : ''; }); P.loc.use = /^[a-z0-9][a-z0-9-]{0,39}$/.test(String(x.loc?.use || '')) ? String(x.loc.use) : ''; return P; };
+  // 📋 เตรียมเรื่อง: แตกองค์ประกอบ (ยังไม่มีบทพูด)
+  app.post('/api/tstory/prep', auth, admin(async (req, res) => {
+    const b = req.body || {}; const story = clean(b.story, 4000);
+    if (story.length < 20) return res.status(400).json({ error: 'เล่าไกด์ไลน์ให้ยาวขึ้นอีกหน่อย (อย่างน้อย 2–3 ประโยค)' });
+    const len = TS_LENS.includes(Number(b.len)) ? Number(b.len) : 90; const narrator = /^[a-z0-9][a-z0-9-]{0,39}$/.test(String(b.narrator || '')) ? String(b.narrator) : '';
+    let news = ''; if (/^https?:\/\/\S+$/.test(String(b.link || '').trim())) { try { const p = await readPage(String(b.link).trim()); news = [p.title, p.desc].filter(Boolean).join(' — '); } catch {} }
+    try {
+      const P = prepNormalize(await ai(prepPrompt({ story, news, product: prodOf(b), len, narrator, chars: chars(req.uid).filter((c) => c.slug !== narrator) })), { len, narrator });
+      if (!P.beats.length) return res.status(502).json({ error: 'AI ตอบไม่ครบ ลองกดใหม่' });
+      const lib = new Set(chars(req.uid).map((c) => c.slug)); for (const c of P.cast) if (c.use && !lib.has(c.use)) c.use = '';
+      res.json({ prep: { ...P, news } });
+    } catch (e) { const { sysAiErr } = await import('./create.mjs'); log('tstory prep', String(e.message).slice(0, 160)); res.status(502).json({ error: sysAiErr?.(e) || 'AI แตกเรื่องไม่สำเร็จ ลองใหม่' }); }
+  }));
+  // ✍️ เขียนใหม่เฉพาะเหตุการณ์เดียว (ตามแผนที่ล็อก) → คืนช็อตของเหตุการณ์นั้น
+  app.post('/api/tstory/rebeat', auth, admin(async (req, res) => {
+    const b = req.body || {}; const P = prepIn(b.prep); const n = Number(b.beat); const d = b.draft;
+    if (!P || !(n >= 1 && n <= P.beats.length) || !d || !Array.isArray(d.shots)) return res.status(400).json({ error: 'ข้อมูลไม่ครบ' });
+    const ctx = d.shots.filter((s) => Math.abs((Number(s.beat) || 0) - n) === 1).map((s) => `B${s.beat}: ${clean(s.vo, 200)}`).join(' / ');
+    try {
+      const o = await ai(tsPrompt({ story: clean(d.story || b.story, 4000) || P.beats.map((x) => x.what).join(' '), news: clean(d.news, 1500), product: prodOf(b), len: P.len, narrator: P.narrator, chars: [], prep: P, only: { n, note: clean(b.note, 400), ctx } }));
+      const D = applyPrep(tsNormalize(o, { len: P.beats[n - 1].sec, narrator: P.narrator }), o, P); D.shots.forEach((s) => { s.beat = n; });
+      if (!D.shots.length) return res.status(502).json({ error: 'AI ตอบไม่ครบ ลองกดใหม่' });
+      res.json({ shots: D.shots });
+    } catch (e) { const { sysAiErr } = await import('./create.mjs'); log('tstory rebeat', String(e.message).slice(0, 160)); res.status(502).json({ error: sysAiErr?.(e) || 'AI เขียนไม่สำเร็จ ลองใหม่' }); }
+  }));
+  // ✍️ เขียนบท (ยังไม่บันทึก) · มี prep = เขียนตามแผนที่ล็อกแล้ว
   app.post('/api/tstory/write', auth, admin(async (req, res) => {
     const b = req.body || {}; const story = clean(b.story, 4000);
     if (story.length < 20) return res.status(400).json({ error: 'เล่าเรื่องให้ยาวขึ้นอีกหน่อย (อย่างน้อย 2–3 ประโยค)' });
@@ -138,11 +224,12 @@ export function registerTrendStory(app, { q, auth, wrap, log, drama }) {
     if (/^https?:\/\/\S+$/.test(String(b.link || '').trim())) { try { const p = await readPage(String(b.link).trim()); news = [p.title, p.desc].filter(Boolean).join(' — '); } catch (e) { log('tstory link', String(e.message).slice(0, 80)); } }
     const product = b.product && typeof b.product === 'object' ? { slug: /^[a-z0-9][a-z0-9-]{0,39}$/.test(String(b.product.slug || '')) ? String(b.product.slug) : '', title: clean(b.product.title, 200), pitch: clean(b.product.pitch, 800), note: clean(b.product.note, 800) } : null;
     try {
-      const o = await ai(tsPrompt({ story, news, product, len, narrator, chars: chars(req.uid).filter((c) => c.slug !== narrator) }));
-      const D = tsNormalize(o, { len, narrator });
+      const P = prepIn(b.prep); if (P) P.narrator = narrator || P.narrator;
+      const o = await ai(tsPrompt({ story, news, product, len, narrator, chars: chars(req.uid).filter((c) => c.slug !== narrator), prep: P }));
+      const D = tsNormalize(o, { len, narrator }); if (P) applyPrep(D, o, P);
       if (!D.shots.length) return res.status(502).json({ error: 'AI ตอบไม่ครบ ลองกดใหม่' });
       const lib = new Set(chars(req.uid).map((c) => c.slug)); for (const c of D.cast) if (c.use && !lib.has(c.use)) c.use = '';
-      res.json({ draft: { ...D, story, link: clean(b.link, 400), news, product } });
+      res.json({ draft: { ...D, story, link: clean(b.link, 400), news, product, ...(P ? { prep: P } : {}) } });
     } catch (e) { const { sysAiErr } = await import('./create.mjs'); log('tstory write', String(e.message).slice(0, 160)); res.status(502).json({ error: sysAiErr?.(e) || 'AI เขียนบทไม่สำเร็จ ลองใหม่' }); }
   }));
   // 🎬 สร้างเป็นเรื่องในคลัง (ตัวละคร/ฉากที่จับคู่แล้วกลายเป็นภาพอ้างอิง)

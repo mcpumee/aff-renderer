@@ -3618,7 +3618,7 @@ function drawTstory() {
       ${D.loc.use ? '' : '<button type="button" class="btn ghost sm" id="tslocmk">🎨 สร้างฉากนี้</button>'}</div></div>
     <button type="button" class="btn ghost sm" id="tsrefresh">🔄 โหลดคลังใหม่ (หลังสร้างตัวละคร/ฉากเสร็จ)</button>
     <h3 style="margin:6px 0 0">บท ${D.shots.length} ช็อต</h3>
-    ${D.shots.map((s, i) => `<div class="card" style="padding:10px;gap:6px;${s.part === 'product' ? 'border-color:#f5a623' : ''}"><div class="row" style="justify-content:space-between;gap:6px"><b style="font-size:13px">${i + 1}. ${s.part === 'product' ? '🛒 ' : ''}${esc(s.note || '')}</b>
+    ${D.shots.map((s, i) => `${D.prep && s.beat && s.beat !== D.shots[i - 1]?.beat ? `<div class="row" style="gap:8px;margin-top:6px;align-items:flex-start"><div style="flex:1;min-width:0"><b style="font-size:13px">เหตุการณ์ ${s.beat}</b><div class="muted" style="font-size:12px">${esc(D.prep.beats?.[s.beat - 1]?.what || '')}</div></div><button type="button" class="btn ghost sm" data-tsrebeat="${s.beat}"${TS.busy ? ' disabled' : ''}>✍️ เขียนช่วงนี้ใหม่</button></div>` : ''}<div class="card" style="padding:10px;gap:6px;${s.part === 'product' ? 'border-color:#f5a623' : ''}"><div class="row" style="justify-content:space-between;gap:6px"><b style="font-size:13px">${i + 1}. ${s.part === 'product' ? '🛒 ' : ''}${esc(s.note || '')}</b>
       <label style="font-size:12px;white-space:nowrap"><input type="number" data-tssec="${i}" value="${s.sec}" min="2" max="12" step="0.5" style="width:58px"> วิ</label></div>
       <textarea data-tsvo="${i}" rows="2" aria-label="บทพากย์ช็อต ${i + 1}">${esc(s.vo)}</textarea>
       <div class="row" style="gap:6px;flex-wrap:wrap;font-size:12px"><input data-tslabel="${i}" value="${esc(s.label)}" placeholder="ป้ายบนจอ (ไม่ใส่ก็ได้)" maxlength="16" style="flex:1;min-width:120px">
@@ -3653,6 +3653,17 @@ function drawTstory() {
   ed('data-tsimg', (i, v) => { D.shots[i].img = v; });
   ed('data-tsmo', (i, v) => { D.shots[i].mo = v; });
   w.querySelector('#tsloclook').onchange = (e) => { D.loc.look = e.target.value; tsKeep(); };
+  w.querySelectorAll('[data-tsrebeat]').forEach((b) => b.onclick = async () => {
+    const n = Number(b.dataset.tsrebeat); const note = prompt(`เขียนเหตุการณ์ ${n} ใหม่ · อยากให้ปรับอะไร (ไม่ใส่ก็ได้)`, ''); if (note === null) return;
+    TS.busy = true; drawTstory();
+    try {
+      const P = TS.products.find((x) => x.slug === TS.prod);
+      const x = await api('api/tstory/rebeat', { method: 'POST', body: { prep: D.prep, beat: n, note, draft: { story: D.story, news: D.news, shots: D.shots.map((q) => ({ beat: q.beat, vo: q.vo })) }, product: P ? { slug: P.slug, title: P.title, pitch: P.pitch, note: TS.note } : null } });
+      const a = D.shots.findIndex((q) => q.beat === n); const cnt = D.shots.filter((q) => q.beat === n).length;
+      if (a >= 0) D.shots.splice(a, cnt, ...x.shots); tsKeep(); toast(`เขียนเหตุการณ์ ${n} ใหม่แล้ว`);
+    } catch (e) { toast(e.message); }
+    TS.busy = false; drawTstory();
+  });
   w.querySelector('#tslocuse').onchange = (e) => { D.loc.use = e.target.value; tsKeep(); drawTstory(); };
   w.querySelector('#tsrefresh').onclick = async () => { try { TS.setup = await api('api/tstory/setup'); drawTstory(); toast('โหลดคลังแล้ว'); } catch (e) { toast(e.message); } };
   const narrPose = () => { const c = S.chars.find((x) => x.slug === TS.narrator); return c?.main ? [{ t: 'pose', slug: c.slug, id: c.main }] : []; };
@@ -7458,6 +7469,7 @@ async function studioView(qs) {
   if (v === 'pod') return stuPodView();
   if (v === 'new') return stuNew();
   if (v === 'lib') return stuLib(P.get('t') || '');
+  if (v === 'prep') return stuPrep();
   return stuHome();
 }
 async function stuHome() {
@@ -7548,7 +7560,7 @@ async function stuPodView() {
   if (s.on) STU.t = setTimeout(() => { if (location.hash.includes('v=pod')) stuPodView(); }, 20000);
 }
 function stuNew() {
-  const K = [['ข่าว', 'เล่ากระแส + ขายของ', 'เล่าข่าวสายฮา แล้วแทรกสินค้าเนียนๆ ตอนท้าย', 'prompts?tab=tstory', '#FBD5DA'], ['EP', 'ละครต่อเนื่อง', 'ตัวละครเดิมทุกตอน มีชื่อเรื่องและเลขตอน', 'prompts?tab=script', '#FFE2CC'], ['เต้น', 'เต้นตามคลิปเทรนด์', 'ส่งคลิปต้นฉบับ ให้ตัวละครเราเต้นตาม', 'prompts?tab=trend', '#DCE8FF'], ['ขาย', 'ตัวละครขายของ', 'ตัวละครพูดรีวิวสินค้าในคลิป', 'prompts?tab=promo', '#EDE2FF'], ['เรื่อง', 'เขียนเรื่องอิสระ', 'เล่าเรื่องอะไรก็ได้ แตกเป็นช็อต', 'prompts?tab=story', '#E6E9DF']];
+  const K = [['แผน', 'เตรียมเรื่องก่อนเขียนบท', 'เล่าไกด์ไลน์ → ตรวจตัวละคร ฉาก ลำดับเหตุการณ์ให้ครบ แล้วค่อยเขียนบทพูด', 'studio?v=prep', '#F4A7B0'], ['ข่าว', 'เล่ากระแส + ขายของ', 'เล่าข่าวสายฮา แล้วแทรกสินค้าเนียนๆ ตอนท้าย', 'prompts?tab=tstory', '#FBD5DA'], ['EP', 'ละครต่อเนื่อง', 'ตัวละครเดิมทุกตอน มีชื่อเรื่องและเลขตอน', 'prompts?tab=script', '#FFE2CC'], ['เต้น', 'เต้นตามคลิปเทรนด์', 'ส่งคลิปต้นฉบับ ให้ตัวละครเราเต้นตาม', 'prompts?tab=trend', '#DCE8FF'], ['ขาย', 'ตัวละครขายของ', 'ตัวละครพูดรีวิวสินค้าในคลิป', 'prompts?tab=promo', '#EDE2FF'], ['เรื่อง', 'เขียนเรื่องอิสระ', 'เล่าเรื่องอะไรก็ได้ แตกเป็นช็อต', 'prompts?tab=story', '#E6E9DF']];
   app.innerHTML = stuShell(`<h2 style="margin:4px 0 12px">อยากทำคลิปแบบไหน</h2><div class="list">${K.map(([m, t, s, h, c]) => `<a href="#${h}"><span class="ic" style="background:${c}">${m}</span><span style="display:flex;flex-direction:column;gap:2px"><b style="font-size:16px">${t}</b><span class="sub" style="line-height:1.45">${s}</span></span></a>`).join('')}</div>`, '', 'ทำคลิปใหม่', '#studio');
 }
 async function stuLib(t) {
@@ -7557,4 +7569,112 @@ async function stuLib(t) {
   if (t === 'voice') { try { const v = await api('api/script-voice/voices'); vo = `<div class="card" style="gap:0;padding:6px 16px">${(v.voices || v.items || []).slice(0, 40).map((x) => `<div class="srow"><span style="flex:1">${esc(x.name)}</span><span class="sub">${esc(x.category || x.labels?.accent || '')}</span></div>`).join('') || '<span class="sub">ยังไม่มีเสียง</span>'}</div>`; } catch (e) { vo = `<div class="card"><span class="sub">${esc(e.message)}</span></div>`; } }
   app.innerHTML = stuShell(`<div class="list">${L.map(([n, h, c, m]) => `<a href="#${h}"><span class="ic" style="background:${c}">${m}</span><b style="font-size:16px;flex:1">${n}</b><span class="sub">›</span></a>`).join('')}</div>${vo}`, 'lib', 'คลัง');
   stuPodGet().then(() => { const c = app.querySelector('.stu .hd .chip'); if (c) c.outerHTML = stuChip(STU.pod); });
+}
+
+// ================= 📋 เตรียมเรื่อง (2 ม.ค.): ไกด์ไลน์ → องค์ประกอบ (ยังไม่มีบทพูด) → ล็อกครบ → เขียนบทพูดตามแผน =================
+const PRP = (() => { let d = null; try { d = JSON.parse(localStorage.getItem('mcrich.prep') || 'null'); } catch {} return { story: '', link: '', len: 90, prod: '', note: '', prep: null, lock: {}, busy: '', ...(d || {}), busy: '' }; })();
+const prKeep = () => { try { const { busy, ...k } = PRP; localStorage.setItem('mcrich.prep', JSON.stringify(k)); } catch {} };
+const PRP_SEC = [['keep', 'สิ่งที่ห้ามเปลี่ยน'], ['cast', 'ตัวละคร'], ['loc', 'ฉากและของ'], ['beats', 'ลำดับเหตุการณ์']];
+async function stuPrep() {
+  app.innerHTML = stuShell(`<div class="card"><span class="sub">กำลังโหลด…</span></div>`, '', 'เตรียมเรื่อง', '#studio?v=new');
+  if (!TS.setup || !TS.products?.length) { const [s, p] = await Promise.all([api('api/tstory/setup'), api('api/drama/products').catch(() => ({ items: [] }))]); TS.setup = s; TS.products = p.items || []; if (!TS.narrator) TS.narrator = s.narrator || ''; }
+  stuPod0(); prDraw();
+}
+const stuPod0 = () => stuPodGet().then(() => { const c = app.querySelector('.stu .hd .chip'); if (c) c.outerHTML = stuChip(STU.pod); });
+function prDraw() {
+  if (!location.hash.includes('v=prep')) return;
+  const S = TS.setup || { chars: [], locs: [] }; const P = PRP.prep; const prod = TS.products.find((x) => x.slug === PRP.prod); const L = PRP.lock;
+  const lockBtn = (k) => `<button type="button" class="${L[k] ? 'btn1' : 'btn2'}" data-prlock="${k}" style="min-height:36px;font-size:13px">${L[k] ? '✓ ล็อกแล้ว' : 'ล็อกส่วนนี้'}</button>`;
+  const head = (k, t, sub) => `<div class="row"><div><b style="font-size:16px">${t}</b>${sub ? `<div class="sub">${sub}</div>` : ''}</div>${lockBtn(k)}</div>`;
+  const ro = (k) => (L[k] ? ' disabled' : '');
+  const charOpts = (cur) => `<option value="">— ยังไม่มีในคลัง —</option>${S.chars.filter((c) => c.poses).map((c) => `<option value="${esc(c.slug)}"${c.slug === cur ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}`;
+  const nameOf = (k) => (k === 'LUANG' ? 'พี่หลวง' : k === 'PRODUCT' ? 'สินค้า' : P?.cast.find((c) => c.key === k)?.name || k);
+  const allLock = P && PRP_SEC.every(([k]) => L[k]); const need = P ? P.cast.filter((c) => !c.use).length + (P.loc.use ? 0 : 1) : 0;
+  const tot = P ? P.beats.reduce((a, b) => a + Number(b.sec || 0), 0) : 0;
+  app.innerHTML = stuShell(`
+    <div class="card"><b style="font-size:16px">1. ไกด์ไลน์เรื่อง</b><span class="sub">เล่าแบบเล่าให้เพื่อนฟัง · ขั้นนี้ AI ยังไม่เขียนบทพูด แค่แตกเป็นองค์ประกอบให้พี่ตรวจ</span>
+      <textarea id="prstory" rows="7" style="width:100%;border:1px solid var(--ln);border-radius:12px;padding:10px;font:inherit;font-size:15px" placeholder="เช่น พี่หลวงพาคณะ สว. ไปเที่ยวดอย…">${esc(PRP.story)}</textarea>
+      <input id="prlink" type="url" value="${esc(PRP.link)}" placeholder="ลิงก์ข่าว (ไม่ใส่ก็ได้)" style="border:1px solid var(--ln);border-radius:12px;padding:10px;font:inherit;min-height:44px">
+      <div class="pills" style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${[90, 120].map((v) => `<button type="button" data-prlen="${v}" aria-pressed="${PRP.len === v}" style="border-radius:12px">${v} วินาที</button>`).join('')}</div>
+      <select id="prprod" style="border:1px solid var(--ln);border-radius:12px;padding:10px;font:inherit;min-height:44px;background:#fff"><option value="">ไม่แทรกสินค้า</option>${TS.products.map((x) => `<option value="${esc(x.slug)}"${x.slug === PRP.prod ? ' selected' : ''}>${esc(x.title || x.slug)}</option>`).join('')}</select>
+      ${PRP.prod ? `<textarea id="prnote" rows="2" style="border:1px solid var(--ln);border-radius:12px;padding:10px;font:inherit" placeholder="อยากเล่าอะไรเกี่ยวกับสินค้า">${esc(PRP.note)}</textarea>` : ''}
+      <button type="button" class="btn1 big" id="prgo"${PRP.busy ? ' disabled' : ''}>${PRP.busy === 'prep' ? 'กำลังแตกเรื่อง… (~30 วิ)' : P ? 'แตกองค์ประกอบใหม่' : 'แตกองค์ประกอบ'}</button></div>
+    ${P ? `
+    <div class="card"><b style="font-size:18px">${esc(P.title)}</b><span style="font-size:14px;line-height:1.5">${esc(P.logline)}</span>
+      <span class="sub">ล็อกแล้ว ${PRP_SEC.filter(([k]) => L[k]).length}/4 ส่วน · ยังต้องสร้าง ${need} อย่าง · รวม ${tot} วิ</span>
+      ${P.notes?.length ? `<div style="background:#FFF1C2;border-radius:10px;padding:8px 10px;font-size:13px;line-height:1.5">AI ปรับ: ${P.notes.map(esc).join(' · ')}</div>` : ''}</div>
+    <div class="card">${head('keep', '2. สิ่งที่ห้ามเปลี่ยน', 'AI ต้องใช้ตามนี้ตอนเขียนบท')}
+      ${P.keep.map((k, i) => `<div class="row" style="gap:6px"><input data-prkeep="${i}" value="${esc(k)}"${ro('keep')} style="flex:1;border:1px solid var(--ln);border-radius:10px;padding:8px;font:inherit;min-height:42px">${L.keep ? '' : `<button type="button" class="btn2" data-prkdel="${i}" aria-label="ลบ" style="min-height:42px;padding:0 12px">ลบ</button>`}</div>`).join('')}
+      ${L.keep ? '' : '<button type="button" class="btn2" id="prkadd">+ เพิ่มข้อ</button>'}</div>
+    <div class="card">${head('cast', '3. ตัวละคร', 'เลือกจากคลัง หรือกดสร้างใหม่ทีละตัว')}
+      <div class="srow"><span class="sdot ${TS.narrator ? 'd' : ''}">${TS.narrator ? '✓' : '!'}</span><span style="flex:1">พี่หลวง (ผู้เล่า)</span><span class="sub">${TS.narrator ? 'มีในคลัง' : 'ยังไม่ได้เลือก'}</span></div>
+      ${P.cast.map((c, i) => `<div style="border-top:1px solid #EEF0F4;padding-top:10px;display:flex;flex-direction:column;gap:6px">
+        <div class="row"><b>${esc(c.name)} <span class="sub">${c.group ? `กลุ่ม ${c.count} คน · ` : ''}${esc(c.age || '')}</span></b>${c.use ? '<span class="tag" style="background:#E3F4D8;color:#2C5A14">มีในคลัง</span>' : '<span class="tag" style="background:#FFF1C2;color:#6B4E00">ต้องสร้าง</span>'}</div>
+        <textarea data-prlook="${i}" rows="2"${ro('cast')} style="border:1px solid var(--ln);border-radius:10px;padding:8px;font:inherit;font-size:13px">${esc(c.look)}</textarea>
+        <div class="row" style="gap:6px"><select data-pruse="${i}"${ro('cast')} style="flex:1;border:1px solid var(--ln);border-radius:10px;padding:8px;font:inherit;min-height:42px;background:#fff">${charOpts(c.use)}</select>${c.use ? '' : `<button type="button" class="btn2" data-prmk="${i}">สร้าง</button>`}</div></div>`).join('') || '<span class="sub">ไม่มีตัวละครอื่นนอกจากพี่หลวง</span>'}
+      <button type="button" class="btn2" id="prref" style="min-height:38px">โหลดคลังใหม่ (หลังสร้างเสร็จ)</button></div>
+    <div class="card">${head('loc', '4. ฉากและของ', '')}
+      <b style="font-size:14px">${esc(P.loc.name)}</b>
+      <textarea id="prloclook" rows="2"${ro('loc')} style="border:1px solid var(--ln);border-radius:10px;padding:8px;font:inherit;font-size:13px">${esc(P.loc.look)}</textarea>
+      <div class="row" style="gap:6px"><select id="prlocuse"${ro('loc')} style="flex:1;border:1px solid var(--ln);border-radius:10px;padding:8px;font:inherit;min-height:42px;background:#fff"><option value="">— ให้ AI วาดตามคำบรรยาย —</option>${S.locs.filter((l) => l.imgs).map((l) => `<option value="${esc(l.slug)}"${l.slug === P.loc.use ? ' selected' : ''}>${esc(l.name)}</option>`).join('')}</select>${P.loc.use ? '' : '<button type="button" class="btn2" id="prlocmk">สร้าง</button>'}</div>
+      ${P.props.length ? `<span class="sub">ของที่ต้องมีในเรื่อง: ${P.props.map(esc).join(' · ')}</span>` : ''}
+      ${prod ? `<span class="sub">สินค้า: ${esc(prod.title)}${prod.imgs?.length ? ' · มีภาพในคลัง' : ' · ⚠️ ยังไม่มีภาพสินค้าในคลัง'}</span>` : ''}</div>
+    <div class="card">${head('beats', '5. ลำดับเหตุการณ์', `ยังไม่มีบทพูด · รวม ${tot} วิ (ตั้งไว้ ${PRP.len})`)}
+      ${P.beats.map((b, i) => `<div style="border-top:1px solid #EEF0F4;padding-top:10px;display:flex;flex-direction:column;gap:6px">
+        <div class="row"><b style="font-size:14px">${i + 1}. ${b.part === 'product' ? 'ช่วงสินค้า' : 'เล่าเรื่อง'}</b><span class="sub">${b.who.map(nameOf).map(esc).join(', ')}</span></div>
+        <textarea data-prwhat="${i}" rows="2"${ro('beats')} style="border:1px solid var(--ln);border-radius:10px;padding:8px;font:inherit;font-size:14px">${esc(b.what)}</textarea>
+        <div class="row" style="gap:6px;justify-content:flex-start"><label class="sub" style="display:flex;align-items:center;gap:4px"><input type="number" data-prsec="${i}" value="${b.sec}" min="3" max="30"${ro('beats')} style="width:64px;border:1px solid var(--ln);border-radius:8px;padding:6px;font:inherit"> วิ</label>
+        ${L.beats ? '' : `<button type="button" class="btn2" data-prup="${i}" style="min-height:36px;padding:0 10px"${i ? '' : ' disabled'} aria-label="เลื่อนขึ้น">↑</button><button type="button" class="btn2" data-prbdel="${i}" style="min-height:36px;padding:0 10px">ลบ</button>`}</div></div>`).join('')}
+      ${L.beats ? '' : '<button type="button" class="btn2" id="prbadd">+ เพิ่มเหตุการณ์</button>'}</div>
+    <div class="card hot"><b style="font-size:16px">6. เขียนบทพูดตามแผน</b>
+      <span class="sub" style="line-height:1.5">${allLock ? (need ? `ยังมี ${need} อย่างที่ยังไม่อยู่ในคลัง · เขียนบทได้ แต่ภาพตัวละครแต่ละช็อตอาจไม่เหมือนกัน` : 'ครบแล้ว · AI จะเขียนตามลำดับที่ล็อก ห้ามเพิ่ม ตัด หรือสลับเหตุการณ์') : 'ล็อกให้ครบ 4 ส่วนก่อน ปุ่มนี้ถึงจะกดได้'}</span>
+      <button type="button" class="btn1 big" id="prwrite"${allLock && !PRP.busy ? '' : ' disabled'}>${PRP.busy === 'write' ? 'กำลังเขียนบทพูด… (~40 วิ)' : 'เขียนบทพูดตามแผน'}</button></div>` : ''}`, '', 'เตรียมเรื่อง', '#studio?v=new');
+  const w = app; const v = (s) => w.querySelector(s)?.value ?? '';
+  const grab = () => { PRP.story = v('#prstory'); PRP.link = v('#prlink').trim(); PRP.prod = v('#prprod'); if (w.querySelector('#prnote')) PRP.note = v('#prnote'); prKeep(); };
+  ['#prstory', '#prlink', '#prnote'].forEach((s) => w.querySelector(s)?.addEventListener('input', grab));
+  w.querySelector('#prprod').onchange = () => { grab(); prDraw(); };
+  w.querySelectorAll('[data-prlen]').forEach((b) => b.onclick = () => { grab(); PRP.len = Number(b.dataset.prlen); prKeep(); prDraw(); });
+  const prodBody = () => { const x = TS.products.find((y) => y.slug === PRP.prod); return x ? { slug: x.slug, title: x.title, pitch: x.pitch, note: PRP.note } : (PRP.note ? { note: PRP.note } : null); };
+  w.querySelector('#prgo').onclick = async () => {
+    grab(); if (PRP.story.trim().length < 20) return toast('เล่าไกด์ไลน์ให้ยาวขึ้นอีกหน่อย');
+    if (PRP.prep && !confirm('แตกองค์ประกอบใหม่ ทับของเดิมที่แก้/ล็อกไว้?')) return;
+    PRP.busy = 'prep'; prDraw();
+    try { const x = await api('api/tstory/prep', { method: 'POST', body: { story: PRP.story, link: PRP.link, len: PRP.len, narrator: TS.narrator, product: prodBody() } }); PRP.prep = x.prep; PRP.lock = {}; prKeep(); toast('แตกเรื่องเสร็จแล้ว · ตรวจแล้วล็อกทีละส่วน'); } catch (e) { toast(e.message); }
+    PRP.busy = ''; prDraw();
+  };
+  if (!P) return;
+  const ed = (attr, fn, redraw) => w.querySelectorAll(`[${attr}]`).forEach((el) => el.addEventListener('change', () => { fn(Number(el.getAttribute(attr)), el.value); prKeep(); if (redraw) prDraw(); }));
+  ed('data-prkeep', (i, x) => { P.keep[i] = x.trim(); });
+  ed('data-prlook', (i, x) => { P.cast[i].look = x; });
+  ed('data-pruse', (i, x) => { P.cast[i].use = x; }, true);
+  ed('data-prwhat', (i, x) => { P.beats[i].what = x; });
+  ed('data-prsec', (i, x) => { P.beats[i].sec = Math.max(3, Math.min(30, Number(x) || 8)); }, true);
+  w.querySelectorAll('[data-prlock]').forEach((b) => b.onclick = () => { const k = b.dataset.prlock; if (k === 'keep') P.keep = P.keep.filter(Boolean); if (k === 'beats') P.beats = P.beats.filter((x) => x.what.trim()); L[k] = !L[k]; prKeep(); prDraw(); });
+  w.querySelectorAll('[data-prkdel]').forEach((b) => b.onclick = () => { P.keep.splice(Number(b.dataset.prkdel), 1); prKeep(); prDraw(); });
+  w.querySelector('#prkadd')?.addEventListener('click', () => { P.keep.push(''); prKeep(); prDraw(); });
+  w.querySelectorAll('[data-prbdel]').forEach((b) => b.onclick = () => { P.beats.splice(Number(b.dataset.prbdel), 1); prKeep(); prDraw(); });
+  w.querySelectorAll('[data-prup]').forEach((b) => b.onclick = () => { const i = Number(b.dataset.prup); [P.beats[i - 1], P.beats[i]] = [P.beats[i], P.beats[i - 1]]; prKeep(); prDraw(); });
+  w.querySelector('#prbadd')?.addEventListener('click', () => { P.beats.push({ what: '', who: ['LUANG'], sec: 8, part: 'story' }); prKeep(); prDraw(); });
+  w.querySelector('#prloclook').onchange = (e) => { P.loc.look = e.target.value; prKeep(); };
+  w.querySelector('#prlocuse').onchange = (e) => { P.loc.use = e.target.value; prKeep(); prDraw(); };
+  w.querySelector('#prref').onclick = async () => { try { TS.setup = await api('api/tstory/setup'); prDraw(); toast('โหลดคลังแล้ว'); } catch (e) { toast(e.message); } };
+  const send = async (b, body, okMsg) => { b.disabled = true; const fd = new FormData(); fd.append('data', JSON.stringify(body)); try { const x = await api('api/comfy/imagine', { method: 'POST', body: fd }); toast(x.jobs?.some((j) => j.status === 'waiting') ? `เข้าคิวแล้ว · ${okMsg} (ทำตอนเปิดเครื่อง)` : okMsg); } catch (e) { b.disabled = false; toast(e.message); } };
+  const narrPose = () => { const c = (TS.setup?.chars || []).find((x) => x.slug === TS.narrator); return c?.main ? [{ t: 'pose', slug: c.slug, id: c.main }] : []; };
+  w.querySelectorAll('[data-prmk]').forEach((b) => b.onclick = () => {
+    const c = P.cast[Number(b.dataset.prmk)]; const slug = (c.slug || c.key.toLowerCase()).replace(/[^a-z0-9-]/g, '').slice(0, 30) || 'ts-char'; const ref = narrPose();
+    const text = `${ref.length ? 'Same 3D chibi cartoon art style as the character in image1 (do NOT copy his face or outfit). ' : ''}${c.group ? `One representative member of a group: ${c.look}` : c.look}. Full body, standing, front view, neutral friendly expression, plain light grey studio background, 3D chibi cartoon render, big head small body, Pixar-like, no text.`;
+    send(b, { prompts: [{ text, label: `🎭 ตัวละคร ${c.name}`, hint: 'tstory' }], ratio: '3:4', count: 2, refs: ref, keep: { t: 'char', slug, name: c.name, view: 'front', frame: 'full' } }, `สร้างตัวละคร ${c.name}`);
+  });
+  w.querySelector('#prlocmk')?.addEventListener('click', (e) => {
+    const slug = (P.loc.slug || 'ts-loc').replace(/[^a-z0-9-]/g, '').slice(0, 30) || 'ts-loc';
+    send(e.currentTarget, { prompts: [{ text: `${P.loc.look}. Wide establishing shot, no people, 3D chibi cartoon world, Pixar-like, soft daylight, vivid colors, no text, vertical 9:16.`, label: `🎭 ฉาก ${P.loc.name}`, hint: 'tstory' }], ratio: '9:16', count: 2, refs: [], keep: { t: 'loc', slug, name: P.loc.name, group: '📖 ฉากเฉพาะเรื่อง' } }, `สร้างฉาก ${P.loc.name}`);
+  });
+  w.querySelector('#prwrite').onclick = async () => {
+    if (PRP.busy) return; PRP.busy = 'write'; prDraw();
+    try {
+      const x = await api('api/tstory/write', { method: 'POST', body: { story: PRP.story, link: PRP.link, len: PRP.len, narrator: TS.narrator, product: prodBody(), prep: { ...P, len: PRP.len, narrator: TS.narrator } } });
+      Object.assign(TS, { story: PRP.story, link: PRP.link, len: PRP.len, prod: PRP.prod, note: PRP.note, draft: x.draft }); tsKeep(); PRP.busy = ''; toast('เขียนบทพูดตามแผนเสร็จแล้ว'); go('prompts?tab=tstory'); return;
+    } catch (e) { toast(e.message); }
+    PRP.busy = ''; prDraw();
+  };
 }

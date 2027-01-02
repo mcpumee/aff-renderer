@@ -181,7 +181,8 @@ export function jupyterTokenOf(j) {
 export async function jupyterToken(pod, key, f = fetch) {
   try { const r = await f(`https://api.runpod.io/v2/pods/${String(pod).replace(/[^a-z0-9]/gi, '')}`, { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(15000) }); if (!r.ok) return ''; return jupyterTokenOf(await r.json()); } catch { return ''; }
 }
-export const BOOT_SH = 'pgrep -f "tools/boot.sh" >/dev/null || nohup bash /workspace-global/tools/boot.sh action >/dev/null 2>&1 &';
+// 2 ม.ค.: ย้าย boot.log เก่าออกก่อนเริ่ม → ตัวเฝ้า log ไม่เผลออ่าน ❌ ของรอบก่อนแล้วปิดเครื่องผิด
+export const BOOT_SH = 'pgrep -f "tools/boot.sh" >/dev/null || { mv -f /workspace/boot.log /workspace/boot.prev.log 2>/dev/null; nohup bash /workspace-global/tools/boot.sh action >/dev/null 2>&1 & }';
 export async function jupyterRun(pod, token, cmd, { f = fetch, WS = globalThis.WebSocket, base = process.env.MCRICH_JUPYTER_BASE } = {}) {
   const http = base ? String(base).replace(/\/+$/, '') : `https://${String(pod).replace(/[^a-z0-9]/gi, '')}-8888.proxy.runpod.net`;
   const q = token ? `?token=${encodeURIComponent(token)}` : '';
@@ -200,7 +201,8 @@ export async function jupyterRun(pod, token, cmd, { f = fetch, WS = globalThis.W
 export async function jupyterReadLog(pod, token, { f = fetch, base = process.env.MCRICH_JUPYTER_BASE, path = 'boot.log' } = {}) {
   const http = base ? String(base).replace(/\/+$/, '') : `https://${String(pod).replace(/[^a-z0-9]/gi, '')}-8888.proxy.runpod.net`;
   const q = token ? `&token=${encodeURIComponent(token)}` : '';
-  const r = await f(`${http}/api/contents/${path}?content=1&type=file&format=text${q}`, { headers: token ? { authorization: `token ${token}` } : {}, signal: AbortSignal.timeout(15000) });
+  const get = (pp) => f(`${http}/api/contents/${pp}?content=1&type=file&format=text${q}`, { headers: token ? { authorization: `token ${token}` } : {}, signal: AbortSignal.timeout(15000) });
+  let r = await get(path); if (r.status === 404) r = await get(`workspace/${path}`); // เผื่อ Jupyter ตั้ง root เป็น / แทน /workspace
   if (r.status === 404) return null;
   if (!r.ok) throw new Error(`Jupyter ตอบ ${r.status}`);
   const j = await r.json(); const all = String(j.content || ''); const k = all.lastIndexOf('== boot.sh เริ่ม');

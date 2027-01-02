@@ -3671,12 +3671,13 @@ function drawTstory() {
     const miss = D.cast.filter((c) => !c.use).map((c) => c.name);
     if (!TS.narrator && !confirm('ยังไม่ได้เลือกตัวละครพี่หลวง · ภาพจะไม่ใช่พี่หลวงตัวเดิม ทำต่อไหม?')) return;
     if (miss.length && !confirm(`ยังไม่มีตัวละครในคลัง: ${miss.join(', ')}\nAI จะวาดตามคำบรรยายแทน (หน้าตาแต่ละช็อตอาจไม่เหมือนกัน) ทำต่อไหม?`)) return;
-    const b = e.currentTarget; b.disabled = true;
+    const b = e.currentTarget; if (TS.creating) return; TS.creating = true; b.disabled = true;
     try {
       const x = await api('api/tstory/create', { method: 'POST', body: { draft: { ...D, narrator: TS.narrator, product: P ? { slug: P.slug, title: P.title, pitch: P.pitch, note: TS.note } : D.product } } });
       toast(`สร้างเรื่องแล้ว · ภาพอ้างอิง ${x.refs} ภาพ`);
       const it = await api(`api/plib/items/${x.id}`); plibOpen(it);
     } catch (er) { b.disabled = false; toast(er.message); }
+    TS.creating = false;
   };
 }
 const TR = { src: null, mode: 'dance', chars: [], start: 0, end: 0, prompt: '', title: '', every: 4, cuts: '', busy: false, setup: null, items: [], poll: 0 };

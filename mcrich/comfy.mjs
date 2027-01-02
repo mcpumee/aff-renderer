@@ -171,6 +171,31 @@ export async function podInfo(pod, key, f = fetch) {
     const t = j.startedAt || j.lastStartedAt; const g = j.mounts?.global?.[0]; return { spec: j.template && g?.volumeId ? { template: j.template, volumeId: g.volumeId, path: g.path || '/workspace-global', disk: Number(j.disk) || 150, ports: Array.isArray(j.ports) ? j.ports : ['8188/http', '8888/http', '22/tcp'], cloud: j.cloud || 'SECURE', gpuId: j.gpu?.id || '' } : null, boot: hasBoot(j), status: j.status || j.desiredStatus || '', name: j.name || '', costPerHr: Number(j.cost ?? j.costPerHr) || null, gpu: String(j.gpu?.displayName || j.gpu?.id || '').replace(/^NVIDIA (GeForce )?/, '').replace(/ Blackwell Server Edition/, ''), startedAt: t ? Date.parse(t) || null : null };
   } catch (e) { return { error: `ต่อ Runpod ไม่ได้: ${String(e.message || e).slice(0, 80)}` }; }
 }
+// 🟢 2 ม.ค.: สั่ง boot.sh เองผ่าน JupyterLab ของ pod (ไม่แตะคำสั่งเริ่มเครื่อง ซึ่งเคยทำ ComfyUI ไม่ขึ้น)
+//   token = JUPYTER_PASSWORD ใน env ของ pod (template comfyui-base ใช้เป็น token ของ Jupyter) · ไม่ส่งออกไปหน้าแอป
+export function jupyterTokenOf(j) {
+  const e = j?.env; if (!e) return '';
+  if (Array.isArray(e)) { const x = e.find((v) => /^JUPYTER_(PASSWORD|TOKEN)$/.test(String(v?.key || v?.name || ''))); return String(x?.value || ''); }
+  return String(e.JUPYTER_PASSWORD || e.JUPYTER_TOKEN || '');
+}
+export async function jupyterToken(pod, key, f = fetch) {
+  try { const r = await f(`https://api.runpod.io/v2/pods/${String(pod).replace(/[^a-z0-9]/gi, '')}`, { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(15000) }); if (!r.ok) return ''; return jupyterTokenOf(await r.json()); } catch { return ''; }
+}
+export const BOOT_SH = 'pgrep -f "tools/boot.sh" >/dev/null || nohup bash /workspace-global/tools/boot.sh action >/dev/null 2>&1 &';
+export async function jupyterRun(pod, token, cmd, { f = fetch, WS = globalThis.WebSocket, base = process.env.MCRICH_JUPYTER_BASE } = {}) {
+  const http = base ? String(base).replace(/\/+$/, '') : `https://${String(pod).replace(/[^a-z0-9]/gi, '')}-8888.proxy.runpod.net`;
+  const q = token ? `?token=${encodeURIComponent(token)}` : '';
+  const r = await f(`${http}/api/terminals${q}`, { method: 'POST', headers: token ? { authorization: `token ${token}` } : {}, signal: AbortSignal.timeout(20000) });
+  if (!r.ok) throw new Error(`Jupyter ตอบ ${r.status}`);
+  const { name } = await r.json(); if (!name) throw new Error('Jupyter ไม่คืนเทอร์มินัล');
+  await new Promise((ok, no) => {
+    const ws = new WS(`${http.replace(/^http/, 'ws')}/terminals/websocket/${encodeURIComponent(name)}${q}`);
+    const t = setTimeout(() => { try { ws.close(); } catch {} no(new Error('ต่อเทอร์มินัลไม่ทัน')); }, 20000);
+    ws.onopen = () => { ws.send(JSON.stringify(['stdin', `${cmd}\r`])); setTimeout(() => { clearTimeout(t); try { ws.close(); } catch {} ok(); }, 1500); };
+    ws.onerror = () => { clearTimeout(t); no(new Error('เทอร์มินัลต่อไม่ได้')); };
+  });
+  return true;
+}
 // 🆕 สร้าง pod ใหม่ (template + Global volume + ดิสก์ เดียวกับ pod เดิม) · รหัส ComfyUI = COMFYUI_PASSWORD ของ Mc Rich เอง (ไม่ผ่านแชท)
 //   Runpod v2 สร้างได้ทีละการ์ด ไม่มีสำรองในตัว → ไล่การ์ดตามลำดับเอง · คืน { ok, id, cost, gpu } หรือ { ok:false, error, stop }
 // สเปคเดียวกันหรือสูงกว่า (VRAM ≥48GB · พอสำหรับลิปซิงก์/ภาพ/HD): การ์ดเดิม → 48GB ราคาใกล้กัน → PRO 6000 เต็มใบ 96GB (แพงกว่า ~$2.7/ชม. แต่เร็วกว่า)
@@ -1126,6 +1151,14 @@ export function registerComfy(app, { q, auth, wrap, log, DATA_DIR, drama, assemb
       // 🩺 เช็กระหว่างบูต (25 ธ.ค.): ComfyUI ไม่ขึ้นใน 15 นาที = เครื่องเสีย ไม่ต้องรอครบ 50 นาที · ขึ้นแล้วแต่ boot.sh ยังไม่เสร็จ = เตือนให้รันเอง
       const mins = (now - c.gate.at) / 60000; let up = false; try { up = (await cf('/system_stats', { timeout: 8000 })).ok; } catch {}
       if (up && !c.gate.upAt) { const n = cfg(); if (n.gate) { n.gate.upAt = now; writeJ(CFG, n); } log('comfy autostart', `ComfyUI ขึ้นแล้ว (${Math.round(mins)} นาที)`); tell(waitingJobs().map((j) => j.uid), `🟡 pod เปิดแล้ว ComfyUI ขึ้นแล้ว (${Math.round(mins)} นาที) · รอ boot.sh ก๊อปโมเดล${c.gate.boot ? '' : ' (ต้องสั่งรัน boot.sh เอง)'}`); }
+      if (!BOOTCMD_ON() && !c.gate.bootSent && (!c.gate.bootTry || now - c.gate.bootTry > 60000)) { // 🟢 สั่ง boot.sh เองทุก 1 นาทีจนสำเร็จ (Jupyter ขึ้นก่อน ComfyUI)
+        { const n = cfg(); if (n.gate) { n.gate.bootTry = now; writeJ(CFG, n); } }
+        try {
+          const tok = await jupyterToken(pod, key); await jupyterRun(pod, tok, BOOT_SH);
+          const n = cfg(); if (n.gate) { n.gate.bootSent = now; n.gate.boot = true; writeJ(CFG, n); }
+          log('comfy autostart', `สั่ง boot.sh ผ่าน Jupyter แล้ว (${Math.round(mins)} นาที)`);
+        } catch (e) { log('comfy autostart', `สั่ง boot.sh ยังไม่ได้: ${String(e.message || e).slice(0, 100)}`); }
+      }
       const EARLY = Number(process.env.MCRICH_POD_UP_MAX) || 15;
       if (!up && !c.gate.upAt && mins >= EARLY) {
         const ok = await stopPod(pod, key); const n = cfg(); delete n.gate; n.startHold = now + 6 * 3600e3; if (ok) n.stopped = { pod, at: now }; n.autoStart = false; n.autoNew = false; writeJ(CFG, n); // 28 ธ.ค.: ล้มแล้วห้ามวนเปิดเอง (เคยวนทุก ~7 ชม.)

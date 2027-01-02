@@ -3,6 +3,7 @@
 // ขั้นตอน: เขียนบท (ร่าง ยังไม่บันทึก) → จับคู่ตัวละคร/ฉากในคลัง หรือสร้างใหม่ → สร้างเป็นเรื่องในคลัง (kind='story') พร้อมช็อต/เสียง/ลูกเล่น → ไปทำภาพ-เสียง-คลิป-ต่อคลิปในหน้าเขียนเรื่องเดิม
 import { readPage } from './linkread.mjs';
 import { initClip } from './storyclip.mjs';
+import crypto from 'node:crypto';
 
 const clean = (v, n) => String(v ?? '').replace(/[\u0000-\u0009\u000b-\u001f]/g, ' ').trim().slice(0, n);
 const noTh = (s, n) => clean(String(s ?? '').replace(/[\u0E00-\u0E7F]+/g, ' ').replace(/\s{2,}/g, ' '), n);
@@ -111,6 +112,7 @@ export function buildStory(D, rp) {
 }
 
 export function registerTrendStory(app, { q, auth, wrap, log, drama }) {
+  const RECENT = new Map();
   const isAdmin = async (uid) => !!(await q('SELECT is_admin FROM users WHERE id=$1', [uid])).rows[0]?.is_admin;
   const admin = (fn) => wrap(async (req, res) => { if (!(await isAdmin(req.uid))) return res.status(403).json({ error: 'เฉพาะแอดมิน' }); return fn(req, res); });
   const desc = (m) => { const p = m.profile || {}; return clean([p.age && `อายุ ${p.age}`, p.gender, p.look || p.desc || p.outfit, p.personality].filter(Boolean).join(' · '), 160); };
@@ -146,6 +148,13 @@ export function registerTrendStory(app, { q, auth, wrap, log, drama }) {
   // 🎬 สร้างเป็นเรื่องในคลัง (ตัวละคร/ฉากที่จับคู่แล้วกลายเป็นภาพอ้างอิง)
   app.post('/api/tstory/create', auth, admin(async (req, res) => {
     const d = req.body?.draft; if (!d || !Array.isArray(d.shots) || !d.shots.length) return res.status(400).json({ error: 'ยังไม่มีบท' });
+    // กันกดซ้ำ (2 ม.ค. เคยได้เรื่องซ้ำ 2 ชุด): บทเดียวกันภายใน 10 นาที → คืนเรื่องเดิม
+    const h = crypto.createHash('sha1').update(JSON.stringify([req.uid, d.title, d.shots.map((x) => [x.vo, x.img])])).digest('hex');
+    for (const [k, v] of RECENT) if (Date.now() - v.at > 600000) RECENT.delete(k);
+    const prev = RECENT.get(h); if (prev) { const p = prev.p ? await prev.p : prev.r; if (p) return res.json({ ...p, dup: true }); }
+    let done; RECENT.set(h, { at: Date.now(), p: new Promise((ok) => { done = ok; }) });
+    const fin = (r) => { RECENT.set(h, { at: Date.now(), r }); done(r); return res.json(r); };
+    try {
     const D = { ...tsNormalize({ ...d, cast: (d.cast || []).map((c) => ({ ...c, name_th: c.name, look_en: c.look })), loc: { name_th: d.loc?.name, look_en: d.loc?.look, slug_en: d.loc?.slug }, shots: d.shots.map((s) => ({ ...s, summary_th: s.note })) }, { len: Number(d.len) || 90, narrator: d.narrator || '' }), story: clean(d.story, 4000), product: d.product && typeof d.product === 'object' ? { slug: String(d.product.slug || '').slice(0, 40), title: clean(d.product.title, 200), pitch: clean(d.product.pitch, 800), note: clean(d.product.note, 800) } : null };
     D.cast.forEach((c, i) => { c.use = /^[a-z0-9][a-z0-9-]{0,39}$/.test(String(d.cast?.[i]?.use || '')) ? String(d.cast[i].use) : ''; });
     D.loc.use = /^[a-z0-9][a-z0-9-]{0,39}$/.test(String(d.loc?.use || '')) ? String(d.loc.use) : '';
@@ -160,6 +169,7 @@ export function registerTrendStory(app, { q, auth, wrap, log, drama }) {
     const fid = ex ? ex.id : (await q('INSERT INTO prompt_folders(user_id, name) VALUES($1,$2) RETURNING id', [req.uid, name])).rows[0].id;
     const { rows } = await q('INSERT INTO prompt_items(user_id, folder_id, kind, title, data) VALUES($1,$2,$3,$4,$5) RETURNING id', [req.uid, fid, 'story', clean(D.title, 100), data]);
     await q('UPDATE prompt_folders SET updated_at=now() WHERE id=$1', [fid]);
-    res.json({ id: rows[0].id, folderId: fid, refs: rp.refs.length, missing: [...D.cast.filter((c) => !castPose[c.key]).map((c) => c.name), ...(D.loc.use && locImg ? [] : [D.loc.name])] });
+    return fin({ id: rows[0].id, folderId: fid, refs: rp.refs.length, missing: [...D.cast.filter((c) => !castPose[c.key]).map((c) => c.name), ...(D.loc.use && locImg ? [] : [D.loc.name])] });
+    } catch (e) { RECENT.delete(h); done(null); throw e; }
   }));
 }

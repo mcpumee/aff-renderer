@@ -7307,7 +7307,8 @@ async function route() {
     case 'auto': return autoView(qs).catch((e) => toast(e.message));
     case 'brand': return brandView();
     case 'avatars': return avatarsView(qs).catch((e) => toast(e.message));
-    case 'prompts': return promptsView(qs || '__home');
+    case 'studio': return studioView(qs).catch((e) => toast(e.message));
+    case 'prompts': if (!qs && ME?.admin) return go('studio'); return promptsView(qs || '__home');
     case 'social': return socialView(qs).catch((e) => toast(e.message));
     case 'film': return filmView(qs).catch((e) => toast(e.message));
     case 'tags': return tagsView();
@@ -7364,3 +7365,195 @@ fetch('api/config').then((r) => r.json()).then((c) => { CFG = c; }).catch(() => 
   window.addEventListener('scroll', () => { if (!ticking) { ticking = true; requestAnimationFrame(run); } }, { passive: true });
   window.addEventListener('hashchange', () => { document.querySelector('nav.tab')?.classList.remove('hide'); document.body.classList.remove('nav-off'); });
 })();
+
+// ================= 🆕 Studio ใหม่ (มือถือเป็นหลัก · ธีมแดง · จัดตาม "งาน") 2 ม.ค. =================
+// ใช้ข้อมูลเดิมทั้งหมด (เรื่องในคลัง + คิว pod) · ไม่ย้าย/ไม่ลบอะไร · หน้าเดิมเข้าได้จากปุ่ม "หน้าเดิม"
+const STU = { pod: null, podAt: 0, items: [], jobs: [], tab: 'all', bud: 100, busy: {}, t: null };
+const STU_CSS = `<style id="stu-css">
+.stu{--r:#D7263D;--rd:#A3142A;--rs:#FBD5DA;--ink:#1F2A44;--mu:#5B6478;--ln:#E1E4EA;--bg:#FAF6F5;background:var(--bg);color:var(--ink);min-height:100vh;padding-bottom:110px;font-family:inherit}
+.stu *{box-sizing:border-box}.stu a{color:var(--ink);text-decoration:none}
+.stu .in{max-width:560px;margin:0 auto;padding:0 16px}
+.stu .hd{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px 0 6px}
+.stu h1{margin:0;font-size:24px;font-weight:700;line-height:1.25}.stu h2{margin:0;font-size:18px}
+.stu .sub{font-size:13px;color:var(--mu)}
+.stu .chip{display:inline-flex;align-items:center;gap:8px;background:#fff;border:1px solid var(--ln);border-radius:999px;padding:8px 14px;min-height:44px;font-size:14px;font-weight:600;color:var(--ink);cursor:pointer}
+.stu .dot{width:10px;height:10px;border-radius:50%;flex:none}
+.stu .seg{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;padding:8px 0 12px}
+.stu .seg button,.stu .pills button{min-height:40px;border-radius:999px;border:1px solid var(--ln);background:#fff;color:var(--ink);font:inherit;font-size:13px;font-weight:600;white-space:nowrap;padding:0 6px;cursor:pointer}
+.stu .seg button[aria-pressed=true],.stu .pills button[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:#fff}
+.stu .nav3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:6px 0 4px}
+.stu .nav3 a{display:flex;align-items:center;justify-content:center;gap:6px;min-height:44px;border-radius:14px;background:#fff;border:1px solid var(--ln);font-size:14px;font-weight:600}
+.stu .nav3 a[aria-current=page]{background:var(--ink);color:#fff;border-color:var(--ink)}
+.stu .nav3 a.new{background:var(--r);color:#fff;border-color:var(--r)}
+.stu .card{display:flex;flex-direction:column;gap:10px;background:#fff;border-radius:18px;padding:16px;border:1px solid var(--ln);margin-bottom:12px}
+.stu .card.hot{border:2px solid var(--r)}
+.stu .row{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.stu .tag{font-size:12px;font-weight:600;padding:4px 10px;border-radius:999px;white-space:nowrap}
+.stu .steps{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}
+.stu .steps div{display:flex;flex-direction:column;gap:4px;font-size:11px;text-align:center;color:var(--mu)}
+.stu .steps i{display:block;height:6px;border-radius:3px;background:var(--ln)}
+.stu .steps .d i{background:var(--rd)}.stu .steps .d,.stu .steps .c{color:var(--ink)}.stu .steps .c i{background:#F4A7B0}
+.stu .btn1{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 16px;border-radius:12px;border:0;background:var(--r);color:#fff;font:inherit;font-size:15px;font-weight:700;cursor:pointer;white-space:nowrap}
+.stu .btn2{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 14px;border-radius:12px;border:1px solid var(--ln);background:#fff;color:var(--ink);font:inherit;font-size:14px;font-weight:600;cursor:pointer;white-space:nowrap}
+.stu .btn1[disabled],.stu .btn2[disabled]{opacity:.55;cursor:default}
+.stu .big{width:100%;min-height:54px;font-size:17px;border-radius:16px}
+.stu .list a,.stu .list button{display:flex;gap:14px;align-items:center;width:100%;text-align:left;padding:14px 16px;border-radius:18px;border:1px solid var(--ln);background:#fff;margin-bottom:10px;min-height:76px;font:inherit;color:var(--ink);cursor:pointer}
+.stu .ic{width:46px;height:46px;border-radius:14px;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:15px;flex:none;background:var(--rs)}
+.stu .srow{display:flex;align-items:center;gap:12px;min-height:46px;border-bottom:1px solid #EEF0F4;font-size:15px}.stu .srow:last-child{border-bottom:0}
+.stu .sdot{width:26px;height:26px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;flex:none;background:#EEF0F4;color:var(--ink)}
+.stu .sdot.d{background:var(--rd);color:#fff}.stu .sdot.c{background:#F4A7B0}
+.stu video{width:100%;max-height:62vh;border-radius:14px;background:#000}
+.stu details summary{cursor:pointer;font-size:14px;color:var(--mu);min-height:40px;display:flex;align-items:center}
+.stu .old{font-size:13px;color:var(--mu);text-decoration:underline}
+.stu .grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+</style>`;
+const stuStyle = () => { if (!document.getElementById('stu-css')) document.head.insertAdjacentHTML('beforeend', STU_CSS); };
+async function stuPodGet(force) { if (!force && STU.pod && Date.now() - STU.podAt < 20000) return STU.pod; try { STU.pod = await api('api/comfy/pod'); STU.podAt = Date.now(); } catch { STU.pod = STU.pod || null; } return STU.pod; }
+function stuPodState(p) {
+  if (!p) return { dot: '#8A93A6', label: 'ไม่ทราบสถานะ', sub: '' };
+  const run = p.info?.status === 'RUNNING';
+  if (p.ready) return { dot: '#2E9E4F', label: 'เครื่องพร้อม', sub: p.upMin ? `${p.upMin} นาที` : '', on: true };
+  if (p.gate) return { dot: '#E6A700', label: 'กำลังเปิดเครื่อง', sub: `${Math.round((Date.now() - p.gate.at) / 60000)} นาที`, on: true, booting: true };
+  if (p.pendingStart) return { dot: '#E6A700', label: 'กำลังหาเครื่อง', sub: '', on: true };
+  if (run) return { dot: '#E6A700', label: 'เครื่องเปิดอยู่', sub: '', on: true };
+  return { dot: '#8A93A6', label: 'เครื่องปิด', sub: p.waiting ? `รอ ${p.waiting}` : '' };
+}
+const stuChip = (p) => { const s = stuPodState(p); return `<a class="chip" href="#studio?v=pod" aria-label="สถานะเครื่อง: ${esc(s.label)}"><span class="dot" style="background:${s.dot}"></span>${esc(s.label)}${s.sub ? `<span class="sub">· ${esc(s.sub)}</span>` : ''}</a>`; };
+const stuNav = (cur) => `<nav class="nav3" aria-label="เมนู Studio"><a href="#studio" ${cur === 'home' ? 'aria-current="page"' : ''}>งานของฉัน</a><a class="new" href="#studio?v=new">+ ทำคลิปใหม่</a><a href="#studio?v=lib" ${cur === 'lib' ? 'aria-current="page"' : ''}>คลัง</a></nav>`;
+const stuShell = (body, cur, title = 'งานของฉัน', back = '') => `<div class="stu"><div class="in">
+  <div class="hd">${back ? `<a href="${back}" aria-label="ย้อนกลับ" style="width:44px;height:44px;display:flex;align-items:center;justify-content:center;margin-left:-10px">${ICON.back}</a>` : ''}<div style="flex:1;min-width:0"><h1>${esc(title)}</h1></div>${stuChip(STU.pod)}</div>
+  ${cur ? stuNav(cur) : ''}${body}
+  <p style="text-align:center;margin:18px 0 0"><a class="old" href="#prompts?tab=board">ไปหน้าเดิม (เครื่องมือเต็ม)</a></p></div></div>${nav('profile')}`;
+const STU_STEPS = ['บท', 'ภาพ', 'เสียง', 'คลิป', 'โพสต์'];
+const stuPosted = (id) => { try { return localStorage.getItem(`stu_posted_${id}`) === '1'; } catch { return false; } };
+// สถานะของเรื่อง 1 เรื่อง จากข้อมูล sclip เดิม
+function stuStage(it, x) {
+  const C = x?.clip; const J = x?.jobs || {}; const sh = C?.shots || []; const N = sh.length;
+  const img = (s) => (s.tries || []).some((id) => J[id]?.status === 'done' && (J[id].outputs || []).some((o) => o.kind === 'image'));
+  const wait = sh.filter((s) => (s.tries || []).some((id) => ['waiting', 'queued', 'running'].includes(J[id]?.status))).length;
+  const nImg = sh.filter(img).length, nPick = sh.filter((s) => s.pick).length, needVoice = C && C.mode !== 'none';
+  const nVoice = sh.filter((s) => s.vo && s.audio?.f && s.audio.text === s.vo).length, nVo = sh.filter((s) => s.vo).length;
+  const out = C?.out?.f ? C.out : null; const posted = stuPosted(it.id);
+  const done = [N > 0, N > 0 && nPick === N, !needVoice || nVoice >= nVo, !!out, posted];
+  let cur = done.indexOf(false); if (cur < 0) cur = 5;
+  let next, act = '', grp = 'doing', tag = ['ทำต่อได้', '#E3F4D8', '#2C5A14'];
+  if (!N) next = 'ยังไม่มีช็อต · เปิดหน้าเดิมเพื่อแตกช็อต';
+  else if (posted) { next = 'โพสต์แล้ว'; grp = 'done'; tag = ['โพสต์แล้ว', '#EEF0F4', '#5B6478']; act = 'open'; }
+  else if (out && cur >= 4) { next = `คลิปเสร็จแล้ว ${Math.round(out.sec || 0)} วิ · ดูแล้วกดโพสต์`; grp = 'wait'; tag = ['รอพี่', '#FFF1C2', '#6B4E00']; act = 'open'; }
+  else if (nImg + wait < N) { next = `ภาพ ${nImg}/${N} · ส่งทำภาพที่เหลือ`; act = 'shots'; }
+  else if (wait) { next = `ภาพ ${wait} ช็อตรอเครื่อง`; tag = ['รอเครื่อง', '#E8ECF4', '#1F2A44']; act = 'pod'; }
+  else if (nPick < N) { next = `ภาพครบแล้ว · เลือกภาพ ${nPick}/${N}`; act = 'pick'; }
+  else if (needVoice && nVoice < nVo) { next = `เสียง ${nVoice}/${nVo} · ทำเสียงที่เหลือ`; act = 'voice'; }
+  else { next = x?.render?.status === 'working' ? 'กำลังต่อคลิป…' : 'ภาพและเสียงพร้อม · ต่อคลิปได้เลย'; act = x?.render?.status === 'working' ? '' : 'render'; }
+  return { N, nImg, nPick, nVoice, nVo, wait, out, posted, done, cur, next, act, grp, tag, needVoice };
+}
+const STU_ACT = { shots: 'ส่งทำภาพ', pod: 'เปิดเครื่อง', pick: 'ใช้ภาพล่าสุด', voice: 'ทำเสียง', render: 'ต่อคลิป', open: 'ดูคลิป' };
+const stuStepsHtml = (st) => `<div class="steps">${STU_STEPS.map((l, i) => `<div class="${st.done[i] ? 'd' : i === st.cur ? 'c' : ''}"><i></i>${l}</div>`).join('')}</div>`;
+async function studioView(qs) {
+  stuStyle(); await scVoiceInit();
+  if (!SCV?.admin) { app.innerHTML = `${topbar('Studio', 'home')}<main><section class="card"><b>เฉพาะแอดมิน</b></section></main>${nav('profile')}`; return; }
+  const P = new URLSearchParams(qs || ''); const v = P.get('v') || '';
+  clearTimeout(STU.t);
+  if (v === 'job') return stuJob(Number(P.get('id')));
+  if (v === 'pod') return stuPodView();
+  if (v === 'new') return stuNew();
+  if (v === 'lib') return stuLib(P.get('t') || '');
+  return stuHome();
+}
+async function stuHome() {
+  app.innerHTML = stuShell(`<div class="card"><span class="sub">กำลังรวมงาน…</span></div>`, 'home');
+  const [p, l, j] = await Promise.all([stuPodGet(true), api('api/plib/items?kind=story').catch(() => ({ items: [] })), api('api/comfy/jobs').catch(() => ({ items: [] }))]);
+  const items = (l.items || []).slice(0, 14);
+  const xs = await Promise.all(items.map((it) => api(`api/sclip/${it.id}`).catch(() => null)));
+  STU.items = items.map((it, i) => ({ it, x: xs[i], st: stuStage(it, xs[i]) })); STU.jobs = j.items || [];
+  stuHomeDraw();
+}
+function stuHomeDraw() {
+  if (!location.hash.startsWith('#studio') || /v=/.test(location.hash)) return;
+  const all = STU.items.filter((r) => r.st.N || r.x); const T = [['all', 'ทั้งหมด'], ['wait', 'รอพี่'], ['doing', 'กำลังทำ'], ['done', 'เสร็จแล้ว']];
+  const show = STU.tab === 'all' ? [...all].sort((a, b) => ({ wait: 0, doing: 1, done: 2 }[a.st.grp] - { wait: 0, doing: 1, done: 2 }[b.st.grp])) : all.filter((r) => r.st.grp === STU.tab);
+  const jb = STU.jobs; const since = Date.now() - 3 * 864e5;
+  const other = jb.filter((x) => x.ref?.hint !== 'sclip');
+  const oDone = other.filter((x) => x.status === 'done' && (x.done || x.at) > since).length, oRun = other.filter((x) => ['waiting', 'queued', 'running'].includes(x.status)).length, oHeld = other.filter((x) => x.status === 'held').length, oErr = other.filter((x) => x.status === 'error' && (x.done || x.at) > since).length;
+  app.innerHTML = stuShell(`
+    <div class="seg" role="group" aria-label="กรองงาน">${T.map(([k, l]) => `<button type="button" data-stab="${k}" aria-pressed="${STU.tab === k}">${l} ${k === 'all' ? all.length : all.filter((r) => r.st.grp === k).length}</button>`).join('')}</div>
+    ${show.length ? show.map((r) => `<a class="card${r.st.grp === 'wait' ? ' hot' : ''}" href="#studio?v=job&id=${r.it.id}">
+      <div class="row" style="align-items:flex-start"><div style="min-width:0"><b style="font-size:17px;line-height:1.35">${esc(r.it.title || 'ไม่มีชื่อ')}</b><div class="sub">${esc(r.x?.clip?.fun ? 'เล่ากระแส + ขายของ' : 'เขียนเรื่อง')} · ${r.st.N} ช็อต · ${esc(r.it.folder || '')}</div></div>
+        <span class="tag" style="background:${r.st.tag[1]};color:${r.st.tag[2]}">${r.st.tag[0]}</span></div>
+      ${stuStepsHtml(r.st)}
+      <div class="row"><span style="font-size:14px;line-height:1.4">${esc(r.st.next)}</span>${r.st.act ? `<span class="${r.st.act === 'open' || r.st.act === 'pod' ? 'btn2' : 'btn1'}" style="min-height:38px;font-size:14px">${STU_ACT[r.st.act]}</span>` : ''}</div></a>`).join('')
+      : `<div class="card"><b>ยังไม่มีงานในกลุ่มนี้</b><span class="sub">กด "+ ทำคลิปใหม่" เพื่อเริ่ม</span></div>`}
+    <a class="card" href="#prompts?tab=comfy"><div class="row"><b>งานอื่นบนเครื่อง</b><span class="sub">›</span></div>
+      <span class="sub">เทรนด์ · ภาพ · HD · ละคร</span>
+      <div class="grid3"><span><b style="font-size:18px">${oDone}</b><div class="sub">เสร็จ 3 วันนี้</div></span><span><b style="font-size:18px">${oRun}</b><div class="sub">กำลังทำ/รอ</div></span><span><b style="font-size:18px">${oHeld}</b><div class="sub">พักไว้</div></span></div>
+      ${oErr ? `<span class="sub" style="color:#B3261E">ล้ม ${oErr} งาน · แตะเพื่อดู</span>` : ''}</a>`, 'home');
+  app.querySelectorAll('[data-stab]').forEach((b) => b.onclick = () => { STU.tab = b.dataset.stab; stuHomeDraw(); });
+  if (STU.items.some((r) => r.st.wait || r.x?.render?.status === 'working') || stuPodState(STU.pod).booting) STU.t = setTimeout(() => { if (location.hash === '#studio' || location.hash === '#studio?') stuHome(); }, 30000);
+}
+async function stuJob(id) {
+  app.innerHTML = stuShell(`<div class="card"><span class="sub">กำลังโหลด…</span></div>`, '', 'งาน', '#studio');
+  const [it, x] = await Promise.all([api(`api/plib/items/${id}`), api(`api/sclip/${id}`), stuPodGet()]).catch((e) => { toast(e.message); return []; });
+  if (!it) return;
+  let r = null; try { r = await api(`api/sclip/${id}/render`); } catch {}
+  if (r) x.render = r.render; const st = stuStage(it, x); const T = it.data?.tstory || {}; const C = x.clip; const busy = STU.busy[id];
+  const rows = [['บท', `${st.N} ช็อต`], ['ภาพ', `${st.nPick}/${st.N}${st.wait ? ` · รอเครื่อง ${st.wait}` : ''}`], ['เสียง', st.needVoice ? `${st.nVoice}/${st.nVo}` : 'ไม่มีเสียงพูด'], ['คลิป', st.out ? `${Math.round(st.out.sec || 0)} วิ` : x.render?.status === 'working' ? 'กำลังต่อ…' : 'ยังไม่ต่อ'], ['โพสต์', st.posted ? 'โพสต์แล้ว' : 'ยังไม่โพสต์']];
+  const cap = T.caption ? `${T.caption}\n${(T.tags || []).join(' ')}` : '';
+  const primary = busy ? `<button type="button" class="btn1 big" disabled>${esc(busy)}</button>`
+    : st.act && st.act !== 'open' ? `<button type="button" class="btn1 big" id="stugo">${STU_ACT[st.act]}</button>`
+    : st.out && !st.posted ? `<button type="button" class="btn1 big" id="stupost">✓ โพสต์แล้ว</button>` : '';
+  app.innerHTML = stuShell(`
+    <p class="sub" style="margin:-2px 0 10px">${esc(C?.fun ? 'เล่ากระแส + ขายของ' : 'เขียนเรื่อง')} · ${st.N} ช็อต${C?.voice ? ' · มีเสียงพากย์' : ''}</p>
+    ${st.out ? `<div class="card" style="padding:10px"><video controls playsinline preload="metadata" src="api/sclip/${id}/file/${esc(st.out.f)}"></video>
+      <div class="row"><a class="btn1" style="flex:1" href="api/sclip/${id}/file/${esc(st.out.f)}?dl=1">โหลดคลิป</a>${st.posted ? '<button type="button" class="btn2" id="stuunpost">ยังไม่โพสต์</button>' : ''}</div></div>` : ''}
+    <div class="card"><b style="font-size:15px">ขั้นต่อไป</b><span style="font-size:15px;line-height:1.5">${esc(st.next)}</span>${primary}
+      ${st.act === 'pod' ? '<span class="sub">เปิดเครื่องแล้วระบบทำภาพที่รอให้เอง · เสร็จแล้วกลับมากดขั้นต่อไป</span>' : ''}</div>
+    ${cap ? `<div class="card"><div class="row"><b style="font-size:15px">แคปชั่นโพสต์</b><button type="button" class="btn2" id="stucap" style="min-height:36px">คัดลอก</button></div><span style="font-size:14px;line-height:1.6;white-space:pre-wrap">${esc(cap)}</span></div>` : ''}
+    <div class="card" style="gap:0;padding:6px 16px">${rows.map(([l, n], i) => `<div class="srow"><span class="sdot ${st.done[i] ? 'd' : i === st.cur ? 'c' : ''}">${st.done[i] ? '✓' : i + 1}</span><span style="flex:1">${l}</span><span class="sub">${esc(n)}</span></div>`).join('')}</div>
+    <details class="card"><summary>ช็อตทั้งหมด ${st.N} ช็อต · แก้บท เปลี่ยนภาพ</summary>
+      <div class="grid3" style="grid-template-columns:repeat(4,minmax(0,1fr));margin-top:8px">${(C?.shots || []).map((s, i) => { const p = s.pick; return `<div style="aspect-ratio:9/16;border-radius:10px;background:#E6E9DF;overflow:hidden;position:relative">${p ? `<img src="api/comfy/out/${esc(p.job)}/${encodeURIComponent(p.f)}" alt="" loading="lazy" style="width:100%;height:100%;object-fit:cover">` : ''}<span style="position:absolute;left:4px;bottom:4px;background:#fff;border-radius:6px;padding:0 5px;font-size:11px;font-weight:700">${i + 1}</span></div>`; }).join('')}</div>
+      <button type="button" class="btn2" id="stuold" style="margin-top:10px;width:100%">แก้ทีละช็อต (หน้าเดิม)</button></details>`, '', it.title || 'งาน', '#studio');
+  const run = async (label, fn) => { STU.busy[id] = label; stuJob(id); try { await fn(); } catch (e) { toast(e.message); } delete STU.busy[id]; if (location.hash.includes(`id=${id}`)) stuJob(id); };
+  $('#stugo')?.addEventListener('click', () => {
+    if (st.act === 'pod') return go('studio?v=pod');
+    if (st.act === 'shots') return run('กำลังส่งทำภาพ…', async () => { const has = (s) => (s.tries || []).some((j) => ['waiting', 'queued', 'running', 'held'].includes(x.jobs[j]?.status) || (x.jobs[j]?.status === 'done' && (x.jobs[j].outputs || []).some((o) => o.kind === 'image'))); const held = C.shots.flatMap((s) => (s.tries || []).filter((j) => x.jobs[j]?.status === 'held')); if (held.length) await api('api/comfy/resume', { method: 'POST', body: { ids: held } }); for (const s of C.shots) if (!has(s)) await api(`api/sclip/${id}/shot`, { method: 'POST', body: { shotId: s.id } }); toast('ส่งทำภาพแล้ว · เปิดเครื่องเมื่อพร้อม'); });
+    if (st.act === 'pick') return run('กำลังเลือกภาพ…', async () => { for (const s of C.shots) { if (s.pick) continue; for (const jid of [...(s.tries || [])].reverse()) { const o = x.jobs[jid]?.status === 'done' && (x.jobs[jid].outputs || []).find((q) => q.kind === 'image'); if (o) { await api(`api/sclip/${id}/pick`, { method: 'POST', body: { shotId: s.id, job: jid, f: o.f } }); break; } } } });
+    if (st.act === 'voice') return run('กำลังทำเสียง…', async () => { let i = 0; const todo = C.shots.filter((s) => s.vo && !(s.audio?.f && s.audio.text === s.vo)); for (const s of todo) { STU.busy[id] = `กำลังทำเสียง ${++i}/${todo.length}…`; await api(`api/sclip/${id}/voice`, { method: 'POST', body: { shotId: s.id } }); } });
+    if (st.act === 'render') return run('กำลังต่อคลิป… (1–3 นาที)', async () => { await api(`api/sclip/${id}/render`, { method: 'POST', body: {} }); for (let k = 0; k < 120; k++) { await new Promise((ok) => setTimeout(ok, 3000)); const q = await api(`api/sclip/${id}/render`); if (q.render?.status !== 'working') { if (q.render?.status === 'error') toast(`ต่อคลิปไม่สำเร็จ: ${q.render.error}`); break; } } });
+  });
+  $('#stupost')?.addEventListener('click', () => { try { localStorage.setItem(`stu_posted_${id}`, '1'); } catch {} toast('บันทึกว่าโพสต์แล้ว'); stuJob(id); });
+  $('#stuunpost')?.addEventListener('click', () => { try { localStorage.removeItem(`stu_posted_${id}`); } catch {} stuJob(id); });
+  $('#stucap')?.addEventListener('click', () => navigator.clipboard?.writeText(cap).then(() => toast('คัดลอกแล้ว'), () => toast('คัดลอกไม่ได้')));
+  $('#stuold')?.addEventListener('click', () => plibOpen(it));
+  if (st.wait || x.render?.status === 'working') STU.t = setTimeout(() => { if (location.hash.includes(`v=job&id=${id}`) && !STU.busy[id]) stuJob(id); }, 20000);
+}
+async function stuPodView() {
+  app.innerHTML = stuShell(`<div class="card"><span class="sub">กำลังเช็กเครื่อง…</span></div>`, '', 'เครื่องทำงาน', '#studio');
+  const p = await stuPodGet(true); const s = stuPodState(p); if (!location.hash.includes('v=pod')) return;
+  const g = p?.gate; const est = p?.est || {};
+  const boot = g ? [['เปิดเครื่องแล้ว', 2], ['ComfyUI พร้อม', g.upAt ? 2 : 1], ['สั่งตั้งค่าเอง (boot.sh)', g.bootSent ? 2 : g.upAt ? 1 : 0], ['ก๊อปโมเดล/ตั้งค่า', g.bootSent ? 1 : 0], ['เริ่มทำงานที่รอ', 0]] : [];
+  app.innerHTML = stuShell(`
+    <div class="card"><div style="display:flex;align-items:center;gap:12px"><span class="dot" style="width:14px;height:14px;background:${s.dot}"></span><b style="font-size:20px">${esc(s.label)}</b></div>
+      <span class="sub" style="font-size:14px;line-height:1.5">${s.on ? `${p.upMin ? `เปิดมา ${p.upMin} นาที · ` : ''}ใช้ไป ~${Math.round((p.cost || 0) * 35)} บาท${p.round ? ` จากงบ ${p.round.capThb} บาท` : ''}${p.info?.gpu ? ` · ${esc(p.info.gpu)}` : ''}` : 'ไม่เสียค่าเครื่อง · กดเปิดเมื่อพร้อม ระบบส่งงานที่รอให้เอง'}</span>
+      ${boot.length ? `<div style="display:flex;flex-direction:column;gap:8px">${boot.map(([l, k]) => `<div style="display:flex;align-items:center;gap:10px;font-size:14px"><span class="sdot ${k === 2 ? 'd' : k === 1 ? 'c' : ''}" style="width:22px;height:22px;font-size:12px">${k === 2 ? '✓' : k === 1 ? '…' : ''}</span><span style="color:${k ? 'var(--ink)' : 'var(--mu)'}">${l}</span></div>`).join('')}</div>` : ''}</div>
+    <div class="card grid3" style="display:grid"><span><span class="sub">งานรอ</span><br><b style="font-size:20px">${p?.waiting || 0} งาน</b></span><span><span class="sub">ใช้เวลา</span><br><b style="font-size:20px">~${est.min || 0} นาที</b></span><span><span class="sub">ประมาณ</span><br><b style="font-size:20px">~${est.thb || 0} บาท</b></span></div>
+    ${!s.on ? `<b style="font-size:14px">งบสูงสุดรอบนี้ (ครบแล้วปิดเอง)</b>
+      <div class="pills" style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:8px 0 12px">${[50, 100, 200, 300].map((b) => `<button type="button" data-sbud="${b}" aria-pressed="${STU.bud === b}" style="border-radius:12px;min-height:44px;font-size:15px">${b}</button>`).join('')}</div>
+      <button type="button" class="btn1 big" id="stuon">เปิดเครื่อง · งบ ${STU.bud} บาท</button>` : `<button type="button" class="btn2 big" id="stuoff">ปิดเครื่องตอนนี้</button>`}
+    <p class="sub" style="text-align:center;line-height:1.5">เครื่องเตรียมตัวเอง 10–20 นาที · ทำภาพก่อนวิดีโอ · คิวหมดปิดเอง · แจ้ง LINE</p>
+    ${p?.balance?.usd != null ? `<p class="sub" style="text-align:center">เงินใน Runpod $${p.balance.usd.toFixed(2)} (~${num(Math.round(p.balance.usd * 35))} บาท)</p>` : ''}`, '', 'เครื่องทำงาน', '#studio');
+  app.querySelectorAll('[data-sbud]').forEach((b) => b.onclick = () => { STU.bud = Number(b.dataset.sbud); stuPodView(); });
+  $('#stuon')?.addEventListener('click', async (e) => { e.currentTarget.disabled = true; try { const r = await api('api/comfy/pod/start', { method: 'POST', body: { budget: STU.bud } }); toast(r.already ? 'เครื่องเปิดอยู่แล้ว' : r.retrying ? r.msg : `เปิดเครื่องแล้ว${r.switched ? ` (ใช้เครื่องเดิม ${r.switched})` : ''} · รอตั้งค่า 10–20 นาที`); } catch (x) { if (/GPU ว่าง/.test(x.message) && p?.canNew && confirm(`${x.message}\n\nสร้างเครื่องใหม่แทนไหม? (ดิสก์โมเดลเดิม · เริ่มเสียเงินทันที)`)) { try { const n = await api('api/comfy/pod/new', { method: 'POST', body: { budget: STU.bud } }); toast(`สร้างเครื่องใหม่แล้ว (${n.gpu}) · รอตั้งค่า`); } catch (y) { toast(y.message); } } else toast(x.message); } STU.podAt = 0; stuPodView(); });
+  $('#stuoff')?.addEventListener('click', async (e) => { if (!confirm('ปิดเครื่องตอนนี้? งานที่กำลังทำบนเครื่องจะหยุด (งานที่ยังรอจะรอรอบหน้า)')) return; e.currentTarget.disabled = true; try { await api('api/comfy/pod/stop', { method: 'POST', body: {} }); toast('ปิดเครื่องแล้ว'); } catch (x) { toast(x.message); } STU.podAt = 0; stuPodView(); });
+  if (s.on) STU.t = setTimeout(() => { if (location.hash.includes('v=pod')) stuPodView(); }, 20000);
+}
+function stuNew() {
+  const K = [['ข่าว', 'เล่ากระแส + ขายของ', 'เล่าข่าวสายฮา แล้วแทรกสินค้าเนียนๆ ตอนท้าย', 'prompts?tab=tstory', '#FBD5DA'], ['EP', 'ละครต่อเนื่อง', 'ตัวละครเดิมทุกตอน มีชื่อเรื่องและเลขตอน', 'prompts?tab=script', '#FFE2CC'], ['เต้น', 'เต้นตามคลิปเทรนด์', 'ส่งคลิปต้นฉบับ ให้ตัวละครเราเต้นตาม', 'prompts?tab=trend', '#DCE8FF'], ['ขาย', 'ตัวละครขายของ', 'ตัวละครพูดรีวิวสินค้าในคลิป', 'prompts?tab=promo', '#EDE2FF'], ['เรื่อง', 'เขียนเรื่องอิสระ', 'เล่าเรื่องอะไรก็ได้ แตกเป็นช็อต', 'prompts?tab=story', '#E6E9DF']];
+  app.innerHTML = stuShell(`<h2 style="margin:4px 0 12px">อยากทำคลิปแบบไหน</h2><div class="list">${K.map(([m, t, s, h, c]) => `<a href="#${h}"><span class="ic" style="background:${c}">${m}</span><span style="display:flex;flex-direction:column;gap:2px"><b style="font-size:16px">${t}</b><span class="sub" style="line-height:1.45">${s}</span></span></a>`).join('')}</div>`, '', 'ทำคลิปใหม่', '#studio');
+}
+async function stuLib(t) {
+  const L = [['ตัวละคร', 'prompts?tab=char', '#FBD5DA', 'ตล'], ['ฉาก', 'prompts?tab=scene', '#DCE8FF', 'ฉก'], ['สินค้า', 'prompts?tab=prop', '#FFF1C2', 'สค'], ['เสียง', 'studio?v=lib&t=voice', '#EDE2FF', 'สย']];
+  let vo = '';
+  if (t === 'voice') { try { const v = await api('api/script-voice/voices'); vo = `<div class="card" style="gap:0;padding:6px 16px">${(v.voices || v.items || []).slice(0, 40).map((x) => `<div class="srow"><span style="flex:1">${esc(x.name)}</span><span class="sub">${esc(x.category || x.labels?.accent || '')}</span></div>`).join('') || '<span class="sub">ยังไม่มีเสียง</span>'}</div>`; } catch (e) { vo = `<div class="card"><span class="sub">${esc(e.message)}</span></div>`; } }
+  app.innerHTML = stuShell(`<div class="list">${L.map(([n, h, c, m]) => `<a href="#${h}"><span class="ic" style="background:${c}">${m}</span><b style="font-size:16px;flex:1">${n}</b><span class="sub">›</span></a>`).join('')}</div>${vo}`, 'lib', 'คลัง');
+  stuPodGet().then(() => { const c = app.querySelector('.stu .hd .chip'); if (c) c.outerHTML = stuChip(STU.pod); });
+}
